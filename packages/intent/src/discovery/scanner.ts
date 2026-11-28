@@ -4,15 +4,7 @@
 // roots. Enforced by the `intent/static-discovery` ESLint rule.
 import { constants, existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-  sep,
-} from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { errorMessage } from '../shared/guards.js'
 import { isWithinOrEqual, toPosixPath } from '../shared/paths.js'
 import { detectGlobalNodeModules } from '../shared/node-modules.js'
@@ -412,10 +404,7 @@ function createWorkspacePackageKeySet(
           join(workspaceRoot, ...segments.slice(0, wildcard)),
         )
         const candidate = readFs.realpathSync(candidateRoot)
-        const path = relative(prefix, candidate)
-        return (
-          path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path)
-        )
+        return isWithinOrEqual(candidate, prefix)
       } catch {
         return true
       }

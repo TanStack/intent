@@ -2236,6 +2236,30 @@ describe('cli commands', () => {
     )
   })
 
+  it('fails load on an invalid INTENT_AUDIENCE, as list does', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-load-audience-'))
+    tempDirs.push(root)
+    writeInstalledIntentPackage(root, {
+      name: '@tanstack/query',
+      version: '5.0.0',
+      skillName: 'fetching',
+      description: 'Query data fetching patterns',
+    })
+    process.env.INTENT_AUDIENCE = 'bogus'
+    process.chdir(root)
+
+    const listExitCode = await main(['list'])
+    const loadExitCode = await main(['load', '@tanstack/query#fetching'])
+
+    expect(listExitCode).toBe(1)
+    expect(loadExitCode).toBe(1)
+    expect(errorSpy.mock.calls).toEqual([
+      ['Invalid INTENT_AUDIENCE value. Expected "agent" or "human".'],
+      ['Invalid INTENT_AUDIENCE value. Expected "agent" or "human".'],
+    ])
+    expect(stdoutWriteSpy).not.toHaveBeenCalled()
+  })
+
   it('fails cleanly when load cannot find the package', async () => {
     const root = mkdtempSync(
       join(realTmpdir, 'intent-cli-load-missing-package-'),
@@ -2370,6 +2394,28 @@ describe('cli commands', () => {
     expect(logSpy).toHaveBeenCalledWith(
       '✅ Validated 1 skill files — all passed',
     )
+  })
+
+  it('accepts a link into a package directory whose name starts with two dots', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-validate-dots-'))
+    tempDirs.push(root)
+    writeJson(join(root, 'package.json'), { name: 'db', version: '1.0.0' })
+    mkdirSync(join(root, '..notes'))
+    writeFileSync(join(root, '..notes', 'guide.md'), '# Guide\n')
+    mkdirSync(join(root, 'skills', 'db-core'), { recursive: true })
+    writeFileSync(
+      join(root, 'skills', 'db-core', 'SKILL.md'),
+      '---\nname: db-core\ndescription: Core database concepts\n---\n\nSee the [guide](../../..notes/guide.md).\n',
+    )
+    process.chdir(root)
+
+    const exitCode = await main(['validate'])
+    const output = [...logSpy.mock.calls, ...errorSpy.mock.calls]
+      .flat()
+      .join('\n')
+
+    expect(output).not.toContain('Link target is outside the package')
+    expect(exitCode).toBe(0)
   })
 
   it('keeps nested Intent skill names valid without Agent Skills spec warnings', async () => {

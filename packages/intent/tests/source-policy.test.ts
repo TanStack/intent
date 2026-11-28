@@ -268,6 +268,21 @@ describe('applySourcePolicy — allowlist matrix', () => {
     ])
   })
 
+  it('hides a package whose only entry is an exact selector that matches none of its skills', () => {
+    const result = applySourcePolicy(
+      { packages: [pkg('foo', ['core'])] },
+      { config: config(['foo#gone']), excludeMatchers: [] },
+    )
+
+    expect(names(result.packages)).toEqual([])
+    expect(result.hiddenSources).toEqual([{ name: 'foo', skillCount: 1 }])
+    expect(result.hiddenSourceCount).toBe(1)
+    expect(result.notices).toEqual([
+      '1 discovered package ships skills but is not listed in intent.skills: foo. Add to opt in.',
+      '"foo#gone" is declared in intent.skills but was not discovered.',
+    ])
+  })
+
   it('reports an exact selector for an undiscovered package once', () => {
     const result = applySourcePolicy(
       { packages: [pkg('@scope/a', ['x'])] },

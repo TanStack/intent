@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
+import { detectIntentAudience } from '../shared/environment.js'
 import { errorMessage } from '../shared/guards.js'
 import { isWithinOrEqual } from '../shared/paths.js'
 import { ResolveSkillUseError, resolveSkillUse } from '../skills/resolver.js'
@@ -13,7 +14,7 @@ import { resolveSkillUseFastPath } from './load-resolution.js'
 import { resolveProjectContext } from './project-context.js'
 import {
   checkLoadAllowed,
-  isSourcePermitted,
+  checkResolvedLoadAllowed,
   packageNotListedRefusal,
   readSkillSourcesConfig,
   scanForPolicedIntents,
@@ -246,6 +247,11 @@ function resolveIntentSkillInCwd(
     throw new IntentCoreError('invalid-skill-use', errorMessage(err))
   }
 
+  // Read before the fast path, which never needs it: an invalid
+  // INTENT_AUDIENCE then fails every load, as it fails list, and not only
+  // the loads that reach the full scan.
+  const audience = detectIntentAudience(options.audience)
+
   const fsCache = createIntentFsCache()
   const projectContext = resolveProjectContext({ cwd, fsCache })
   const excludePatterns = getEffectiveExcludePatterns(
@@ -270,15 +276,11 @@ function resolveIntentSkillInCwd(
     fsCache,
   )
   if (fastPathResolved) {
-    if (
-      !isSourcePermitted(
-        config,
-        parsedUse.packageName,
-        fastPathResolved.kind,
-        parsedUse.skillName,
-      )
-    ) {
-      const lateRefusal = packageNotListedRefusal(use, parsedUse.packageName)
+    const lateRefusal = checkResolvedLoadAllowed(use, fastPathResolved, {
+      config,
+      excludeMatchers,
+    })
+    if (lateRefusal) {
       throw new IntentCoreError(lateRefusal.code, lateRefusal.message)
     }
     return toResolvedIntentSkill(
@@ -299,10 +301,14 @@ function resolveIntentSkillInCwd(
     )
   }
 
-  const { scan: scanResult, droppedNames } = scanForPolicedIntents({
+  const {
+    scan: scanResult,
+    scanRoot,
+    droppedNames,
+  } = scanForPolicedIntents({
     cwd,
     scanOptions: { scope, fsCache },
-    coreOptions: options,
+    coreOptions: { ...options, audience },
     context: projectContext,
     config,
     excludePatterns,
@@ -323,17 +329,25 @@ function resolveIntentSkillInCwd(
     throw err
   }
 
+  // The scan reports a local skill path relative to its own root. From a
+  // subdirectory that root is not cwd, so the path is made absolute, the form
+  // the fast path returns for a package outside cwd.
+  const resolvedFromCwd =
+    scanRoot === cwd
+      ? resolved
+      : { ...resolved, path: resolve(scanRoot, resolved.path) }
+
   return toResolvedIntentSkill(
     cwd,
     use,
-    resolved,
+    resolvedFromCwd,
     fsCache.getReadFs(),
     options.debug
       ? createLoadedSkillDebug({
           cwd,
           excludes: excludePatterns,
           resolution: 'full-scan',
-          resolved,
+          resolved: resolvedFromCwd,
           scan: scanResult.stats,
           scope,
         })

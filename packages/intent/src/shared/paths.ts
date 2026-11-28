@@ -2,7 +2,12 @@ import { isAbsolute, relative, sep } from 'node:path'
 
 export function isWithinOrEqual(path: string, parentDir: string): boolean {
   const rel = relative(parentDir, path)
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+  // Only `..` itself or a leading `../` leaves the parent. A child whose
+  // name starts with two dots (`..cache`) is inside.
+  return (
+    rel === '' ||
+    (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+  )
 }
 
 export function toPosixPath(p: string): string {
