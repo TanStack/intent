@@ -40,13 +40,20 @@ function printSkillLine(
   }
 }
 
-export function printSkillTree(
-  skills: Array<SkillDisplay>,
-  opts: { nameWidth: number; showTypes: boolean },
-): void {
+interface SkillTreeRow {
+  displayName: string
+  indent: number
+  skill: SkillDisplay
+}
+
+// The printed tree and the name column width both read these rows, so the
+// width always fits the name that is printed: a nested skill whose parent is
+// not a skill keeps its full name at the root indent.
+function buildSkillTreeRows(skills: Array<SkillDisplay>): Array<SkillTreeRow> {
   const roots: Array<string> = []
   const children = new Map<string, Array<SkillDisplay>>()
-  const printedSkills = new Set<string>()
+  const rows: Array<SkillTreeRow> = []
+  const placedSkills = new Set<string>()
 
   for (const skill of skills) {
     const slashIdx = skill.name.indexOf('/')
@@ -63,19 +70,31 @@ export function printSkillTree(
     const rootSkill = skills.find((s) => s.name === rootName)
     if (!rootSkill) continue
 
-    printSkillLine(rootName, rootSkill, 4, opts)
-    printedSkills.add(rootSkill.name)
+    rows.push({ displayName: rootName, indent: 4, skill: rootSkill })
+    placedSkills.add(rootSkill.name)
 
     for (const sub of children.get(rootName) ?? []) {
       const childName = sub.name.slice(sub.name.indexOf('/') + 1)
-      printSkillLine(childName, sub, 6, opts)
-      printedSkills.add(sub.name)
+      rows.push({ displayName: childName, indent: 6, skill: sub })
+      placedSkills.add(sub.name)
     }
   }
 
   for (const skill of skills) {
-    if (printedSkills.has(skill.name)) continue
-    printSkillLine(skill.name, skill, 4, opts)
+    if (placedSkills.has(skill.name)) continue
+    rows.push({ displayName: skill.name, indent: 4, skill })
+  }
+
+  return rows
+}
+
+export function printSkillTree(
+  skills: Array<SkillDisplay>,
+  opts: { nameWidth: number; showTypes: boolean },
+): void {
+  const rows = buildSkillTreeRows(skills)
+  for (const row of rows) {
+    printSkillLine(row.displayName, row.skill, row.indent, opts)
   }
 }
 
@@ -84,11 +103,10 @@ export function computeSkillNameWidth(
 ): number {
   let max = 0
   for (const skills of allPackageSkills) {
-    for (const s of skills) {
-      const slashIdx = s.name.indexOf('/')
-      const displayName = slashIdx === -1 ? s.name : s.name.slice(slashIdx + 1)
-      const indent = slashIdx === -1 ? 4 : 6
-      max = Math.max(max, indent + displayName.length)
+    const rows = buildSkillTreeRows(skills)
+    for (const row of rows) {
+      const printedNameLength = row.indent + row.displayName.length
+      max = Math.max(max, printedNameLength)
     }
   }
   return max + 2

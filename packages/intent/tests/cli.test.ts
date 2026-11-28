@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as discovery from '../src/discovery/scanner.js'
 import { INSTALL_PROMPT } from '../src/commands/install/command.js'
 import { isMainModule, main } from '../src/cli.js'
+import { runMetaCommand } from '../src/commands/meta.js'
 import { runValidateCommand } from '../src/commands/validate.js'
 import { permissionPrompts } from './fixtures/permissions.js'
 import type { PermissionPrompts } from '../src/commands/install/permissions.js'
@@ -227,6 +228,27 @@ describe('intent meta', () => {
       'Meta-skill "missing-skill" not found. Run `intent meta` to list available meta-skills.',
     )
   })
+
+  it('ends the list with the command that prints one meta-skill', async () => {
+    const exitCode = await main(['meta'])
+    const output = logSpy.mock.calls.flat().join('\n')
+
+    expect(exitCode).toBe(0)
+    expect(output).toContain('Run: intent meta <name>')
+    expect(output).not.toContain('node_modules/@tanstack/intent/meta')
+  })
+
+  it('marks a meta-skill whose frontmatter cannot be read', () => {
+    const metaRoot = mkdtempSync(join(realTmpdir, 'intent-meta-unreadable-'))
+    tempDirs.push(metaRoot)
+    mkdirSync(join(metaRoot, 'broken'))
+    writeFileSync(join(metaRoot, 'broken', 'SKILL.md'), '# No frontmatter\n')
+
+    runMetaCommand(undefined, metaRoot)
+    const output = logSpy.mock.calls.flat().join('\n')
+
+    expect(output).toMatch(/^ {2}broken +\(unreadable frontmatter\)$/m)
+  })
 })
 
 describe('cli commands', () => {
@@ -278,6 +300,37 @@ describe('cli commands', () => {
 
     expect(exitCode).toBe(1)
     expect(errorSpy).toHaveBeenCalledWith('Unknown command: wat')
+  })
+
+  it('prints the top-level help for help without a command', async () => {
+    expect(await main(['--help'])).toBe(0)
+    const topLevelHelp = getHelpOutput()
+    infoSpy.mockClear()
+    logSpy.mockClear()
+
+    expect(await main(['help'])).toBe(0)
+    expect(getHelpOutput()).toBe(topLevelHelp)
+  })
+
+  it('names an unknown command on stderr', async () => {
+    const exitCode = await main(['wat'])
+
+    expect(exitCode).toBe(1)
+    expect(errorSpy).toHaveBeenCalledWith('Unknown command: wat')
+  })
+
+  it('names --version in the top-level usage', async () => {
+    const exitCode = await main(['--help'])
+
+    expect(exitCode).toBe(0)
+    expect(getHelpOutput()).toContain('$ intent --version')
+  })
+
+  it('prints the maintainer overview for --help after an inherited property name', async () => {
+    const exitCode = await main(['maintainer', 'toString', '--help'])
+
+    expect(exitCode).toBe(0)
+    expect(getHelpOutput()).toContain('Run the actions in this order.')
   })
 
   it('prints an ordered maintainer overview and per-action options', async () => {
@@ -1482,6 +1535,88 @@ describe('cli commands', () => {
     ])
     expect(output).not.toContain('get-tsconfig')
     expect(output).not.toContain('Add to opt in')
+  })
+
+  it('prints no hidden-source line in an agent session when nothing is hidden', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-list-none-hidden-'))
+    tempDirs.push(root)
+    writeJson(join(root, 'package.json'), {
+      name: 'app',
+      private: true,
+      intent: { skills: ['@tanstack/query'] },
+    })
+    writeInstalledIntentPackage(root, {
+      name: '@tanstack/query',
+      version: '5.0.0',
+      skillName: 'fetching',
+      description: 'Query data fetching patterns',
+    })
+    process.env.INTENT_AUDIENCE = 'agent'
+    process.chdir(root)
+
+    const exitCode = await main(['list', '--show-hidden'])
+    const output = logSpy.mock.calls.flat().join('\n')
+
+    expect(exitCode).toBe(0)
+    expect(output).toContain('@tanstack/query')
+    expect(output).not.toContain('Hidden skill sources')
+  })
+
+  it('uses singular nouns in the list summary for one package with one skill', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-list-singular-'))
+    tempDirs.push(root)
+    writeJson(join(root, 'package.json'), {
+      name: 'app',
+      private: true,
+      intent: { skills: ['@tanstack/query'] },
+    })
+    writeInstalledIntentPackage(root, {
+      name: '@tanstack/query',
+      version: '5.0.0',
+      skillName: 'fetching',
+      description: 'Query data fetching patterns',
+    })
+    process.chdir(root)
+
+    const exitCode = await main(['list'])
+
+    expect(exitCode).toBe(0)
+    expect(logSpy).toHaveBeenCalledWith('\n1 intent-enabled package, 1 skill\n')
+  })
+
+  it('aligns descriptions when a nested skill has no parent skill', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-list-alignment-'))
+    tempDirs.push(root)
+    const pkgDir = join(root, 'node_modules', '@tanstack', 'query')
+    writeJson(join(pkgDir, 'package.json'), {
+      name: '@tanstack/query',
+      version: '5.0.0',
+      intent: { version: 1, repo: 'TanStack/query', docs: 'docs/' },
+    })
+    writeSkillMd(join(pkgDir, 'skills', 'fetching'), {
+      name: 'fetching',
+      description: 'Query fetching skill',
+    })
+    writeSkillMd(join(pkgDir, 'skills', 'query', 'cache'), {
+      name: 'query/cache',
+      description: 'Query cache skill',
+    })
+    process.chdir(root)
+
+    const exitCode = await main(['list'])
+    const output: string = logSpy.mock.calls.flat().join('\n')
+    const lines = output.split('\n')
+    const fetchingLine = lines.find((line) =>
+      line.endsWith('Query fetching skill'),
+    )
+    const cacheLine = lines.find((line) => line.endsWith('Query cache skill'))
+
+    expect(exitCode).toBe(0)
+    expect(fetchingLine).toMatch(/^ {4}fetching {2,}Query fetching skill$/)
+    expect(cacheLine).toMatch(/^ {4}query\/cache {2,}Query cache skill$/)
+    expect(cacheLine?.indexOf('Query cache skill')).toBe(
+      fetchingLine?.indexOf('Query fetching skill'),
+    )
   })
 
   it.each([

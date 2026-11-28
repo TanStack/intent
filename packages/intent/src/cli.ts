@@ -26,7 +26,7 @@ function createCli(
   runtime: InstallCommandRuntime & MaintainerCommandRuntime,
 ): CAC {
   const cli = cac('intent')
-  cli.usage('<command> [options]')
+  cli.usage('<command> [options]\n  $ intent --version')
 
   cli
     .command(
@@ -388,7 +388,8 @@ function createCli(
     .command('help [command]', 'Display help for a command')
     .action((commandName?: string) => {
       if (!commandName) {
-        cli.outputHelp()
+        // cli.outputHelp() prints the matched command, which here is `help`.
+        cli.globalCommand.outputHelp()
         return
       }
 
@@ -441,9 +442,12 @@ export async function main(
         return 1
       }
       if (wantsHelp) {
-        console.log(
-          maintainerHelp(action in maintainerActions ? action : undefined),
-        )
+        // `in` also matches inherited names such as `toString`.
+        const knownAction = Object.hasOwn(maintainerActions, action)
+          ? action
+          : undefined
+        const help = maintainerHelp(knownAction)
+        console.log(help)
         return 0
       }
     }
@@ -461,6 +465,10 @@ export async function main(
     }
 
     if (!cli.matchedCommand) {
+      const unknownCommand = cli.args[0]
+      if (unknownCommand !== undefined) {
+        console.error(`Unknown command: ${unknownCommand}`)
+      }
       cli.outputHelp()
       return 1
     }
@@ -494,5 +502,7 @@ export function isMainModule(
 
 if (isMainModule(import.meta.url, process.argv[1])) {
   const exitCode = await main()
-  process.exit(exitCode)
+  // process.exit() drops output still queued on a pipe, so let the process end
+  // by itself. A command may have set a failing process.exitCode: keep it.
+  if (exitCode !== 0) process.exitCode = exitCode
 }

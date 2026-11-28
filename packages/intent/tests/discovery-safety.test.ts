@@ -217,6 +217,30 @@ describe('discovered command arguments', () => {
       'npx @tanstack/intent@latest load @scope/library#core;echo',
     )
   })
+
+  it('names the package and skill it refuses in list output', async () => {
+    write(
+      join(packageRoot(), 'skills', 'core;echo injected', 'SKILL.md'),
+      skillFile('Safe description'),
+    )
+    process.chdir(root)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    expect(await main(['list'])).toBe(1)
+    expect(error.mock.calls.flat().join('\n')).toContain(
+      'Cannot generate an Intent command for "@scope/library#core;echo injected":',
+    )
+  })
+
+  it.each(['', '#core'])(
+    'refuses the command argument %j',
+    (unsafeArgument) => {
+      expect(() =>
+        formatIntentCommand('npm', ['load', unsafeArgument]),
+      ).toThrow('Cannot generate an Intent command')
+    },
+  )
 })
 
 describe('discovered metadata containment', () => {
