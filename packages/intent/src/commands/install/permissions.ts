@@ -80,6 +80,15 @@ function selectorForPackage(pkg: IntentPackage): string {
   return pkg.kind === 'workspace' ? `workspace:${pkg.name}` : pkg.name
 }
 
+export function parsePermissionPackageId(id: string): {
+  kind: 'npm' | 'workspace'
+  name: string
+} {
+  return id.startsWith('workspace:')
+    ? { kind: 'workspace', name: id.slice('workspace:'.length) }
+    : { kind: 'npm', name: id }
+}
+
 function permissionPackages(
   packages: Array<IntentPackage>,
   excludes: ReturnType<typeof compileExcludePatterns>,
@@ -110,9 +119,7 @@ export function selectedPermissionSkills(
   const policy = compileSkillSourcePolicy(parseSkillSources(selection.skills))
   const excludes = compileExcludePatterns(selection.exclude)
   return packages.flatMap((pkg) => {
-    const kind = pkg.id.startsWith('workspace:') ? 'workspace' : 'npm'
-    const name =
-      kind === 'workspace' ? pkg.id.slice('workspace:'.length) : pkg.id
+    const { kind, name } = parsePermissionPackageId(pkg.id)
     return pkg.skills.filter(
       (skill) =>
         !skill.excluded &&

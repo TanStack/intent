@@ -25,12 +25,12 @@ const SUPPORTED_AGENT_CONFIG_FILES = [
   '.github/copilot-instructions.md',
 ]
 
-export interface IntentSkillsBlockResult {
+interface IntentSkillsBlockResult {
   block: string
   mappingCount: number
 }
 
-export interface WriteIntentSkillsBlockOptions extends IntentSkillsBlockResult {
+interface WriteIntentSkillsBlockOptions extends IntentSkillsBlockResult {
   root: string
   skipWhenEmpty?: boolean
   namespace?: GuidanceNamespace
@@ -48,7 +48,7 @@ interface WriteIntentSkillsBlockSkippedResult {
   targetPath: null
 }
 
-export type WriteIntentSkillsBlockResult =
+type WriteIntentSkillsBlockResult =
   WriteIntentSkillsBlockFileResult | WriteIntentSkillsBlockSkippedResult
 
 interface ManagedBlock {
@@ -68,7 +68,7 @@ function normalizeBlock(content: string): string {
 
 function readManagedBlock(
   content: string,
-  namespace: GuidanceNamespace = 'intent-skills',
+  namespace: GuidanceNamespace,
 ): {
   errors: Array<string>
   hasMarker: boolean
@@ -274,10 +274,8 @@ export function verifyIntentSkillsBlockFile({
 
 export function resolveIntentSkillsBlockTargetPath(
   root: string,
-  mappingCount: number,
   namespace: GuidanceNamespace = 'intent-skills',
-): string | null {
-  if (mappingCount === 0) return null
+): string {
   return (
     findExistingConfigWithManagedBlock(root, namespace)?.filePath ??
     findExistingConfigWithManagedBlock(
@@ -406,7 +404,7 @@ function withNewlineStyle(content: string, newline: string): string {
 
 function findExistingConfigWithManagedBlock(
   root: string,
-  namespace: GuidanceNamespace = 'intent-skills',
+  namespace: GuidanceNamespace,
 ): {
   content: string
   filePath: string
@@ -465,7 +463,7 @@ export function planIntentSkillsBlock({
   const existingTarget = findExistingConfigWithManagedBlock(root, namespace)
   const targetPath =
     existingTarget?.filePath ??
-    resolveIntentSkillsBlockTargetPath(root, 1, namespace)!
+    resolveIntentSkillsBlockTargetPath(root, namespace)
 
   if (existingTarget) {
     const nextContent = replaceManagedBlock(

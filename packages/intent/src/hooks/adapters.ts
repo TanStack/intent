@@ -13,7 +13,6 @@ type HookAdapterContext = {
 }
 
 export type HookAgentAdapter = {
-  agent: HookAgent
   configKind: 'claude-settings' | 'codex-hooks' | 'copilot-hooks'
   supportedScopes: ReadonlySet<HookInstallScope>
   paths: (
@@ -26,7 +25,6 @@ const HOOK_SCRIPT_DIR = '.intent/hooks'
 
 export const HOOK_AGENT_ADAPTERS: Record<HookAgent, HookAgentAdapter> = {
   claude: {
-    agent: 'claude',
     configKind: 'claude-settings',
     supportedScopes: new Set(['project', 'user']),
     paths: (scope, { homeDir, root }) => {
@@ -48,7 +46,6 @@ export const HOOK_AGENT_ADAPTERS: Record<HookAgent, HookAgentAdapter> = {
     },
   },
   codex: {
-    agent: 'codex',
     configKind: 'codex-hooks',
     supportedScopes: new Set(['project', 'user']),
     paths: (scope, { homeDir, root }) => {
@@ -70,7 +67,6 @@ export const HOOK_AGENT_ADAPTERS: Record<HookAgent, HookAgentAdapter> = {
     },
   },
   copilot: {
-    agent: 'copilot',
     configKind: 'copilot-hooks',
     supportedScopes: new Set(['user']),
     paths: (_scope, { copilotHome, homeDir }) => ({

@@ -12,12 +12,12 @@ import {
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { applyEdits, modify, parse, printParseErrorCode } from 'jsonc-parser'
+import { isRecord } from '../../shared/guards.js'
 import type { ParseError } from 'jsonc-parser'
 
 export interface PreparedPackageSkillsUpdate {
   content: string
   packageJsonPath: string
-  skills: Array<string>
   source: string
 }
 
@@ -41,24 +41,18 @@ function parsePackageJson(
       `Cannot update ${packageJsonPath}: invalid JSONC (${printParseErrorCode(errors[0]!.error)} at offset ${errors[0]!.offset}).`,
     )
   }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isRecord(value)) {
     throw new Error(
       `Cannot update ${packageJsonPath}: package.json must contain an object.`,
     )
   }
 
-  const pkg = value as Record<string, unknown>
-  if (
-    pkg.intent !== undefined &&
-    (pkg.intent === null ||
-      typeof pkg.intent !== 'object' ||
-      Array.isArray(pkg.intent))
-  ) {
+  if (value.intent !== undefined && !isRecord(value.intent)) {
     throw new Error(
       `Cannot update ${packageJsonPath}: intent must contain an object.`,
     )
   }
-  return pkg
+  return value
 }
 
 function formattingOptions(content: string): {
@@ -123,7 +117,7 @@ export function preparePackageSkillsUpdate(
     )
   }
 
-  return { content, packageJsonPath, skills, source }
+  return { content, packageJsonPath, source }
 }
 
 export function writePreparedPackageSkillsUpdate(

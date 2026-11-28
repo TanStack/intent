@@ -179,35 +179,20 @@ function printWriteResult({
   targetPath: string
 }): void {
   const target = formatTargetPath(targetPath)
-
-  if (mappingCount === 0) {
-    switch (status) {
-      case 'created':
-        console.log(`Created ${target} with skill loading guidance.`)
-        break
-      case 'updated':
-        console.log(`Updated ${target} with skill loading guidance.`)
-        break
-      case 'unchanged':
-        console.log(
-          `No changes to ${target}; skill loading guidance already current.`,
-        )
-        break
-    }
-    return
-  }
+  const content =
+    mappingCount === 0
+      ? 'skill loading guidance'
+      : formatMappingCount(mappingCount)
 
   switch (status) {
     case 'created':
-      console.log(`Created ${target} with ${formatMappingCount(mappingCount)}.`)
+      console.log(`Created ${target} with ${content}.`)
       break
     case 'updated':
-      console.log(`Updated ${target} with ${formatMappingCount(mappingCount)}.`)
+      console.log(`Updated ${target} with ${content}.`)
       break
     case 'unchanged':
-      console.log(
-        `No changes to ${target}; ${formatMappingCount(mappingCount)} already current.`,
-      )
+      console.log(`No changes to ${target}; ${content} already current.`)
       break
   }
 }
@@ -234,9 +219,8 @@ export async function runInstallCommand(
     if (options.dryRun) {
       const targetPath = resolveIntentSkillsBlockTargetPath(
         process.cwd(),
-        1,
         namespace,
-      )!
+      )
       console.log(
         `Generated maintainer guidance for ${formatTargetPath(targetPath)}.`,
       )
@@ -276,7 +260,8 @@ export async function runInstallCommand(
       '--review cannot be combined with --map, --print-prompt, --global, or --global-only.',
     )
   }
-  if (options.review && !(runtime.isTTY ?? process.stdin.isTTY === true)) {
+  const isTTY = () => runtime.isTTY ?? process.stdin.isTTY === true
+  if (options.review && !isTTY()) {
     fail(
       'Permission review requires an interactive terminal. Run `intent install --review` in a terminal.',
     )
@@ -294,8 +279,7 @@ export async function runInstallCommand(
     let permissions: PermissionSetupResult | null = null
 
     if (policy.mode === 'absent' || options.review) {
-      const isTTY = runtime.isTTY ?? process.stdin.isTTY === true
-      if (!isTTY) {
+      if (!isTTY()) {
         fail(
           'Permissions: failed: intent.skills is not configured. Run `intent install` in an interactive terminal to review and confirm permissions.',
         )
@@ -333,9 +317,9 @@ export async function runInstallCommand(
     const generated = buildIntentSkillGuidanceBlock(packageManager)
 
     if (options.dryRun) {
-      const targetPath = resolveIntentSkillsBlockTargetPath(process.cwd(), 1)
+      const targetPath = resolveIntentSkillsBlockTargetPath(process.cwd())
       console.log(
-        `Generated skill loading guidance for ${formatTargetPath(targetPath!)}.`,
+        `Generated skill loading guidance for ${formatTargetPath(targetPath)}.`,
       )
       console.log(generated.block)
       return
@@ -376,7 +360,7 @@ export async function runInstallCommand(
         console.log('To change permissions, run intent install --review.')
       }
       printPlacementTip(result.targetPath)
-      if (permissions && (available || permissions.available)) {
+      if (permissions) {
         const packages =
           available?.packages.filter((pkg) => pkg.skills.length > 0) ?? []
         const packageCount = permissions.available?.packages ?? packages.length
@@ -403,12 +387,7 @@ export async function runInstallCommand(
   const generated = buildIntentSkillsBlock(scanResult)
 
   if (options.dryRun) {
-    const targetPath = resolveIntentSkillsBlockTargetPath(
-      process.cwd(),
-      generated.mappingCount,
-    )
-
-    if (!targetPath) {
+    if (generated.mappingCount === 0) {
       printNoActionableSkills(
         scanResult.warnings,
         scanResult.notices,
@@ -417,6 +396,7 @@ export async function runInstallCommand(
       return
     }
 
+    const targetPath = resolveIntentSkillsBlockTargetPath(process.cwd())
     console.log(
       `Generated ${formatMappingCount(generated.mappingCount)} for ${formatTargetPath(targetPath)}.`,
     )

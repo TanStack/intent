@@ -633,9 +633,7 @@ describe('runEditPackageJsonAll', () => {
   it('updates only packages with skills in pnpm monorepo', () => {
     const monoRoot = createMonorepo()
 
-    const results = runEditPackageJsonAll(monoRoot) as Array<
-      MonorepoResult<EditPackageJsonResult>
-    >
+    const results = runEditPackageJsonAll(monoRoot) as Array<MonorepoResult>
 
     expect(Array.isArray(results)).toBe(true)
     expect(results).toHaveLength(1)
@@ -653,9 +651,7 @@ describe('runEditPackageJsonAll', () => {
   it('updates only packages with skills using package.json workspaces', () => {
     const monoRoot = createMonorepo({ usePackageJsonWorkspaces: true })
 
-    const results = runEditPackageJsonAll(monoRoot) as Array<
-      MonorepoResult<EditPackageJsonResult>
-    >
+    const results = runEditPackageJsonAll(monoRoot) as Array<MonorepoResult>
 
     expect(Array.isArray(results)).toBe(true)
     expect(results).toHaveLength(1)

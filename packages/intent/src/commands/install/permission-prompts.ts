@@ -10,7 +10,10 @@ import {
 import { compileExcludePatterns, isSkillExcluded } from '../../core/excludes.js'
 import { parseSkillSources } from '../../core/skill-sources.js'
 import { compileSkillSourcePolicy } from '../../core/source-policy.js'
-import { selectedPermissionSkills } from './permissions.js'
+import {
+  parsePermissionPackageId,
+  selectedPermissionSkills,
+} from './permissions.js'
 import type { PermissionPackage, PermissionPrompts } from './permissions.js'
 
 export interface ClackPermissionRuntime {
@@ -19,6 +22,22 @@ export interface ClackPermissionRuntime {
   cancel: typeof cancel
   isCancel: typeof isCancel
   select: typeof select
+}
+
+type PermissionSkill = PermissionPackage['skills'][number]
+
+function ruleCoversSkill(
+  matcher: ReturnType<typeof compileSkillSourcePolicy>['matchers'][number],
+  name: string,
+  kind: 'npm' | 'workspace',
+  skill: string | undefined,
+): boolean {
+  return (
+    matcher.matchesPackage(name, kind) &&
+    (!('skill' in matcher.source) ||
+      matcher.source.skill === undefined ||
+      matcher.source.skill === skill)
+  )
 }
 
 function descriptionHint(description: string): string {
@@ -48,6 +67,31 @@ export function createPermissionPrompts(
     if (!runtime.isCancel(value)) return false
     runtime.cancel('Permissions: canceled.', { output: stdout })
     return true
+  }
+  const inspectSkills = async (
+    message: string,
+    backLabel: string,
+    skills: Array<PermissionSkill>,
+    option: (skill: PermissionSkill) => {
+      label: string
+      hint: string | undefined
+    },
+    heading: (skill: PermissionSkill) => string,
+  ): Promise<boolean> => {
+    for (;;) {
+      const skill = await runtime.autocomplete<PermissionSkill | 'back'>({
+        ...searchablePicker,
+        message,
+        options: [
+          { value: 'back', label: backLabel },
+          ...skills.map((entry) => ({ value: entry, ...option(entry) })),
+        ],
+      })
+      if (canceled(skill)) return true
+      if (skill === 'back') return false
+      console.log(heading(skill))
+      console.log(stripVTControlCharacters(skill.description))
+    }
   }
 
   const prompts: PermissionPrompts = {
@@ -143,32 +187,22 @@ export function createPermissionPrompts(
           )
           continue
         }
-        for (;;) {
-          const skill = await runtime.autocomplete<
-            PermissionPackage['skills'][number] | 'back'
-          >({
-            ...searchablePicker,
-            message: 'Inspect a skill — type a package or skill name to filter',
-            options: [
-              { value: 'back', label: 'Back to setup' },
-              ...packages
-                .flatMap((pkg) => pkg.skills)
-                .map((entry) => ({
-                  value: entry,
-                  label: `${entry.id}${entry.excluded ? ' (excluded)' : ''}`,
-                  hint: entry.excluded
-                    ? 'Unavailable because of intent.exclude'
-                    : descriptionHint(entry.description),
-                })),
-            ],
-          })
-          if (canceled(skill)) return null
-          if (skill === 'back') break
-          console.log(
-            `\n${skill.id}${skill.excluded ? ' — excluded by intent.exclude' : ''}`,
+        if (
+          await inspectSkills(
+            'Inspect a skill — type a package or skill name to filter',
+            'Back to setup',
+            packages.flatMap((pkg) => pkg.skills),
+            (skill) => ({
+              label: `${skill.id}${skill.excluded ? ' (excluded)' : ''}`,
+              hint: skill.excluded
+                ? 'Unavailable because of intent.exclude'
+                : descriptionHint(skill.description),
+            }),
+            (skill) =>
+              `\n${skill.id}${skill.excluded ? ' — excluded by intent.exclude' : ''}`,
           )
-          console.log(stripVTControlCharacters(skill.description))
-        }
+        )
+          return null
       }
     },
     editPermissions: async (packages, initial) => {
@@ -217,12 +251,8 @@ export function createPermissionPrompts(
             if ('pattern' in source) return !selection.skills.includes('*')
             // A collection of exact skills does not grant future package skills.
             return (
-              !policy.matchers.some(
-                (matcher) =>
-                  matcher.matchesPackage(source.id, source.kind) &&
-                  (!('skill' in matcher.source) ||
-                    matcher.source.skill === undefined ||
-                    matcher.source.skill === source.skill),
+              !policy.matchers.some((matcher) =>
+                ruleCoversSkill(matcher, source.id, source.kind, source.skill),
               ) && !selection.skills.includes('*')
             )
           })
@@ -254,10 +284,7 @@ export function createPermissionPrompts(
               const discovered =
                 rule === '*' ||
                 packages.some((pkg) => {
-                  const kind = pkg.id.startsWith('workspace:')
-                    ? 'workspace'
-                    : 'npm'
-                  const name = pkg.id.replace(/^workspace:/, '')
+                  const { kind, name } = parsePermissionPackageId(pkg.id)
                   return (
                     matcher?.matchesPackage(name, kind) &&
                     (skillName === undefined ||
@@ -301,15 +328,10 @@ export function createPermissionPrompts(
           const excludes = compileExcludePatterns(selection.exclude)
           const reasons = new Map<string, string>()
           for (const pkg of packages) {
-            const kind = pkg.id.startsWith('workspace:') ? 'workspace' : 'npm'
-            const name = pkg.id.replace(/^workspace:/, '')
+            const { kind, name } = parsePermissionPackageId(pkg.id)
             for (const skill of pkg.skills) {
-              const matcher = policy.matchers.find(
-                (entry) =>
-                  entry.matchesPackage(name, kind) &&
-                  (!('skill' in entry.source) ||
-                    entry.source.skill === undefined ||
-                    entry.source.skill === skill.name),
+              const matcher = policy.matchers.find((entry) =>
+                ruleCoversSkill(entry, name, kind, skill.name),
               )
               reasons.set(
                 skill.id,
@@ -325,26 +347,16 @@ export function createPermissionPrompts(
               )
             }
           }
-          for (;;) {
-            const skill = await runtime.autocomplete<
-              PermissionPackage['skills'][number] | 'back'
-            >({
-              ...searchablePicker,
-              message: 'Inspect current access — type to filter',
-              options: [
-                { value: 'back', label: 'Back to permission review' },
-                ...allSkills.map((entry) => ({
-                  value: entry,
-                  label: entry.id,
-                  hint: reasons.get(entry.id),
-                })),
-              ],
-            })
-            if (canceled(skill)) return null
-            if (skill === 'back') break
-            console.log(`${skill.id} — ${reasons.get(skill.id)}`)
-            console.log(stripVTControlCharacters(skill.description))
-          }
+          if (
+            await inspectSkills(
+              'Inspect current access — type to filter',
+              'Back to permission review',
+              allSkills,
+              (skill) => ({ label: skill.id, hint: reasons.get(skill.id) }),
+              (skill) => `${skill.id} — ${reasons.get(skill.id)}`,
+            )
+          )
+            return null
         }
       }
     },
