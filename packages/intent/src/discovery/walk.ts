@@ -11,20 +11,15 @@ import type { IntentPackage } from '../shared/types.js'
 
 type PackageJson = Record<string, unknown>
 
-export interface CreateDependencyWalkerOptions {
+export function createDependencyWalker(opts: {
   fsCache: IntentFsCache
   projectRoot: string
-  readPkgJson: (dirPath: string) => PackageJson | null
-  getFsIdentity: (path: string) => string
-  /** Marks a directory `resolveDepDir` returned as its own identity. */
-  primeFsIdentity: (realPath: string) => void
   scanNodeModulesDir: (nodeModulesDir: string) => void
   tryRegister: (dirPath: string, fallbackName: string) => boolean
   packages: Array<IntentPackage>
   warnings: Array<string>
-}
-
-export function createDependencyWalker(opts: CreateDependencyWalkerOptions) {
+}) {
+  const { fsCache } = opts
   const walkVisited = new Set<string>()
   const depDirCache = new Map<string, Map<string, string | null>>()
   const depDirResolution = createDepDirCache()
@@ -33,7 +28,7 @@ export function createDependencyWalker(opts: CreateDependencyWalkerOptions) {
     depName: string,
     fromDir: string,
   ): string | null {
-    const fromKey = opts.getFsIdentity(fromDir)
+    const fromKey = fsCache.getFsIdentity(fromDir)
     let byDepName = depDirCache.get(fromKey)
     if (!byDepName) {
       byDepName = new Map()
@@ -45,7 +40,7 @@ export function createDependencyWalker(opts: CreateDependencyWalkerOptions) {
       depDir = resolveDepDir(depName, fromDir, depDirResolution)
       byDepName.set(depName, depDir)
       // The result is already a real directory, so its identity is itself.
-      if (depDir) opts.primeFsIdentity(depDir)
+      if (depDir) fsCache.primeFsIdentity(depDir)
     }
 
     return depDir
@@ -68,11 +63,11 @@ export function createDependencyWalker(opts: CreateDependencyWalkerOptions) {
   function walkDeps(pkgDir: string, pkgName: string): void {
     // Resolve from the realpath: a pnpm symlink path can't resolve store-only
     // transitive deps, and walkVisited dedups on realpath so no later retry.
-    const pkgKey = opts.getFsIdentity(pkgDir)
+    const pkgKey = fsCache.getFsIdentity(pkgDir)
     if (walkVisited.has(pkgKey)) return
     walkVisited.add(pkgKey)
 
-    const pkgJson = opts.readPkgJson(pkgDir)
+    const pkgJson = fsCache.readPackageJson(pkgDir)
     if (!pkgJson) {
       opts.warnings.push(
         `Could not read package.json for ${pkgName} (skipping dependency walk)`,
@@ -99,7 +94,7 @@ export function createDependencyWalker(opts: CreateDependencyWalkerOptions) {
     dirPath: string,
     label: string,
   ): PackageJson | null {
-    const result = opts.fsCache.readPackageJsonResult(dirPath)
+    const result = fsCache.readPackageJsonResult(dirPath)
     if (!result.packageJson) {
       const code = (result.error as NodeJS.ErrnoException | null)?.code
       if (code !== 'ENOENT') {
@@ -118,7 +113,7 @@ export function createDependencyWalker(opts: CreateDependencyWalkerOptions) {
   }
 
   function walkWorkspacePackages(): void {
-    for (const wsDir of findWorkspacePackages(opts.projectRoot, opts.fsCache)) {
+    for (const wsDir of findWorkspacePackages(opts.projectRoot, fsCache)) {
       opts.scanNodeModulesDir(join(wsDir, 'node_modules'))
 
       const wsPkg = readPkgJsonWithWarning(wsDir, 'workspace')
@@ -131,11 +126,11 @@ export function createDependencyWalker(opts: CreateDependencyWalkerOptions) {
   function scanNestedNodeModulesDir(nodeModulesDir: string): void {
     for (const dirPath of listNestedNodeModulesPackageDirs(
       nodeModulesDir,
-      opts.getFsIdentity,
+      fsCache.getFsIdentity,
     )) {
       if (!opts.tryRegister(dirPath, 'unknown')) continue
 
-      const pkgJson = opts.readPkgJson(dirPath)
+      const pkgJson = fsCache.readPackageJson(dirPath)
       const pkgName =
         typeof pkgJson?.name === 'string' ? pkgJson.name : 'unknown'
       walkDeps(dirPath, pkgName)

@@ -192,7 +192,7 @@ export function resolveDepDir(
  * cache turns those repeats into map hits. It is never refreshed, so create
  * one per scan rather than sharing it across runs.
  */
-export interface DepDirCache {
+interface DepDirCache {
   /** `existsSync` result per `node_modules` directory. */
   nodeModulesDirs: Map<string, boolean>
   /** Resolution result per `node_modules/<dep>` candidate path. */

@@ -17,7 +17,7 @@ import { main } from '../src/cli.js'
 import { listIntentSkills, loadIntentSkill } from '../src/core/index.js'
 import { scanForIntents } from '../src/discovery/scanner.js'
 import { buildIntentSkillsBlock } from '../src/commands/install/guidance.js'
-import { formatRuntimeSkillLookupHint } from '../src/skills/paths.js'
+import { formatRuntimeSkillLookupComment } from '../src/skills/paths.js'
 import { nodeReadFs } from '../src/shared/fs-identity.js'
 import { formatIntentCommand } from '../src/shared/command-runner.js'
 import type { Stats } from 'node:fs'
@@ -86,7 +86,7 @@ describe('discovered command arguments', () => {
       expect(await main(['list'])).toBe(0)
       expect(log.mock.calls.flat().join('\n')).toContain(command)
 
-      const hint = formatRuntimeSkillLookupHint({ packageName, skillName })
+      const hint = formatRuntimeSkillLookupComment({ packageName, skillName })
       const hintCommand = hint.split('`')[1]!
       const runners = ['npm', 'pnpm', 'yarn', 'bun', 'unknown'] as const
       const stubs =
@@ -160,7 +160,7 @@ describe('discovered command arguments', () => {
       'Cannot generate an Intent command',
     )
     expect(() =>
-      formatRuntimeSkillLookupHint({ packageName, skillName }),
+      formatRuntimeSkillLookupComment({ packageName, skillName }),
     ).toThrow('Cannot generate an Intent command')
   })
 
@@ -177,7 +177,7 @@ describe('discovered command arguments', () => {
         'Cannot generate an Intent command',
       )
       expect(() =>
-        formatRuntimeSkillLookupHint({
+        formatRuntimeSkillLookupComment({
           packageName: unsafePackage,
           skillName: 'core',
         }),

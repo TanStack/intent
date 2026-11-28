@@ -1673,6 +1673,7 @@ describe('scanIntentPackageAtRoot', () => {
 
     const result = scanIntentPackageAtRoot(pkgDir, {
       fallbackName: '@tanstack/query',
+      includeSkillMetadata: true,
       projectRoot: root,
       skillNameHint: 'query/cache',
     })
@@ -1709,6 +1710,7 @@ describe('scanIntentPackageAtRoot', () => {
 
     const result = scanIntentPackageAtRoot(pkgDir, {
       fallbackName: '@tanstack/router-core',
+      includeSkillMetadata: true,
       projectRoot: root,
       skillNameHint: 'auth-and-guards',
     })
@@ -1742,6 +1744,7 @@ describe('scanIntentPackageAtRoot', () => {
 
     const result = scanIntentPackageAtRoot(pkgDir, {
       fallbackName: '@tanstack/query',
+      includeSkillMetadata: true,
       projectRoot: root,
       skillNameHint: 'cache',
     })

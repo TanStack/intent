@@ -74,7 +74,7 @@ export function isResolveSkillUseError(
   return error instanceof ResolveSkillUseError
 }
 
-export interface ResolveSkillEntryResult {
+interface ResolveSkillEntryResult {
   skill: SkillEntry | null
   suggestedSkills: Array<string>
 }

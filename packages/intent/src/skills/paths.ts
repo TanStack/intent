@@ -1,38 +1,12 @@
 import { existsSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, relative, win32 } from 'node:path'
 import { toPosixPath } from '../shared/paths.js'
 import { formatIntentCommand } from '../shared/command-runner.js'
 import type { SkillUse } from './use.js'
 import type { SkillEntry } from '../shared/types.js'
 
-const RUNTIME_SKILL_LOOKUP_COMMENT_PATTERN =
-  /^Runtime lookup only: run `(?:npx @tanstack\/intent@latest|npm exec --no -- intent) load [^`]+ --path`, and load its reported path for this session\. Do not copy the resolved path into this file\.$/
-
 export function isAbsolutePath(path: string): boolean {
-  return (
-    path.startsWith('/') ||
-    path.startsWith('\\') ||
-    /^[A-Za-z]:[\\/]/.test(path)
-  )
-}
-
-function getPathSegments(path: string): Array<string> {
-  return path.replace(/\\/g, '/').split('/')
-}
-
-function isPackageManagerInternalSegment(segment: string): boolean {
-  return segment === '.pnpm' || segment === '.bun' || segment === '.yarn'
-}
-
-export function isStableLoadPath(path: string): boolean {
-  const normalized = path.trim()
-  const segments = getPathSegments(normalized)
-  return (
-    normalized !== '' &&
-    !isAbsolutePath(normalized) &&
-    !segments.includes('..') &&
-    !segments.some(isPackageManagerInternalSegment)
-  )
+  return win32.isAbsolute(path)
 }
 
 export function rewriteSkillLoadPaths({
@@ -69,13 +43,4 @@ export function formatRuntimeSkillLookupComment(target: SkillUse): string {
     '--path',
   ])
   return `Runtime lookup only: run \`${command}\`, and load its reported path for this session. Do not copy the resolved path into this file.`
-}
-
-export function isRuntimeSkillLookupComment(value: string): boolean {
-  const comment = value.trim().replace(/^#\s*/, '')
-  return RUNTIME_SKILL_LOOKUP_COMMENT_PATTERN.test(comment)
-}
-
-export function formatRuntimeSkillLookupHint(target: SkillUse): string {
-  return `Lookup: ${formatRuntimeSkillLookupComment(target)}`
 }

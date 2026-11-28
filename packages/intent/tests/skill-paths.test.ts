@@ -4,10 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   formatRuntimeSkillLookupComment,
-  formatRuntimeSkillLookupHint,
   isAbsolutePath,
-  isRuntimeSkillLookupComment,
-  isStableLoadPath,
   rewriteSkillLoadPaths,
 } from '../src/skills/paths.js'
 import type { SkillEntry } from '../src/shared/types.js'
@@ -43,21 +40,6 @@ describe('skill path helpers', () => {
     expect(
       isAbsolutePath('node_modules/@tanstack/query/skills/core/SKILL.md'),
     ).toBe(false)
-  })
-
-  it('allows only stable repo-relative load paths', () => {
-    expect(
-      isStableLoadPath('node_modules/@tanstack/query/skills/core/SKILL.md'),
-    ).toBe(true)
-    expect(isStableLoadPath('/home/sarah/project/SKILL.md')).toBe(false)
-    expect(isStableLoadPath('../outside/skills/core/SKILL.md')).toBe(false)
-    expect(
-      isStableLoadPath(
-        'node_modules/.pnpm/@tanstack+query@1.0.0/node_modules/@tanstack/query/skills/core/SKILL.md',
-      ),
-    ).toBe(false)
-    expect(isStableLoadPath('\\Users\\sarah\\project\\SKILL.md')).toBe(false)
-    expect(isStableLoadPath('')).toBe(false)
   })
 
   it('rewrites to stable node_modules load paths when a top-level package path exists', () => {
@@ -114,7 +96,6 @@ describe('skill path helpers', () => {
     }
 
     const comment = formatRuntimeSkillLookupComment(target)
-    const hint = formatRuntimeSkillLookupHint(target)
 
     expect(comment).toContain(
       'npm exec --no -- intent load @tanstack/query#query-core/fetching --path',
@@ -122,13 +103,5 @@ describe('skill path helpers', () => {
     expect(comment).toContain('Do not copy the resolved path into this file.')
     expect(comment).not.toContain('grep')
     expect(comment).not.toContain('|')
-    expect(hint).toBe(`Lookup: ${comment}`)
-    expect(isRuntimeSkillLookupComment(comment)).toBe(true)
-    expect(isRuntimeSkillLookupComment(`# ${comment}`)).toBe(true)
-    expect(
-      isRuntimeSkillLookupComment(
-        'Runtime lookup only: run `npm exec --no -- intent load foo#bar`.',
-      ),
-    ).toBe(false)
   })
 })

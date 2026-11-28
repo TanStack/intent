@@ -1,14 +1,15 @@
-import { join, sep } from 'node:path'
+import { join, relative, sep } from 'node:path'
+import { isRecord, stringArray } from '../shared/guards.js'
 import { rewriteSkillLoadPaths } from '../skills/paths.js'
 import { listNodeModulesPackageDirs } from '../shared/node-modules.js'
+import { compareVersions, normalizeVersion } from '../shared/version.js'
+import type { IntentFsCache } from './fs-cache.js'
 import type {
   IntentConfig,
   IntentPackage,
   NodeModulesScanTarget,
   SkillEntry,
 } from '../shared/types.js'
-
-type PackageJson = Record<string, unknown>
 
 function isLocalToProject(dirPath: string, projectRoot: string): boolean {
   return (
@@ -17,46 +18,99 @@ function isLocalToProject(dirPath: string, projectRoot: string): boolean {
   )
 }
 
-export interface CreatePackageRegistrarOptions {
-  comparePackageVersions: (a: string, b: string) => number
-  deriveIntentConfig: (pkgJson: PackageJson) => IntentConfig | null
-  discoverSkills: (skillsDir: string, packageName: string) => Array<SkillEntry>
-  getPackageDepth: (packageRoot: string, projectRoot: string) => number
-  getPackageKind: (packageRoot: string) => IntentPackage['kind']
-  packageIndexes: Map<string, number>
-  packages: Array<IntentPackage>
-  projectRoot: string
-  readPkgJson: (dirPath: string) => PackageJson | null
-  getFsIdentity: (path: string) => string
-  /**
-   * Existence check routed through the scan's active filesystem, so package
-   * roots inside a Yarn PnP zip cache are seen (the static `node:fs` binding
-   * does not see Yarn's libzip patch).
-   */
-  exists: (path: string) => boolean
-  rememberVariant: (pkg: IntentPackage) => void
-  validateIntentField: (intent: unknown) => IntentConfig | null
-  warnings: Array<string>
+function validateIntentField(intent: unknown): IntentConfig | null {
+  if (!isRecord(intent)) return null
+
+  if (intent.version !== 1) return null
+  if (typeof intent.repo !== 'string' || !intent.repo) return null
+  if (typeof intent.docs !== 'string' || !intent.docs) return null
+
+  const requires = Array.isArray(intent.requires)
+    ? stringArray(intent.requires)
+    : undefined
+
+  return {
+    version: 1,
+    repo: intent.repo,
+    docs: intent.docs,
+    requires,
+  }
 }
 
-export function createPackageRegistrar(opts: CreatePackageRegistrarOptions) {
-  const attemptedPackageRoots = new Set<string>()
-  const attemptedRawDirs = new Set<string>()
-  const scannedNodeModulesDirs = new Set<string>()
-
-  function shouldAttemptPackageRoot(dirPath: string): boolean {
-    const key = opts.getFsIdentity(dirPath)
-    attemptedRawDirs.add(key)
-    if (attemptedPackageRoots.has(key)) return false
-    attemptedPackageRoots.add(key)
-    return true
+/**
+ * Derive an IntentConfig from standard package.json fields when no explicit
+ * `intent` field is present. A package with a `skills/` directory signals
+ * intent support; `repo` and `docs` are derived from `repository` and
+ * `homepage`.
+ */
+function deriveIntentConfig(
+  pkgJson: Record<string, unknown>,
+): IntentConfig | null {
+  const { repository } = pkgJson
+  let repo: string | null = null
+  if (typeof repository === 'string') {
+    repo = repository
+  } else if (isRecord(repository) && typeof repository.url === 'string') {
+    repo = repository.url
+      .replace(/^git\+/, '')
+      .replace(/\.git$/, '')
+      .replace(/^https?:\/\/github\.com\//, '')
   }
+
+  const docs =
+    typeof pkgJson.homepage === 'string' ? pkgJson.homepage : undefined
+
+  if (!repo) return null
+
+  const requires =
+    isRecord(pkgJson.intent) && Array.isArray(pkgJson.intent.requires)
+      ? stringArray(pkgJson.intent.requires)
+      : undefined
+
+  return {
+    version: 1,
+    repo,
+    docs: docs ?? '',
+    requires,
+  }
+}
+
+function getPackageDepth(packageRoot: string, projectRoot: string): number {
+  return relative(projectRoot, packageRoot).split(sep).length
+}
+
+function comparePackageVersions(a: string, b: string): number {
+  const versionA = normalizeVersion(a)
+  const versionB = normalizeVersion(b)
+
+  if (!versionA || !versionB) {
+    if (versionA) return 1
+    if (versionB) return -1
+    return 0
+  }
+
+  return compareVersions(versionA, versionB)
+}
+
+export function createPackageRegistrar(opts: {
+  discoverSkills: (skillsDir: string, packageName: string) => Array<SkillEntry>
+  fsCache: IntentFsCache
+  getPackageKind: (packageRoot: string) => IntentPackage['kind']
+  packages: Array<IntentPackage>
+  projectRoot: string
+  rememberVariant: (pkg: IntentPackage) => void
+  warnings: Array<string>
+}) {
+  const { fsCache } = opts
+  const packageIndexes = new Map<string, number>()
+  const attemptedDirs = new Set<string>()
+  const scannedNodeModulesDirs = new Set<string>()
 
   function scanNodeModulesDir(
     nodeModulesDir: string,
     source: IntentPackage['source'] = 'local',
   ): void {
-    const key = opts.getFsIdentity(nodeModulesDir)
+    const key = fsCache.getFsIdentity(nodeModulesDir)
     if (scannedNodeModulesDirs.has(key)) return
     scannedNodeModulesDirs.add(key)
 
@@ -79,15 +133,19 @@ export function createPackageRegistrar(opts: CreatePackageRegistrarOptions) {
     fallbackName: string,
     source: IntentPackage['source'] = 'local',
   ): boolean {
-    if (attemptedRawDirs.has(dirPath)) return false
-    attemptedRawDirs.add(dirPath)
+    if (attemptedDirs.has(dirPath)) return false
+    attemptedDirs.add(dirPath)
 
     const skillsDir = join(dirPath, 'skills')
-    if (!opts.exists(skillsDir)) return false
+    if (!fsCache.exists(skillsDir)) return false
 
-    if (!shouldAttemptPackageRoot(dirPath)) return false
+    const key = fsCache.getFsIdentity(dirPath)
+    if (key !== dirPath) {
+      if (attemptedDirs.has(key)) return false
+      attemptedDirs.add(key)
+    }
 
-    const pkgJson = opts.readPkgJson(dirPath)
+    const pkgJson = fsCache.readPackageJson(dirPath)
     if (!pkgJson) {
       opts.warnings.push(`Could not read package.json for ${dirPath}`)
       return false
@@ -97,8 +155,7 @@ export function createPackageRegistrar(opts: CreatePackageRegistrarOptions) {
     const version =
       typeof pkgJson.version === 'string' ? pkgJson.version : '0.0.0'
     const intent =
-      opts.validateIntentField(pkgJson.intent) ??
-      opts.deriveIntentConfig(pkgJson)
+      validateIntentField(pkgJson.intent) ?? deriveIntentConfig(pkgJson)
     if (!intent) {
       opts.warnings.push(
         `${name} has a skills/ directory but could not determine repo/docs from package.json (add a "repository" field or explicit "intent" config)`,
@@ -126,33 +183,29 @@ export function createPackageRegistrar(opts: CreatePackageRegistrarOptions) {
       kind: opts.getPackageKind(dirPath),
       source,
     }
-    const existingIndex = opts.packageIndexes.get(name)
+    const existingIndex = packageIndexes.get(name)
     if (existingIndex === undefined) {
       opts.rememberVariant(candidate)
-      opts.packageIndexes.set(name, opts.packages.push(candidate) - 1)
+      packageIndexes.set(name, opts.packages.push(candidate) - 1)
       return true
     }
 
     const existing = opts.packages[existingIndex]!
-    if (existing.packageRoot === candidate.packageRoot) {
-      return false
-    }
-
     opts.rememberVariant(existing)
     opts.rememberVariant(candidate)
 
-    const existingDepth = opts.getPackageDepth(
+    const existingDepth = getPackageDepth(
       existing.packageRoot,
       opts.projectRoot,
     )
-    const candidateDepth = opts.getPackageDepth(
+    const candidateDepth = getPackageDepth(
       candidate.packageRoot,
       opts.projectRoot,
     )
     const shouldReplace =
       candidateDepth < existingDepth ||
       (candidateDepth === existingDepth &&
-        opts.comparePackageVersions(candidate.version, existing.version) > 0)
+        comparePackageVersions(candidate.version, existing.version) > 0)
 
     if (shouldReplace) {
       opts.packages[existingIndex] = candidate

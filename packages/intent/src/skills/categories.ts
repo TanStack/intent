@@ -1,6 +1,6 @@
 import type { SkillEntry } from '../shared/types.js'
 
-export type SkillCategory = 'maintainer' | 'meta' | 'reference' | 'task'
+type SkillCategory = 'maintainer' | 'meta' | 'reference' | 'task'
 
 const MAINTAINER_TYPES = new Set(['maintainer', 'maintainer-only'])
 

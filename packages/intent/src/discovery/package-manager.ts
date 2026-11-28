@@ -19,6 +19,14 @@ function readPackageManagerField(
   return null
 }
 
+export function findPnpFileInDir(dir: string): string | null {
+  for (const fileName of ['.pnp.cjs', '.pnp.js']) {
+    const pnpPath = join(dir, fileName)
+    if (existsSync(pnpPath)) return pnpPath
+  }
+  return null
+}
+
 function detectPackageManagerInDir(
   dir: string,
   fsCache: IntentFsCache,
@@ -26,9 +34,7 @@ function detectPackageManagerInDir(
   const packageManager = readPackageManagerField(dir, fsCache)
   if (packageManager) return packageManager
 
-  if (existsSync(join(dir, '.pnp.cjs')) || existsSync(join(dir, '.pnp.js'))) {
-    return 'yarn'
-  }
+  if (findPnpFileInDir(dir)) return 'yarn'
   if (existsSync(join(dir, 'pnpm-lock.yaml'))) return 'pnpm'
   if (existsSync(join(dir, 'bun.lockb')) || existsSync(join(dir, 'bun.lock'))) {
     return 'bun'

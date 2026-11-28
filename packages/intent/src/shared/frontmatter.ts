@@ -1,4 +1,5 @@
 import { parse as parseYaml } from 'yaml'
+import { isRecord } from './guards.js'
 import { nodeReadFs } from './fs-identity.js'
 import type { ReadFs } from './fs-identity.js'
 
@@ -11,8 +12,8 @@ export function readScalarField(
   key: string,
 ): string | undefined {
   const metadata = fm?.metadata
-  if (metadata && typeof metadata === 'object' && !Array.isArray(metadata)) {
-    const nested = (metadata as Record<string, unknown>)[key]
+  if (isRecord(metadata)) {
+    const nested = metadata[key]
     if (typeof nested === 'string') return nested
   }
   const top = fm?.[key]

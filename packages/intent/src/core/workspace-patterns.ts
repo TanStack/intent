@@ -12,19 +12,12 @@ function normalizeWorkspacePattern(pattern: string): string {
   return pattern.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
 }
 
-/**
- * Plain code-unit order. `localeCompare` would initialize the ICU collator
- * (~7ms on first use, on every CLI run) and its order depends on the process
- * locale; code-unit order is free and identical on every machine.
- */
-function compareCodeUnits(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0
-}
-
+// Default sort is code-unit order: no ICU collator start-up (~7ms with
+// localeCompare) and the same order on every machine.
 function normalizeWorkspacePatterns(patterns: Array<string>): Array<string> {
   return [
     ...new Set(patterns.map(normalizeWorkspacePattern).filter(Boolean)),
-  ].sort(compareCodeUnits)
+  ].sort()
 }
 
 function parseWorkspacePatternList(
@@ -35,11 +28,10 @@ function parseWorkspacePatternList(
     return null
   }
 
-  if (!Array.isArray(value)) {
-    throw new TypeError(`${fieldName} must be an array of strings`)
-  }
-
-  if (value.some((pattern) => typeof pattern !== 'string')) {
+  if (
+    !Array.isArray(value) ||
+    value.some((pattern) => typeof pattern !== 'string')
+  ) {
     throw new TypeError(`${fieldName} must be an array of strings`)
   }
 
@@ -110,8 +102,21 @@ function warnConfigError(path: string, err: unknown): void {
 
 type WorkspacePatternSource = {
   fileName: string
-  read: (path: string, fsCache?: IntentFsCache) => unknown
+  read?: (path: string) => unknown
   getPatterns: (config: unknown) => Array<string> | null
+}
+
+function denoWorkspaceSource(fileName: string): WorkspacePatternSource {
+  return {
+    fileName,
+    read: readJsoncFile,
+    getPatterns: (config) =>
+      parseWorkspacePatternField(
+        isRecord(config) ? config.workspace : undefined,
+        `${fileName}#workspace`,
+        'members',
+      ),
+  }
 }
 
 const workspacePatternSources: Array<WorkspacePatternSource> = [
@@ -126,7 +131,6 @@ const workspacePatternSources: Array<WorkspacePatternSource> = [
   },
   {
     fileName: 'package.json',
-    read: (path, fsCache) => readPackageJson(dirname(path), fsCache),
     getPatterns: (config) =>
       parseWorkspacePatternField(
         isRecord(config) ? config.workspaces : undefined,
@@ -134,26 +138,8 @@ const workspacePatternSources: Array<WorkspacePatternSource> = [
         'packages',
       ),
   },
-  {
-    fileName: 'deno.json',
-    read: readJsoncFile,
-    getPatterns: (config) =>
-      parseWorkspacePatternField(
-        isRecord(config) ? config.workspace : undefined,
-        'deno.json#workspace',
-        'members',
-      ),
-  },
-  {
-    fileName: 'deno.jsonc',
-    read: readJsoncFile,
-    getPatterns: (config) =>
-      parseWorkspacePatternField(
-        isRecord(config) ? config.workspace : undefined,
-        'deno.jsonc#workspace',
-        'members',
-      ),
-  },
+  denoWorkspaceSource('deno.json'),
+  denoWorkspaceSource('deno.jsonc'),
 ]
 
 const workspaceCaches = new WeakMap<
@@ -184,29 +170,20 @@ export function readWorkspacePatterns(
   if (cached !== undefined) return cached
   for (const source of workspacePatternSources) {
     const path = join(root, source.fileName)
-
-    if (
-      source.fileName === 'package.json' &&
-      !lstatSync(path, { throwIfNoEntry: false })
-    ) {
-      continue
-    }
-    if (source.fileName !== 'package.json' && !existsSync(path)) {
-      continue
-    }
+    let read = source.read
 
     // An unreadable ancestor may own inherited policy. Never turn it into
     // a cached "no workspace" result, even when a child has its own allowlist.
-    const packageJson =
-      source.fileName === 'package.json'
-        ? source.read(path, fsCache)
-        : undefined
+    if (!read) {
+      if (!lstatSync(path, { throwIfNoEntry: false })) continue
+      const packageJson = readPackageJson(root, fsCache)
+      read = () => packageJson
+    } else if (!existsSync(path)) {
+      continue
+    }
+
     try {
-      const patterns = source.getPatterns(
-        source.fileName === 'package.json'
-          ? packageJson
-          : source.read(path, fsCache),
-      )
+      const patterns = source.getPatterns(read(path))
       if (patterns) {
         cache?.set(root, patterns)
         return patterns
@@ -253,9 +230,7 @@ export function resolveWorkspacePackages(
     resolveWorkspacePatternSegments(root, pattern.split('/'), includedDirs)
   }
 
-  return [...includedDirs]
-    .filter((dir) => !excludedDirs.has(dir))
-    .sort(compareCodeUnits)
+  return [...includedDirs].filter((dir) => !excludedDirs.has(dir)).sort()
 }
 
 /** Recursively matches path segments: `*` matches one level, `**` matches zero or more levels. */
@@ -352,8 +327,7 @@ export function findPackagesWithSkills(
   root: string,
   fsCache?: IntentFsCache,
 ): Array<string> {
-  return findWorkspacePackages(root, fsCache).filter((dir) => {
-    const skillsDir = join(dir, 'skills')
-    return existsSync(skillsDir) && hasAnySkillFile(skillsDir)
-  })
+  return findWorkspacePackages(root, fsCache).filter((dir) =>
+    hasAnySkillFile(join(dir, 'skills')),
+  )
 }

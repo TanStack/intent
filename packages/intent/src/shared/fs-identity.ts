@@ -47,7 +47,7 @@ export const nodeReadFs: ReadFs = {
   fstatSync,
 }
 
-export interface FsIdentityResolver {
+interface FsIdentityResolver {
   (path: string): string
   /**
    * Record that `realPath` is already an identity (not a symlink), so a later
@@ -57,9 +57,7 @@ export interface FsIdentityResolver {
   prime: (realPath: string) => void
 }
 
-export function createFsIdentityCache(
-  getFs: () => ReadFs = () => nodeReadFs,
-): FsIdentityResolver {
+export function createFsIdentityCache(getFs: () => ReadFs): FsIdentityResolver {
   const cache = new Map<string, string>()
 
   const getIdentity = ((path: string): string => {

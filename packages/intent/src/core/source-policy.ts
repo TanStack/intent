@@ -34,7 +34,7 @@ export const MIGRATION_NOTICE =
 export const EMPTY_NOTE =
   'intent.skills is empty — no skill sources are permitted.'
 
-export interface SourcePolicyOptions {
+interface SourcePolicyOptions {
   audience?: IntentAudience
   config: SkillSourcesConfig
   excludeMatchers: Array<ExcludeMatcher>
@@ -43,7 +43,7 @@ export interface SourcePolicyOptions {
 type LoadRefusalCode =
   'package-excluded' | 'package-not-listed' | 'skill-excluded'
 
-export interface LoadRefusal {
+interface LoadRefusal {
   code: LoadRefusalCode
   message: string
 }
@@ -183,11 +183,10 @@ function formatUnlistedNotice(
     return `${sourceCount} discovered ${pluralize(sourceCount, 'skill source', 'skill sources')} with ${skillCount} ${pluralize(skillCount, 'skill', 'skills')} ${pluralize(sourceCount, 'is', 'are')} hidden because ${pluralize(sourceCount, 'it is', 'they are')} not listed in intent.skills. Ask the user to run \`intent list --show-hidden\` outside the agent session to review candidates.`
   }
 
-  const noun = sourceCount === 1 ? 'package ships' : 'packages ship'
-  return `${sourceCount} discovered ${noun} skills but ${sourceCount === 1 ? 'is' : 'are'} not listed in intent.skills: ${sorted.map((source) => source.name).join(', ')}. Add to opt in.`
+  return `${sourceCount} discovered ${pluralize(sourceCount, 'package ships', 'packages ship')} skills but ${pluralize(sourceCount, 'is', 'are')} not listed in intent.skills: ${sorted.map((source) => source.name).join(', ')}. Add to opt in.`
 }
 
-export interface SourcePolicyResult {
+interface SourcePolicyResult {
   hiddenSourceCount: number
   hiddenSources: Array<IntentHiddenSourceSummary>
   packages: Array<IntentPackage>
@@ -281,7 +280,7 @@ export function readSkillSourcesConfig(
   return { mode: 'absent' }
 }
 
-export interface PolicedScan {
+interface PolicedScan {
   hiddenSourceCount: number
   hiddenSources: Array<IntentHiddenSourceSummary>
   scan: ScanResult
