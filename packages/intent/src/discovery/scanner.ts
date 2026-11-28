@@ -484,11 +484,7 @@ export function scanForIntents(
   const fsCache =
     (options as ScanOptionsWithFsCache).fsCache ?? createIntentFsCache()
   const workspaceRoot = findWorkspaceRoot(projectRoot, fsCache)
-  const packageManager = detectPackageManager(
-    projectRoot,
-    [workspaceRoot],
-    fsCache,
-  )
+  const packageManager = detectPackageManager(projectRoot, fsCache)
   const nodeModulesDir = join(projectRoot, 'node_modules')
   const explicitGlobalNodeModules =
     process.env.INTENT_GLOBAL_NODE_MODULES?.trim() || null
@@ -671,19 +667,8 @@ export function scanForIntents(
       break
     case 'global':
       scanGlobalPackages()
+      walkKnownPackages()
       break
-  }
-
-  if (!nodeModules.local.exists && !nodeModules.global.exists) {
-    return {
-      packageManager,
-      packages,
-      warnings,
-      notices: [],
-      conflicts,
-      nodeModules,
-      stats: fsCache.getStats(),
-    }
   }
 
   for (const pkg of packages) {

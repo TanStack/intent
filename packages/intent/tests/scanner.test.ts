@@ -76,19 +76,51 @@ describe('scanForIntents', () => {
     expect(result.packages).toEqual([])
   })
 
-  it('handles empty package name without producing double-slash paths', () => {
-    const pkgDir = createDir(root, 'node_modules', 'no-name-pkg')
-    writeJson(join(pkgDir, 'package.json'), {
-      name: '',
+  it.each(['', '   '])(
+    'skips a package whose name is %j, with a warning that names the directory',
+    (name) => {
+      const pkgDir = createDir(root, 'node_modules', 'no-name-pkg')
+      writeJson(join(pkgDir, 'package.json'), {
+        name,
+        version: '1.0.0',
+        intent: { version: 1, repo: 'test/pkg', docs: 'docs/' },
+      })
+      const skillDir = createDir(pkgDir, 'skills', 'core')
+      writeSkillMd(skillDir, { name: 'core', description: 'Core skill' })
+
+      const result = scanForIntents(root)
+      expect(result.packages).toEqual([])
+      expect(result.warnings).toHaveLength(1)
+      expect(result.warnings[0]).toContain(pkgDir)
+    },
+  )
+
+  it('skips packages without a name instead of merging them into one package', () => {
+    const firstDir = createDir(root, 'node_modules', 'first-nameless')
+    writeJson(join(firstDir, 'package.json'), {
       version: '1.0.0',
-      intent: { version: 1, repo: 'test/pkg', docs: 'docs/' },
+      intent: { version: 1, repo: 'test/first', docs: 'docs/' },
     })
-    const skillDir = createDir(pkgDir, 'skills', 'core')
-    writeSkillMd(skillDir, { name: 'core', description: 'Core skill' })
+    writeSkillMd(createDir(firstDir, 'skills', 'core'), {
+      name: 'core',
+      description: 'First skill',
+    })
+    const secondDir = createDir(root, 'node_modules', 'second-nameless')
+    writeJson(join(secondDir, 'package.json'), {
+      version: '2.0.0',
+      intent: { version: 1, repo: 'test/second', docs: 'docs/' },
+    })
+    writeSkillMd(createDir(secondDir, 'skills', 'core'), {
+      name: 'core',
+      description: 'Second skill',
+    })
 
     const result = scanForIntents(root)
-    expect(result.packages).toHaveLength(1)
-    expect(result.packages[0]!.skills[0]!.path).not.toContain('//')
+    expect(result.packages).toEqual([])
+    expect(result.conflicts).toEqual([])
+    expect(result.warnings).toHaveLength(2)
+    expect(result.warnings.some((w) => w.includes(firstDir))).toBe(true)
+    expect(result.warnings.some((w) => w.includes(secondDir))).toBe(true)
   })
 
   it('discovers an intent-enabled package with skills', () => {
@@ -428,12 +460,36 @@ describe('scanForIntents', () => {
     expect(result.warnings).toHaveLength(1)
   })
 
+  it('does not replace an unsupported intent version with a config derived from repository', () => {
+    const pkgDir = createDir(root, 'node_modules', 'wrong-ver')
+    writeJson(join(pkgDir, 'package.json'), {
+      name: 'wrong-ver',
+      version: '1.0.0',
+      intent: { version: 99, repo: 'declared/repo', docs: 'docs/' },
+      repository: { url: 'git+https://github.com/derived/repo.git' },
+    })
+    writeSkillMd(createDir(pkgDir, 'skills', 'core'), {
+      name: 'core',
+      description: 'Core skill',
+    })
+
+    const result = scanForIntents(root)
+    expect(result.packages).toEqual([])
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]).toContain('wrong-ver')
+  })
+
   it('sorts packages by dependency order (requires)', () => {
     const coreDir = createDir(root, 'node_modules', '@tanstack', 'db')
     writeJson(join(coreDir, 'package.json'), {
       name: '@tanstack/db',
       version: '0.5.0',
-      intent: { version: 1, repo: 'TanStack/db', docs: 'docs/' },
+      intent: {
+        version: 1,
+        repo: 'TanStack/db',
+        docs: 'docs/',
+        requires: ['@tanstack/react-db'],
+      },
     })
     const coreSkill = createDir(coreDir, 'skills', 'db-core')
     writeSkillMd(coreSkill, { name: 'db-core', description: 'Core' })
@@ -442,12 +498,7 @@ describe('scanForIntents', () => {
     writeJson(join(reactDir, 'package.json'), {
       name: '@tanstack/react-db',
       version: '0.5.0',
-      intent: {
-        version: 1,
-        repo: 'TanStack/db',
-        docs: 'docs/',
-        requires: ['@tanstack/db'],
-      },
+      intent: { version: 1, repo: 'TanStack/db', docs: 'docs/' },
     })
     const reactSkill = createDir(reactDir, 'skills', 'react-db')
     writeSkillMd(reactSkill, {
@@ -457,8 +508,8 @@ describe('scanForIntents', () => {
 
     const result = scanForIntents(root)
     expect(result.packages).toHaveLength(2)
-    expect(result.packages[0]!.name).toBe('@tanstack/db')
-    expect(result.packages[1]!.name).toBe('@tanstack/react-db')
+    expect(result.packages[0]!.name).toBe('@tanstack/react-db')
+    expect(result.packages[1]!.name).toBe('@tanstack/db')
   })
 
   it('skips packages without skills/ directory', () => {
@@ -586,6 +637,87 @@ describe('scanForIntents', () => {
     ).toBe(true)
   })
 
+  it('prefers a nested, older local package over a global package with the same name', () => {
+    process.env.INTENT_GLOBAL_NODE_MODULES = globalRoot
+    writeJson(join(root, 'package.json'), {
+      name: 'app',
+      private: true,
+      dependencies: { host: '1.0.0' },
+    })
+    const hostDir = createDir(root, 'node_modules', 'host')
+    writeJson(join(hostDir, 'package.json'), {
+      name: 'host',
+      version: '1.0.0',
+      dependencies: { '@tanstack/query': '4.0.0' },
+    })
+
+    const localPkgDir = createDir(hostDir, 'node_modules', '@tanstack', 'query')
+    writeJson(join(localPkgDir, 'package.json'), {
+      name: '@tanstack/query',
+      version: '4.0.0',
+      intent: { version: 1, repo: 'TanStack/query', docs: 'docs/' },
+    })
+    writeSkillMd(createDir(localPkgDir, 'skills', 'fetching'), {
+      name: 'fetching',
+      description: 'Local fetching skill',
+    })
+
+    const globalPkgDir = createDir(globalRoot, '@tanstack', 'query')
+    writeJson(join(globalPkgDir, 'package.json'), {
+      name: '@tanstack/query',
+      version: '5.1.0',
+      intent: { version: 1, repo: 'TanStack/query', docs: 'docs/' },
+    })
+    writeSkillMd(createDir(globalPkgDir, 'skills', 'fetching'), {
+      name: 'fetching',
+      description: 'Global fetching skill',
+    })
+
+    const result = scanForIntents(root, { includeGlobal: true })
+
+    expect(result.packages).toHaveLength(1)
+    expect(result.packages[0]!.source).toBe('local')
+    expect(result.packages[0]!.version).toBe('4.0.0')
+    expect(result.packages[0]!.packageRoot).toBe(localPkgDir)
+  })
+
+  it.each(['local-and-global', 'global'] as const)(
+    'lists a dependency of a global package as global with scope %s',
+    (scope) => {
+      process.env.INTENT_GLOBAL_NODE_MODULES = globalRoot
+
+      const toolDir = createDir(globalRoot, 'gtool')
+      writeJson(join(toolDir, 'package.json'), {
+        name: 'gtool',
+        version: '1.0.0',
+        dependencies: { gdep: '1.0.0' },
+        intent: { version: 1, repo: 'test/gtool', docs: 'docs/' },
+      })
+      writeSkillMd(createDir(toolDir, 'skills', 'tool'), {
+        name: 'tool',
+        description: 'Global tool skill',
+      })
+
+      const depDir = createDir(toolDir, 'node_modules', 'gdep')
+      writeJson(join(depDir, 'package.json'), {
+        name: 'gdep',
+        version: '1.0.0',
+        intent: { version: 1, repo: 'test/gdep', docs: 'docs/' },
+      })
+      writeSkillMd(createDir(depDir, 'skills', 'dep'), {
+        name: 'dep',
+        description: 'Global dependency skill',
+      })
+
+      const result = scanForIntents(root, { scope })
+      const sources = result.packages.map((pkg) => [pkg.name, pkg.source])
+
+      expect(sources).toHaveLength(2)
+      expect(sources).toContainEqual(['gtool', 'global'])
+      expect(sources).toContainEqual(['gdep', 'global'])
+    },
+  )
+
   it('ignores global packages by default even when configured', () => {
     process.env.INTENT_GLOBAL_NODE_MODULES = globalRoot
 
@@ -709,6 +841,109 @@ describe('scanForIntents', () => {
     expect(versionWarning).toContain('Using 5.0.0')
   })
 
+  it('chooses the highest version when one same-name copy sits in a scoped directory', () => {
+    const plainDir = createDir(root, 'node_modules', 'copy-0')
+    const scopedDir = createDir(root, 'node_modules', '@alias', 'copy-1')
+    for (const [copyDir, version] of [
+      [plainDir, '1.0.0'],
+      [scopedDir, '2.0.0'],
+    ] as const) {
+      writeJson(join(copyDir, 'package.json'), {
+        name: 'lib',
+        version,
+        intent: { version: 1, repo: 'test/lib', docs: 'docs/' },
+      })
+      writeSkillMd(createDir(copyDir, 'skills', 'core'), {
+        name: 'core',
+        description: `Lib ${version} skill`,
+      })
+    }
+
+    const result = scanForIntents(root)
+
+    expect(result.packages).toHaveLength(1)
+    expect(result.packages[0]!.version).toBe('2.0.0')
+    expect(result.packages[0]!.packageRoot).toBe(scopedDir)
+  })
+
+  it('lists a nested package by its own path when a different top-level copy exists', () => {
+    writeJson(join(root, 'package.json'), {
+      name: 'app',
+      private: true,
+      dependencies: { host: '1.0.0' },
+    })
+    const topLevelDir = createDir(root, 'node_modules', 'pkg')
+    writeJson(join(topLevelDir, 'package.json'), {
+      name: 'pkg',
+      version: '1.0.0',
+    })
+    const hostDir = createDir(root, 'node_modules', 'host')
+    writeJson(join(hostDir, 'package.json'), {
+      name: 'host',
+      version: '1.0.0',
+      dependencies: { pkg: '2.0.0' },
+    })
+    const nestedDir = createDir(hostDir, 'node_modules', 'pkg')
+    writeJson(join(nestedDir, 'package.json'), {
+      name: 'pkg',
+      version: '2.0.0',
+      intent: { version: 1, repo: 'test/pkg', docs: 'docs/' },
+    })
+    writeSkillMd(createDir(nestedDir, 'skills', 'core'), {
+      name: 'core',
+      description: 'Core skill',
+    })
+
+    const result = scanForIntents(root)
+
+    expect(result.packages).toHaveLength(1)
+    expect(result.packages[0]!.skills[0]!.path).toBe(
+      'node_modules/host/node_modules/pkg/skills/core/SKILL.md',
+    )
+  })
+
+  it('discovers a skill package reached only through an optional dependency under pnpm', () => {
+    writeFileSync(join(root, 'pnpm-lock.yaml'), '')
+    writeJson(join(root, 'package.json'), {
+      name: 'consumer',
+      version: '1.0.0',
+      dependencies: { host: '1.0.0' },
+    })
+
+    const pnpmDir = join(root, 'node_modules', '.pnpm')
+    const optionalStore = createDir(
+      pnpmDir,
+      'optional-skills@1.0.0',
+      'node_modules',
+      'optional-skills',
+    )
+    writeJson(join(optionalStore, 'package.json'), {
+      name: 'optional-skills',
+      version: '1.0.0',
+      intent: { version: 1, repo: 'test/optional-skills', docs: 'docs/' },
+    })
+    writeSkillMd(createDir(optionalStore, 'skills', 'core'), {
+      name: 'core',
+      description: 'Optional skill',
+    })
+
+    const hostStore = createDir(pnpmDir, 'host@1.0.0', 'node_modules', 'host')
+    writeJson(join(hostStore, 'package.json'), {
+      name: 'host',
+      version: '1.0.0',
+      optionalDependencies: { 'optional-skills': '1.0.0' },
+    })
+    symlinkSync(
+      optionalStore,
+      join(pnpmDir, 'host@1.0.0', 'node_modules', 'optional-skills'),
+    )
+    symlinkSync(hostStore, join(root, 'node_modules', 'host'))
+
+    const result = scanForIntents(root)
+
+    expect(result.packages.map((pkg) => pkg.name)).toEqual(['optional-skills'])
+  })
+
   it('keeps same-name packages at different installed roots as separate variants', () => {
     writeJson(join(root, 'package.json'), {
       name: 'app',
@@ -766,6 +1001,11 @@ describe('scanForIntents', () => {
 
     expect(result.packages).toHaveLength(1)
     expect(result.packages[0]!.name).toBe('@tanstack/router')
+    expect(result.packages[0]!.packageRoot).toBe(hoistedRouterDir)
+    expect(conflict?.chosen).toEqual({
+      version: '1.0.0',
+      packageRoot: hoistedRouterDir,
+    })
     expect(conflict?.variants).toEqual(
       expect.arrayContaining([
         { version: '1.0.0', packageRoot: hoistedRouterDir },
@@ -873,6 +1113,69 @@ describe('scanForIntents', () => {
     const result = scanForIntents(appDir)
     expect(result.packages).toHaveLength(1)
     expect(result.packages[0]!.name).toBe('@tanstack/db')
+  })
+
+  it('reports version conflicts and requires order when scanning from a workspace package subdir', () => {
+    writeJson(join(root, 'package.json'), {
+      name: 'monorepo',
+      private: true,
+      workspaces: ['packages/*'],
+    })
+
+    const appDir = createDir(root, 'packages', 'app')
+    writeJson(join(appDir, 'package.json'), {
+      name: '@monorepo/app',
+      version: '1.0.0',
+      dependencies: { 'a-bindings': '1.0.0', 'z-core': '1.0.0' },
+    })
+
+    const bindingsDir = createDir(root, 'node_modules', 'a-bindings')
+    writeJson(join(bindingsDir, 'package.json'), {
+      name: 'a-bindings',
+      version: '1.0.0',
+      dependencies: { 'z-core': '2.0.0' },
+      intent: {
+        version: 1,
+        repo: 'test/bindings',
+        docs: 'docs/',
+        requires: ['z-core'],
+      },
+    })
+    writeSkillMd(createDir(bindingsDir, 'skills', 'bindings'), {
+      name: 'bindings',
+      description: 'Bindings skill',
+    })
+
+    const hoistedCoreDir = createDir(root, 'node_modules', 'z-core')
+    const nestedCoreDir = createDir(bindingsDir, 'node_modules', 'z-core')
+    for (const [coreDir, version] of [
+      [hoistedCoreDir, '1.0.0'],
+      [nestedCoreDir, '2.0.0'],
+    ] as const) {
+      writeJson(join(coreDir, 'package.json'), {
+        name: 'z-core',
+        version,
+        intent: { version: 1, repo: 'test/core', docs: 'docs/' },
+      })
+      writeSkillMd(createDir(coreDir, 'skills', 'core'), {
+        name: 'core',
+        description: 'Core skill',
+      })
+    }
+
+    const result = scanForIntents(appDir)
+
+    expect(result.packages.map((pkg) => pkg.name)).toEqual([
+      'z-core',
+      'a-bindings',
+    ])
+    expect(result.conflicts).toHaveLength(1)
+    expect(result.conflicts[0]!.packageName).toBe('z-core')
+    expect(
+      result.warnings.some((warning) =>
+        warning.includes('Found 2 installed variants of z-core'),
+      ),
+    ).toBe(true)
   })
 
   it('discovers skills in workspace package dependencies from monorepo root', () => {
@@ -1871,6 +2174,23 @@ describe('package manager detection', () => {
     createDir(root, 'node_modules')
     const result = scanForIntents(root)
     expect(result.packageManager).toBe('unknown')
+  })
+
+  it('ignores a lockfile above the directory that holds .git', () => {
+    writeFileSync(join(root, 'yarn.lock'), '')
+    const projectDir = createDir(root, 'project')
+    createDir(projectDir, '.git')
+    createDir(projectDir, 'node_modules')
+    const result = scanForIntents(projectDir)
+    expect(result.packageManager).toBe('unknown')
+  })
+
+  it('detects a lockfile in the directory that holds .git from a subdirectory', () => {
+    writeFileSync(join(root, 'pnpm-lock.yaml'), '')
+    createDir(root, '.git')
+    const packageDir = createDir(root, 'packages', 'app')
+    const result = scanForIntents(packageDir)
+    expect(result.packageManager).toBe('pnpm')
   })
 
   it('throws for Deno without node_modules', () => {

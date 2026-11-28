@@ -35,14 +35,17 @@ const COERCE =
 
 const MAX_VERSION_LENGTH = 256
 
+const NUMERIC_IDENTIFIER = /^\d+$/
+
 function toNumber(value: string): number | null {
   const parsed = Number(value)
   return Number.isSafeInteger(parsed) ? parsed : null
 }
 
 function parseVersion(version: string): ParsedVersion | null {
+  // Like semver, the length cap applies to the input before it is trimmed.
+  if (version.length > MAX_VERSION_LENGTH) return null
   const trimmed = version.trim()
-  if (trimmed.length > MAX_VERSION_LENGTH) return null
   const match = FULL_VERSION.exec(trimmed)
   if (!match) return null
 
@@ -53,7 +56,7 @@ function parseVersion(version: string): ParsedVersion | null {
 
   const prerelease = match[4]
     ? match[4].split('.').map((identifier) => {
-        if (!/^\d+$/.test(identifier)) return identifier
+        if (!NUMERIC_IDENTIFIER.test(identifier)) return identifier
         const numeric = Number(identifier)
         return Number.isSafeInteger(numeric) ? numeric : identifier
       })
@@ -99,9 +102,15 @@ export function normalizeVersion(version: string): string | null {
 }
 
 function compareIdentifiers(a: string | number, b: string | number): number {
-  const aNumeric = typeof a === 'number'
-  const bNumeric = typeof b === 'number'
-  if (aNumeric && bNumeric) return a === b ? 0 : a < b ? -1 : 1
+  // A digit-only identifier above the safe integer range stays a string so it
+  // prints unchanged, but like semver it still compares as a number.
+  const aNumeric = typeof a === 'number' || NUMERIC_IDENTIFIER.test(a)
+  const bNumeric = typeof b === 'number' || NUMERIC_IDENTIFIER.test(b)
+  if (aNumeric && bNumeric) {
+    const left = Number(a)
+    const right = Number(b)
+    return left === right ? 0 : left < right ? -1 : 1
+  }
   // Numeric identifiers always have lower precedence than alphanumeric ones.
   if (aNumeric) return -1
   if (bNumeric) return 1

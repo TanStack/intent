@@ -18,6 +18,12 @@ function isLocalToProject(dirPath: string, projectRoot: string): boolean {
   )
 }
 
+function declaresUnsupportedIntentVersion(intent: unknown): boolean {
+  return (
+    isRecord(intent) && intent.version !== undefined && intent.version !== 1
+  )
+}
+
 function validateIntentField(intent: unknown): IntentConfig | null {
   if (!isRecord(intent)) return null
 
@@ -76,7 +82,11 @@ function deriveIntentConfig(
 }
 
 function getPackageDepth(packageRoot: string, projectRoot: string): number {
-  return relative(projectRoot, packageRoot).split(sep).length
+  const segments = relative(projectRoot, packageRoot).split(sep)
+  // A scope directory is part of the package's place in node_modules, not a
+  // nesting level: `node_modules/@scope/pkg` is as shallow as `node_modules/pkg`.
+  const isInScopeDir = segments.at(-2)?.startsWith('@') === true
+  return isInScopeDir ? segments.length - 1 : segments.length
 }
 
 function comparePackageVersions(a: string, b: string): number {
@@ -90,6 +100,22 @@ function comparePackageVersions(a: string, b: string): number {
   }
 
   return compareVersions(versionA, versionB)
+}
+
+function shouldReplacePackage(
+  existing: IntentPackage,
+  candidate: IntentPackage,
+  projectRoot: string,
+): boolean {
+  // Documented precedence: a local copy wins over a global copy of the same
+  // package, whatever their versions and paths.
+  if (candidate.source !== existing.source) return candidate.source === 'local'
+
+  const existingDepth = getPackageDepth(existing.packageRoot, projectRoot)
+  const candidateDepth = getPackageDepth(candidate.packageRoot, projectRoot)
+  if (candidateDepth !== existingDepth) return candidateDepth < existingDepth
+
+  return comparePackageVersions(candidate.version, existing.version) > 0
 }
 
 interface PackageRegistrarOptions {
@@ -117,7 +143,7 @@ export function createPackageRegistrar(opts: PackageRegistrarOptions) {
     scannedNodeModulesDirs.add(key)
 
     for (const dirPath of listNodeModulesPackageDirs(nodeModulesDir)) {
-      tryRegister(dirPath, 'unknown', source)
+      tryRegister(dirPath, null, source)
     }
   }
 
@@ -132,7 +158,7 @@ export function createPackageRegistrar(opts: PackageRegistrarOptions) {
 
   function tryRegister(
     dirPath: string,
-    fallbackName: string,
+    fallbackName: string | null,
     source: IntentPackage['source'] = 'local',
   ): boolean {
     if (attemptedDirs.has(dirPath)) return false
@@ -155,9 +181,29 @@ export function createPackageRegistrar(opts: PackageRegistrarOptions) {
       return false
     }
 
-    const name = typeof pkgJson.name === 'string' ? pkgJson.name : fallbackName
+    const declaredName =
+      typeof pkgJson.name === 'string' && pkgJson.name.trim() !== ''
+        ? pkgJson.name
+        : null
+    const name = declaredName ?? fallbackName
+    if (name === null) {
+      opts.warnings.push(
+        `Skipped the package at ${dirPath}: its package.json has no name`,
+      )
+      return false
+    }
+
     const version =
       typeof pkgJson.version === 'string' ? pkgJson.version : '0.0.0'
+    // An explicit version other than 1 is a format this release cannot read.
+    // Deriving a config from `repository` instead would hide that.
+    if (declaresUnsupportedIntentVersion(pkgJson.intent)) {
+      opts.warnings.push(
+        `${name} declares an unsupported "intent.version" in package.json (only version 1 is supported)`,
+      )
+      return false
+    }
+
     const intent =
       validateIntentField(pkgJson.intent) ?? deriveIntentConfig(pkgJson)
     if (!intent) {
@@ -171,6 +217,7 @@ export function createPackageRegistrar(opts: PackageRegistrarOptions) {
 
     if (isLocalToProject(dirPath, opts.projectRoot)) {
       rewriteSkillLoadPaths({
+        getFsIdentity: fsCache.getFsIdentity,
         packageName: name,
         packageRoot: dirPath,
         projectRoot: opts.projectRoot,
@@ -198,20 +245,7 @@ export function createPackageRegistrar(opts: PackageRegistrarOptions) {
     opts.rememberVariant(existing)
     opts.rememberVariant(candidate)
 
-    const existingDepth = getPackageDepth(
-      existing.packageRoot,
-      opts.projectRoot,
-    )
-    const candidateDepth = getPackageDepth(
-      candidate.packageRoot,
-      opts.projectRoot,
-    )
-    const shouldReplace =
-      candidateDepth < existingDepth ||
-      (candidateDepth === existingDepth &&
-        comparePackageVersions(candidate.version, existing.version) > 0)
-
-    if (shouldReplace) {
+    if (shouldReplacePackage(existing, candidate, opts.projectRoot)) {
       opts.packages[existingIndex] = candidate
     }
 

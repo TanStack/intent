@@ -11,8 +11,8 @@ import { normalizeReadlinkTarget } from './paths.js'
 import type { Dirent } from 'node:fs'
 
 /**
- * Read dependencies and peerDependencies (and optionally devDependencies) from
- * a parsed package.json object.
+ * Read dependencies, optionalDependencies, and peerDependencies (and
+ * optionally devDependencies) from a parsed package.json object.
  */
 export function getDeps(
   pkgJson: Record<string, unknown>,
@@ -20,8 +20,13 @@ export function getDeps(
 ): Array<string> {
   const deps = new Set<string>()
   const fields = includeDevDeps
-    ? ['dependencies', 'devDependencies', 'peerDependencies']
-    : ['dependencies', 'peerDependencies']
+    ? [
+        'dependencies',
+        'devDependencies',
+        'optionalDependencies',
+        'peerDependencies',
+      ]
+    : ['dependencies', 'optionalDependencies', 'peerDependencies']
   for (const field of fields) {
     const d = pkgJson[field]
     if (d && typeof d === 'object') {

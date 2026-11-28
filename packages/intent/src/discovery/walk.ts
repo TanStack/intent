@@ -15,7 +15,11 @@ interface DependencyWalkerOptions {
   fsCache: IntentFsCache
   projectRoot: string
   scanNodeModulesDir: (nodeModulesDir: string) => void
-  tryRegister: (dirPath: string, fallbackName: string) => boolean
+  tryRegister: (
+    dirPath: string,
+    fallbackName: string | null,
+    source: IntentPackage['source'],
+  ) => boolean
   packages: Array<IntentPackage>
   warnings: Array<string>
 }
@@ -48,21 +52,28 @@ export function createDependencyWalker(opts: DependencyWalkerOptions) {
     return depDir
   }
 
+  // A dependency is listed with the source of the package that brought it in:
+  // what a global package depends on is not part of the project.
   function walkDepsOf(
     pkgJson: PackageJson,
     fromDir: string,
+    source: IntentPackage['source'],
     includeDevDeps = false,
   ): void {
     for (const depName of getDeps(pkgJson, includeDevDeps)) {
       const depDir = resolveDepDirCached(depName, fromDir)
       if (!depDir) continue
 
-      opts.tryRegister(depDir, depName)
-      walkDeps(depDir, depName)
+      opts.tryRegister(depDir, depName, source)
+      walkDeps(depDir, depName, source)
     }
   }
 
-  function walkDeps(pkgDir: string, pkgName: string): void {
+  function walkDeps(
+    pkgDir: string,
+    pkgName: string,
+    source: IntentPackage['source'],
+  ): void {
     // Resolve from the realpath: a pnpm symlink path can't resolve store-only
     // transitive deps, and walkVisited dedups on realpath so no later retry.
     const pkgKey = fsCache.getFsIdentity(pkgDir)
@@ -77,19 +88,19 @@ export function createDependencyWalker(opts: DependencyWalkerOptions) {
       return
     }
 
-    walkDepsOf(pkgJson, pkgKey)
+    walkDepsOf(pkgJson, pkgKey, source)
   }
 
   function walkKnownPackages(): void {
     for (const pkg of [...opts.packages]) {
-      walkDeps(pkg.packageRoot, pkg.name)
+      walkDeps(pkg.packageRoot, pkg.name, pkg.source)
     }
   }
 
   function walkProjectDeps(): void {
     const projectPkg = readPkgJsonWithWarning(opts.projectRoot, 'project')
     if (!projectPkg) return
-    walkDepsOf(projectPkg, opts.projectRoot, true)
+    walkDepsOf(projectPkg, opts.projectRoot, 'local', true)
   }
 
   function readPkgJsonWithWarning(
@@ -120,7 +131,7 @@ export function createDependencyWalker(opts: DependencyWalkerOptions) {
 
       const wsPkg = readPkgJsonWithWarning(wsDir, 'workspace')
       if (wsPkg) {
-        walkDepsOf(wsPkg, wsDir)
+        walkDepsOf(wsPkg, wsDir, 'local')
       }
     }
   }
@@ -130,12 +141,12 @@ export function createDependencyWalker(opts: DependencyWalkerOptions) {
       nodeModulesDir,
       fsCache.getFsIdentity,
     )) {
-      if (!opts.tryRegister(dirPath, 'unknown')) continue
+      if (!opts.tryRegister(dirPath, null, 'local')) continue
 
       const pkgJson = fsCache.readPackageJson(dirPath)
       const pkgName =
         typeof pkgJson?.name === 'string' ? pkgJson.name : 'unknown'
-      walkDeps(dirPath, pkgName)
+      walkDeps(dirPath, pkgName, 'local')
     }
   }
 
