@@ -24,8 +24,6 @@ export interface ClackPermissionRuntime {
   select: typeof select
 }
 
-type PermissionSkill = PermissionPackage['skills'][number]
-
 function ruleCoversSkill(
   matcher: ReturnType<typeof compileSkillSourcePolicy>['matchers'][number],
   name: string,
@@ -67,31 +65,6 @@ export function createPermissionPrompts(
     if (!runtime.isCancel(value)) return false
     runtime.cancel('Permissions: canceled.', { output: stdout })
     return true
-  }
-  const inspectSkills = async (
-    message: string,
-    backLabel: string,
-    skills: Array<PermissionSkill>,
-    option: (skill: PermissionSkill) => {
-      label: string
-      hint: string | undefined
-    },
-    heading: (skill: PermissionSkill) => string,
-  ): Promise<boolean> => {
-    for (;;) {
-      const skill = await runtime.autocomplete<PermissionSkill | 'back'>({
-        ...searchablePicker,
-        message,
-        options: [
-          { value: 'back', label: backLabel },
-          ...skills.map((entry) => ({ value: entry, ...option(entry) })),
-        ],
-      })
-      if (canceled(skill)) return true
-      if (skill === 'back') return false
-      console.log(heading(skill))
-      console.log(stripVTControlCharacters(skill.description))
-    }
   }
 
   const prompts: PermissionPrompts = {
@@ -187,22 +160,32 @@ export function createPermissionPrompts(
           )
           continue
         }
-        if (
-          await inspectSkills(
-            'Inspect a skill — type a package or skill name to filter',
-            'Back to setup',
-            packages.flatMap((pkg) => pkg.skills),
-            (skill) => ({
-              label: `${skill.id}${skill.excluded ? ' (excluded)' : ''}`,
-              hint: skill.excluded
-                ? 'Unavailable because of intent.exclude'
-                : descriptionHint(skill.description),
-            }),
-            (skill) =>
-              `\n${skill.id}${skill.excluded ? ' — excluded by intent.exclude' : ''}`,
+        for (;;) {
+          const skill = await runtime.autocomplete<
+            PermissionPackage['skills'][number] | 'back'
+          >({
+            ...searchablePicker,
+            message: 'Inspect a skill — type a package or skill name to filter',
+            options: [
+              { value: 'back', label: 'Back to setup' },
+              ...packages
+                .flatMap((pkg) => pkg.skills)
+                .map((entry) => ({
+                  value: entry,
+                  label: `${entry.id}${entry.excluded ? ' (excluded)' : ''}`,
+                  hint: entry.excluded
+                    ? 'Unavailable because of intent.exclude'
+                    : descriptionHint(entry.description),
+                })),
+            ],
+          })
+          if (canceled(skill)) return null
+          if (skill === 'back') break
+          console.log(
+            `\n${skill.id}${skill.excluded ? ' — excluded by intent.exclude' : ''}`,
           )
-        )
-          return null
+          console.log(stripVTControlCharacters(skill.description))
+        }
       }
     },
     editPermissions: async (packages, initial) => {
@@ -347,16 +330,26 @@ export function createPermissionPrompts(
               )
             }
           }
-          if (
-            await inspectSkills(
-              'Inspect current access — type to filter',
-              'Back to permission review',
-              allSkills,
-              (skill) => ({ label: skill.id, hint: reasons.get(skill.id) }),
-              (skill) => `${skill.id} — ${reasons.get(skill.id)}`,
-            )
-          )
-            return null
+          for (;;) {
+            const skill = await runtime.autocomplete<
+              PermissionPackage['skills'][number] | 'back'
+            >({
+              ...searchablePicker,
+              message: 'Inspect current access — type to filter',
+              options: [
+                { value: 'back', label: 'Back to permission review' },
+                ...allSkills.map((entry) => ({
+                  value: entry,
+                  label: entry.id,
+                  hint: reasons.get(entry.id),
+                })),
+              ],
+            })
+            if (canceled(skill)) return null
+            if (skill === 'back') break
+            console.log(`${skill.id} — ${reasons.get(skill.id)}`)
+            console.log(stripVTControlCharacters(skill.description))
+          }
         }
       }
     },

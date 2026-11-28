@@ -2,7 +2,6 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, relative } from 'node:path'
 import { applyEdits, modify } from 'jsonc-parser'
 import { isRecord } from '../shared/guards.js'
-import { toPosixPath } from '../shared/paths.js'
 import { parseFrontmatter } from '../shared/frontmatter.js'
 import { stringList } from './add.js'
 import {
@@ -267,7 +266,7 @@ export function planDistribution(
     }
     exported.push({
       name: selectedName,
-      path: toPosixPath(relative(project.root, path)),
+      path: relative(project.root, path).replaceAll('\\', '/'),
     })
   }
   const paths = exported.map((skill) => `./${dirname(skill.path)}`)

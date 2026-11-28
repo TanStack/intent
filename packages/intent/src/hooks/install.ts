@@ -403,12 +403,14 @@ function installAgentHook({
     scriptPath,
     buildHookRunnerScript(agent, catalogCommand, loadCommand),
   )
+  const relativeScriptPath = relative(root, scriptPath)
+  const projectScript =
+    scope === 'project' ? toPosixPath(relativeScriptPath) : null
   const configStatus = updateJsonConfig(configPath, (config) =>
     upsertAdapterHooks({
       config,
       configKind: adapter.configKind,
-      projectScript:
-        scope === 'project' ? toPosixPath(relative(root, scriptPath)) : null,
+      projectScript,
       scriptPath,
     }),
   )
@@ -533,12 +535,18 @@ function updateJsonConfig(
   filePath: string,
   update: (config: Record<string, unknown>) => Record<string, unknown>,
 ): HookInstallStatus {
-  const current = existsSync(filePath) ? readFileSync(filePath, 'utf8') : ''
+  const existed = existsSync(filePath)
+  const current = existed ? readFileSync(filePath, 'utf8') : ''
   const parsed = current.trim() ? parseJsonObject(filePath, current) : {}
-  return writeIfChanged(
-    filePath,
-    `${JSON.stringify(update(parsed), null, 2)}\n`,
-  )
+  const next = `${JSON.stringify(update(parsed), null, 2)}\n`
+
+  if (current === next) {
+    return 'unchanged'
+  }
+
+  mkdirSync(dirname(filePath), { recursive: true })
+  writeFileSync(filePath, next)
+  return existed ? 'updated' : 'created'
 }
 
 function writeIfChanged(filePath: string, content: string): HookInstallStatus {

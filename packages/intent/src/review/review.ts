@@ -16,7 +16,7 @@ import { resolveProjectContext } from '../core/project-context.js'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
 import { recordNames, runGit } from '../maintainer/project.js'
 import { errorMessage, isRecord } from '../shared/guards.js'
-import { isDefaultSkillPath, toPosixPath } from '../shared/paths.js'
+import { isDefaultSkillPath } from '../shared/paths.js'
 import { parseFrontmatter } from '../shared/frontmatter.js'
 
 type Snapshot = Record<string, string | null>
@@ -614,7 +614,10 @@ export function createReview(cwd: string, baseRef?: string): ReviewReport {
         targetPath: safePath(root, file),
         fsCache,
       })
-      const packageDir = toPosixPath(relative(root, packageRoot ?? root))
+      const packageDir = relative(root, packageRoot ?? root).replaceAll(
+        '\\',
+        '/',
+      )
       for (const source of sources) {
         try {
           if (typeof source !== 'string')

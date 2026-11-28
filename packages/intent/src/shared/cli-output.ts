@@ -24,11 +24,9 @@ export function printNotices(
 ): void {
   if (notices.length === 0) return
 
-  const suppressed =
-    options.noNotices === true ||
-    TRUE_LIKE_VALUES.has(
-      process.env.INTENT_NO_NOTICES?.trim().toLowerCase() ?? '',
-    )
+  const envValue = process.env.INTENT_NO_NOTICES?.trim().toLowerCase()
+  const suppressedByEnv = envValue ? TRUE_LIKE_VALUES.has(envValue) : false
+  const suppressed = options.noNotices === true || suppressedByEnv
   // ALLOW_ALL_NOTICE stays visible even when suppressed: agent hooks read
   // warnings/conflicts but never notices, so keeping it here (rather than in
   // warnings) also keeps it out of agent-injected context automatically.

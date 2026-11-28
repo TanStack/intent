@@ -3,7 +3,6 @@ import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { parseDocument, stringify } from 'yaml'
 import { isRecord } from '../shared/guards.js'
-import { toPosixPath } from '../shared/paths.js'
 import { resolveProjectContext } from '../core/project-context.js'
 import type { StdioOptions } from 'node:child_process'
 import type { IntentFsCache } from '../discovery/fs-cache.js'
@@ -110,7 +109,7 @@ export function recordPath(
 ): string {
   return projectPath(
     project.root,
-    toPosixPath(join(project.artifacts, name)),
+    join(project.artifacts, name).replaceAll('\\', '/'),
     checked,
   )
 }
@@ -234,12 +233,14 @@ export function planSetupRecords(
     'skill_tree.yaml': stringify({
       library,
       generated_from: {
-        domain_map: toPosixPath(
-          relative(root, recordPath(project, 'domain_map.yaml', checked)),
-        ),
-        skill_spec: toPosixPath(
-          relative(root, recordPath(project, 'skill_spec.md', checked)),
-        ),
+        domain_map: relative(
+          root,
+          recordPath(project, 'domain_map.yaml', checked),
+        ).replaceAll('\\', '/'),
+        skill_spec: relative(
+          root,
+          recordPath(project, 'skill_spec.md', checked),
+        ).replaceAll('\\', '/'),
       },
       skills: [],
     }),

@@ -92,7 +92,7 @@ function comparePackageVersions(a: string, b: string): number {
   return compareVersions(versionA, versionB)
 }
 
-export function createPackageRegistrar(opts: {
+interface PackageRegistrarOptions {
   discoverSkills: (skillsDir: string, packageName: string) => Array<SkillEntry>
   fsCache: IntentFsCache
   getPackageKind: (packageRoot: string) => IntentPackage['kind']
@@ -100,7 +100,9 @@ export function createPackageRegistrar(opts: {
   projectRoot: string
   rememberVariant: (pkg: IntentPackage) => void
   warnings: Array<string>
-}) {
+}
+
+export function createPackageRegistrar(opts: PackageRegistrarOptions) {
   const { fsCache } = opts
   const packageIndexes = new Map<string, number>()
   const attemptedDirs = new Set<string>()
@@ -137,6 +139,8 @@ export function createPackageRegistrar(opts: {
     attemptedDirs.add(dirPath)
 
     const skillsDir = join(dirPath, 'skills')
+    // Checked through the scan's active filesystem: the static `node:fs`
+    // binding does not see package roots inside a Yarn PnP zip cache.
     if (!fsCache.exists(skillsDir)) return false
 
     const key = fsCache.getFsIdentity(dirPath)

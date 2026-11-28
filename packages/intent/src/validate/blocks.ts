@@ -1017,6 +1017,8 @@ export async function describeSkillExamples(
   return summaries
 }
 
+// Share the result of validation with the maintainer report, without retaining
+// compiler state across invocations or skipping any validation roots.
 export function summarizeSkillExamples(
   result: SkillBlockCheck,
   skills: ReadonlyArray<{ file: string; content: string }>,

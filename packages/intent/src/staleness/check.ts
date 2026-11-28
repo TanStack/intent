@@ -170,28 +170,18 @@ function sameStringList(
   )
 }
 
-function artifactNamesPackage(
-  artifact: IntentArtifactSkill,
-  packageName: string,
-  relPackageDir: string,
-): boolean {
-  return (
-    artifact.packages.includes(packageName) ||
-    artifact.packages.includes(relPackageDir) ||
-    artifact.path?.startsWith(`${relPackageDir}/`) === true
-  )
-}
-
 function artifactPackageMatches(
   artifact: IntentArtifactSkill,
   packageName: string,
   relPackageDir: string,
 ): boolean {
-  return (
-    !relPackageDir ||
-    artifactNamesPackage(artifact, packageName, relPackageDir) ||
-    (artifact.packages.length === 0 && artifact.path === undefined)
-  )
+  if (!relPackageDir) return true
+
+  if (artifact.packages.includes(packageName)) return true
+  if (artifact.packages.includes(relPackageDir)) return true
+  if (artifact.path?.startsWith(`${relPackageDir}/`)) return true
+
+  return artifact.packages.length === 0 && artifact.path === undefined
 }
 
 function resolveArtifactSkillPaths(
@@ -353,6 +343,20 @@ function buildArtifactSignals({
   return signals
 }
 
+function artifactCoversPackage(
+  artifact: IntentArtifactSkill,
+  packageName: string,
+  relPackageDir: string,
+): boolean {
+  return (
+    artifact.packages.includes(packageName) ||
+    artifact.packages.includes(relPackageDir) ||
+    artifact.package === packageName ||
+    artifact.package === relPackageDir ||
+    artifact.path?.startsWith(`${relPackageDir}/`) === true
+  )
+}
+
 export function buildWorkspaceCoverageSignals({
   artifactRoot,
   artifacts,
@@ -384,11 +388,8 @@ export function buildWorkspaceCoverageSignals({
     )
     if (ignored) continue
 
-    const hasArtifactCoverage = artifacts.skills.some(
-      (artifact) =>
-        artifactNamesPackage(artifact, packageName, relPackageDir) ||
-        artifact.package === packageName ||
-        artifact.package === relPackageDir,
+    const hasArtifactCoverage = artifacts.skills.some((artifact) =>
+      artifactCoversPackage(artifact, packageName, relPackageDir),
     )
 
     if (hasArtifactCoverage) continue

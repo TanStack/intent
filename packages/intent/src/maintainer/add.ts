@@ -4,7 +4,6 @@ import { stringify } from 'yaml'
 import { resolveProjectContext } from '../core/project-context.js'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
 import { isRecord } from '../shared/guards.js'
-import { toPosixPath } from '../shared/paths.js'
 import { parseFrontmatter } from '../shared/frontmatter.js'
 import {
   authoringMarker,
@@ -56,7 +55,7 @@ export function addSkill(
   return {
     path: plan.paths[0]!,
     files: plan.changes.map((change) =>
-      toPosixPath(relative(project.root, change.path)),
+      relative(project.root, change.path).replaceAll('\\', '/'),
     ),
   }
 }
@@ -130,7 +129,7 @@ export function planAddSkills(
       })
     }
     nextSpec = `${nextSpec.trimEnd()}\n\n- Registered \`${name}\` in \`${packageDir ?? '.'}\` (domain \`${options.domain}\`).${tasks.length ? ` Developer tasks: ${tasks.join('; ')}.` : ''} ${tasks.length ? 'Decisions and checks' : 'Task coverage, decisions, and checks'} still need to be recorded.\n`
-    paths.push(toPosixPath(join(packageDir ?? '', entry.path)))
+    paths.push(join(packageDir ?? '', entry.path).replaceAll('\\', '/'))
   }
   if (paths.length) {
     changes.push(

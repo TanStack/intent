@@ -25,7 +25,8 @@ export function isSkillUseParseError(
 }
 
 export function getPackageShortName(packageName: string): string {
-  return packageName.slice(packageName.lastIndexOf('/') + 1)
+  const lastSlash = packageName.lastIndexOf('/')
+  return packageName.slice(lastSlash + 1)
 }
 
 export function formatSkillUse(packageName: string, skillName: string): string {

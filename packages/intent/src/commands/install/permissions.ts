@@ -80,10 +80,12 @@ function selectorForPackage(pkg: IntentPackage): string {
   return pkg.kind === 'workspace' ? `workspace:${pkg.name}` : pkg.name
 }
 
-export function parsePermissionPackageId(id: string): {
+interface PermissionPackageId {
   kind: 'npm' | 'workspace'
   name: string
-} {
+}
+
+export function parsePermissionPackageId(id: string): PermissionPackageId {
   return id.startsWith('workspace:')
     ? { kind: 'workspace', name: id.slice('workspace:'.length) }
     : { kind: 'npm', name: id }

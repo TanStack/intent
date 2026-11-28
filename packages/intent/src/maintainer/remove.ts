@@ -1,6 +1,5 @@
 import { relative } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
-import { toPosixPath } from '../shared/paths.js'
 import { readDistribution } from './distribution.js'
 import {
   isActive,
@@ -66,7 +65,7 @@ export function retireSkill(
   if (spec === null)
     throw new Error('Missing skill_spec.md. Run intent maintainer setup.')
   const path = skillPath(project, entry)
-  const relativePath = toPosixPath(relative(project.root, path))
+  const relativePath = relative(project.root, path).replaceAll('\\', '/')
   const changes: Array<FileChange> = [
     { path: tree.path, source: tree.source, content: tree.document.toString() },
     {
@@ -79,7 +78,7 @@ export function retireSkill(
   return {
     path: relativePath,
     files: changes.map((change) =>
-      toPosixPath(relative(project.root, change.path)),
+      relative(project.root, change.path).replaceAll('\\', '/'),
     ),
     exists: existsSync(path),
   }

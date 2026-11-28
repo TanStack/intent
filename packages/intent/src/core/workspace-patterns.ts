@@ -183,7 +183,8 @@ export function readWorkspacePatterns(
     }
 
     try {
-      const patterns = source.getPatterns(read(path))
+      const config = read(path)
+      const patterns = source.getPatterns(config)
       if (patterns) {
         cache?.set(root, patterns)
         return patterns
@@ -327,7 +328,8 @@ export function findPackagesWithSkills(
   root: string,
   fsCache?: IntentFsCache,
 ): Array<string> {
-  return findWorkspacePackages(root, fsCache).filter((dir) =>
-    hasAnySkillFile(join(dir, 'skills')),
-  )
+  return findWorkspacePackages(root, fsCache).filter((dir) => {
+    const skillsDir = join(dir, 'skills')
+    return hasAnySkillFile(skillsDir)
+  })
 }

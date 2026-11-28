@@ -11,14 +11,16 @@ import type { IntentPackage } from '../shared/types.js'
 
 type PackageJson = Record<string, unknown>
 
-export function createDependencyWalker(opts: {
+interface DependencyWalkerOptions {
   fsCache: IntentFsCache
   projectRoot: string
   scanNodeModulesDir: (nodeModulesDir: string) => void
   tryRegister: (dirPath: string, fallbackName: string) => boolean
   packages: Array<IntentPackage>
   warnings: Array<string>
-}) {
+}
+
+export function createDependencyWalker(opts: DependencyWalkerOptions) {
   const { fsCache } = opts
   const walkVisited = new Set<string>()
   const depDirCache = new Map<string, Map<string, string | null>>()

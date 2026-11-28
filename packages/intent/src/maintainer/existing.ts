@@ -4,7 +4,7 @@ import { resolveProjectContext } from '../core/project-context.js'
 import { reviewIgnorePatterns } from '../review/review.js'
 import { resolveWorkspacePackages } from '../core/workspace-patterns.js'
 import { errorMessage, isRecord } from '../shared/guards.js'
-import { isDefaultSkillPath, toPosixPath } from '../shared/paths.js'
+import { isDefaultSkillPath } from '../shared/paths.js'
 import { parseFrontmatter } from '../shared/frontmatter.js'
 import { stringList } from './add.js'
 import {
@@ -59,7 +59,7 @@ export function findExistingSkills(
   const tree = readRecord(project, 'skill_tree.yaml', changes, checked)
   const ignorePatterns = reviewIgnorePatterns(
     tree.document.toJS(),
-    toPosixPath(relative(project.root, tree.path)),
+    relative(project.root, tree.path).replaceAll('\\', '/'),
   )
   const ignored = new Set(
     ignorePatterns.length > 0 ? listFiles(ignorePatterns) : [],
@@ -67,7 +67,10 @@ export function findExistingSkills(
   const entries = skillEntries(project, tree, checked)
   const registered = new Set(
     entries.map((entry) =>
-      toPosixPath(relative(project.root, skillPath(project, entry, checked))),
+      relative(project.root, skillPath(project, entry, checked)).replaceAll(
+        '\\',
+        '/',
+      ),
     ),
   )
   const registeredNames = new Set(
@@ -114,8 +117,14 @@ export function findExistingSkills(
         })
         if (!context.packageRoot || !packageRoots.has(context.packageRoot))
           return []
-        skill.package = toPosixPath(relative(project.root, context.packageRoot))
-        skill.path = toPosixPath(relative(context.packageRoot, absolute))
+        skill.package = relative(project.root, context.packageRoot).replaceAll(
+          '\\',
+          '/',
+        )
+        skill.path = relative(context.packageRoot, absolute).replaceAll(
+          '\\',
+          '/',
+        )
         const frontmatter = parseFrontmatter(absolute)
         if (
           !frontmatter ||

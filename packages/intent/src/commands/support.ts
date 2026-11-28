@@ -43,6 +43,8 @@ export function getMetaDir(): string {
   return findMetaDir(dirname(fileURLToPath(import.meta.url)))
 }
 
+// Walks up to the first meta/ directory so the same code works from
+// src/commands/ and the flat bundled dist/.
 export function findMetaDir(startDir: string): string {
   let dir = startDir
   for (let limit = 0; limit < 10; limit++) {

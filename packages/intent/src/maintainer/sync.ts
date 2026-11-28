@@ -4,7 +4,6 @@ import { applyEdits, modify, parse } from 'jsonc-parser'
 import { resolveProjectContext } from '../core/project-context.js'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
 import { isRecord } from '../shared/guards.js'
-import { toPosixPath } from '../shared/paths.js'
 import { parseFrontmatter } from '../shared/frontmatter.js'
 import { stringList } from './add.js'
 import { planDistribution } from './distribution.js'
@@ -43,11 +42,17 @@ export function planMaintainerSync(project: MaintainerProject) {
   const dependencies = new Map<string, Array<string>>()
   tree.document.setIn(
     ['generated_from', 'domain_map'],
-    toPosixPath(relative(project.root, recordPath(project, 'domain_map.yaml'))),
+    relative(project.root, recordPath(project, 'domain_map.yaml')).replaceAll(
+      '\\',
+      '/',
+    ),
   )
   tree.document.setIn(
     ['generated_from', 'skill_spec'],
-    toPosixPath(relative(project.root, recordPath(project, 'skill_spec.md'))),
+    relative(project.root, recordPath(project, 'skill_spec.md')).replaceAll(
+      '\\',
+      '/',
+    ),
   )
   for (const [index, entry] of entries.entries()) {
     if (!isActive(entry)) continue
@@ -145,7 +150,7 @@ export function planMaintainerSync(project: MaintainerProject) {
       checked,
     )
     const directories = packages.get(packagePath) ?? []
-    directories.push(toPosixPath(relative(packageRoot, dirname(path))))
+    directories.push(relative(packageRoot, dirname(path)).replaceAll('\\', '/'))
     packages.set(packagePath, directories)
   }
   const visiting = new Set<string>()

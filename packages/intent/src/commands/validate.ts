@@ -60,6 +60,14 @@ const specTopLevelKeys = new Set([
 // Array fields Intent still emits at the top level, so they are not flagged.
 const intentArrayKeys = new Set(['sources', 'requires'])
 
+function isScalarValue(value: unknown): boolean {
+  return (
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+  )
+}
+
 function buildValidationFailure(
   errors: Array<ValidationIssue>,
   warnings: Array<string>,
@@ -514,7 +522,7 @@ async function runValidateCommandInternal(
         if (
           !specTopLevelKeys.has(key) &&
           !intentArrayKeys.has(key) &&
-          ['string', 'number', 'boolean'].includes(typeof value)
+          isScalarValue(value)
         ) {
           errors.push({
             file: rel,
@@ -547,7 +555,8 @@ async function runValidateCommandInternal(
         })
       }
 
-      warnings.push(...collectAgentSkillSpecWarnings(fm, rel))
+      const specWarnings = collectAgentSkillSpecWarnings(fm, rel)
+      warnings.push(...specWarnings)
 
       const skillDir = dirname(filePath)
       const skillName = basename(skillDir)
@@ -700,6 +709,7 @@ async function runValidateCommandInternal(
       }
     }
 
+    // In monorepos, _artifacts lives at the workspace root, not under each package's skills/ dir.
     const artifactsDir = join(skillsDir, '_artifacts')
     if (!validateContext.isMonorepo && existsSync(artifactsDir)) {
       const requiredArtifacts = [
@@ -770,21 +780,18 @@ async function runValidateCommandInternal(
   const willFix = options.fix === true && fixPlans.length > 0
 
   if (willSetVersion || willFix) {
-    const root = repairRoot(
-      resolveProjectContext({ cwd: process.cwd(), fsCache }),
-    )
+    const context = resolveProjectContext({ cwd: process.cwd(), fsCache })
+    const root = repairRoot(context)
     if (willFix && willSetVersion) {
       for (const filePath of setVersionPaths)
         repositoryWritePath(root, filePath)
     }
     if (willFix) {
-      writeChanges(
-        root,
-        fixPlans.map((plan) => ({
-          ...plan,
-          path: repositoryWritePath(root, plan.path),
-        })),
-      )
+      const fixChanges = fixPlans.map((plan) => ({
+        ...plan,
+        path: repositoryWritePath(root, plan.path),
+      }))
+      writeChanges(root, fixChanges)
       console.log(`✅ Fixed ${fixPlans.length} skill files`)
     }
     if (willSetVersion) {
