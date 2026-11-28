@@ -47,22 +47,32 @@ interface CodeFence {
   code: string
 }
 
-// Indexed by the opening fence's indentation (0 to 3 spaces).
-const fenceDedents = [/^/, /^ ?/, /^ {0,2}/, /^ {0,3}/]
-
 // Scan whole fences before selecting languages: a Markdown example can contain
 // shorter fences, closing fences may be longer, and EOF also closes a fence.
 function codeFences(content: string): Array<CodeFence> {
   const lines = content.split(/\r?\n/)
   const fences: Array<CodeFence> = []
   for (let start = 0; start < lines.length; start++) {
-    const opening = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(lines[start]!)
-    if (!opening || (opening[2]![0] === '`' && opening[3]!.includes('`')))
+    // A fence can stand in a blockquote (after its `>` markers) and under a
+    // list item (indented to the item's text, so by more than 3 spaces).
+    const opening = /^((?: *>)*)( *)(`{3,}|~{3,})(.*)$/.exec(lines[start]!)
+    if (!opening || (opening[3]![0] === '`' && opening[4]!.includes('`')))
       continue
-    const marker = opening[2]!
+    const quoteDepth = opening[1]!.replaceAll(' ', '').length
+    const indent = opening[2]!.length
+    const marker = opening[3]!
+    // The body and the closing fence carry the opening line's prefix. A
+    // closing fence may be indented as far as the opening one, and by up to
+    // 3 spaces whatever the opening is.
+    const quotes = `(?: *>){0,${quoteDepth}}`
+    const dedent = new RegExp(`^${quotes} {0,${indent}}`)
+    const closingIndent = Math.max(indent, 3)
+    const closingFence = new RegExp(
+      `^${quotes} {0,${closingIndent}}(\`{3,}|~{3,})[ \\t]*$`,
+    )
     let end = start + 1
     for (; end < lines.length; end++) {
-      const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(lines[end]!)
+      const closing = closingFence.exec(lines[end]!)
       if (
         closing &&
         closing[1]![0] === marker[0] &&
@@ -70,8 +80,7 @@ function codeFences(content: string): Array<CodeFence> {
       )
         break
     }
-    const dedent = fenceDedents[opening[1]!.length]!
-    const [language, ...properties] = opening[3]!.trim().split(/\s+/)
+    const [language, ...properties] = opening[4]!.trim().split(/\s+/)
     fences.push({
       start,
       end,
@@ -94,8 +103,27 @@ const checkedLanguages = new Set([
   'jsx',
   'javascript',
 ])
-// A destination is either <...>, which may contain spaces, or a bare path.
-const markdownLink = /\[[^\]]*\]\((?:<([^>]*)>|([^)\s]+))(?:\s+"[^"]*")?\)/g
+// Link text may hold escaped brackets and one level of paired brackets. A
+// destination is either <...>, which may contain spaces, or a bare path. A
+// title in double quotes, single quotes, or parentheses may follow it. Only
+// the opening bracket is consumed, so an image inside the text is read too.
+const markdownLink =
+  /\[(?=(?:\\[\s\S]|[^\\[\]]|\[(?:\\[\s\S]|[^\\[\]])*\])*\]\((?:<([^>]*)>|([^)\s]+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\))/g
+
+// Backtick runs of equal length with code between them. A code span cannot
+// run past its block, so it stops at a blank line, a list item, or a heading.
+const codeSpan =
+  /(?<!`)(`+)(?!`)(?:(?!\n[ \t]*(?:\n|$|[-+*][ \t]|\d{1,9}[.)][ \t]|#{1,6}[ \t]))[\s\S])*?(?<!`)\1(?!`)/g
+
+// A link path is percent-encoded (`my%20notes.md` names `my notes.md`). A
+// path with a malformed escape (`100%.md`) names the file as written.
+function decodeLinkPath(path: string): string {
+  try {
+    return decodeURIComponent(path)
+  } catch {
+    return path
+  }
+}
 
 // Diagnostics that a deliberately partial example produces: names, modules,
 // and globals the snippet leaves out. Everything else describes the library
@@ -472,7 +500,12 @@ export function skillLinks(
       index++
     )
       lines[index] = ''
-  const prose = lines.join('\n')
+  const unfenced = lines.join('\n')
+  // Text in a code span is code, not a link. Spaces of the same length keep
+  // each later link on its line.
+  const prose = unfenced.replace(codeSpan, (span) =>
+    span.replace(/[^\n]/g, ' '),
+  )
   let line = 1
   let scanned = 0
   for (const match of prose.matchAll(markdownLink)) {
@@ -480,8 +513,9 @@ export function skillLinks(
       if (prose.charCodeAt(scanned) === 10) line++
     const target = match[1] ?? match[2]!
     if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith('#')) continue
-    const path = target.replace(/[#?].*$/, '')
-    if (!path) continue
+    const encodedPath = target.replace(/[#?].*$/, '')
+    if (!encodedPath) continue
+    const path = decodeLinkPath(encodedPath)
     links.push({ target, path, line })
   }
   return links
