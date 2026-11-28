@@ -366,8 +366,7 @@ old
     const claudePath = join(root, 'CLAUDE.md')
     writeFileSync(claudePath, exampleBlock)
 
-    expect(resolveIntentSkillsBlockTargetPath(root, 1)).toBe(claudePath)
-    expect(resolveIntentSkillsBlockTargetPath(root, 0)).toBe(null)
+    expect(resolveIntentSkillsBlockTargetPath(root)).toBe(claudePath)
   })
 
   it('rejects malformed managed blocks before writing', () => {

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { resolveSkillEntry } from '../skills/resolver.js'
 import { scanIntentPackageAtRoot } from '../discovery/scanner.js'
+import { findPnpFileInDir } from '../discovery/package-manager.js'
 import { getDeps } from '../shared/node-modules.js'
 import { findWorkspacePackages } from './workspace-patterns.js'
 import { warningMentionsPackage } from './excludes.js'
@@ -81,13 +82,6 @@ function findVisibleDependencyDir(
   return null
 }
 
-function hasYarnPnpFile(dir: string | null): boolean {
-  return (
-    dir !== null &&
-    (existsSync(join(dir, '.pnp.cjs')) || existsSync(join(dir, '.pnp.js')))
-  )
-}
-
 function getDirectLoadFastPathCandidateDirs(
   packageName: string,
   context: ProjectContext,
@@ -153,7 +147,7 @@ function getWorkspaceLoadFastPathCandidateDirs(
   return candidates
 }
 
-export interface FastPathResolveResult extends ResolveSkillResult {
+interface FastPathResolveResult extends ResolveSkillResult {
   kind: 'npm' | 'workspace'
 }
 
@@ -228,7 +222,12 @@ export function resolveSkillUseFastPath(
   fsCache: IntentFsCache,
 ): FastPathResolveResult | null {
   if (options.globalOnly) return null
-  if (hasYarnPnpFile(cwd) || hasYarnPnpFile(context.workspaceRoot)) return null
+  if (
+    findPnpFileInDir(cwd) ||
+    (context.workspaceRoot && findPnpFileInDir(context.workspaceRoot))
+  ) {
+    return null
+  }
 
   const directResolved = resolveFromPackageRoots(
     getDirectLoadFastPathCandidateDirs(parsedUse.packageName, context, cwd),

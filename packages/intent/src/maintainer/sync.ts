@@ -9,11 +9,14 @@ import { stringList } from './add.js'
 import { planDistribution } from './distribution.js'
 import {
   authoringMarker,
+  isActive,
   projectPath,
   readRecord,
   recordPath,
   skillEntries,
   skillKey,
+  skillName,
+  skillNamePattern,
   skillPath,
 } from './project.js'
 import type { ParseError } from 'jsonc-parser'
@@ -33,10 +36,8 @@ export function planMaintainerSync(project: MaintainerProject) {
   const skills: Array<string> = []
   const names = new Set(
     entries
-      .filter((entry) => !['planned', 'retired'].includes(String(entry.status)))
-      .map((entry) =>
-        skillKey(entry.package, String(entry.slug ?? entry.name)),
-      ),
+      .filter(isActive)
+      .map((entry) => skillKey(entry.package, skillName(entry))),
   )
   const dependencies = new Map<string, Array<string>>()
   tree.document.setIn(
@@ -54,7 +55,7 @@ export function planMaintainerSync(project: MaintainerProject) {
     ),
   )
   for (const [index, entry] of entries.entries()) {
-    if (['planned', 'retired'].includes(String(entry.status))) continue
+    if (!isActive(entry)) continue
     if (
       entry.package &&
       entry.path.startsWith(`${entry.package}/`) &&
@@ -76,7 +77,7 @@ export function planMaintainerSync(project: MaintainerProject) {
       !fm.description.trim()
     )
       throw new Error(`Invalid skill frontmatter: ${entry.path}`)
-    const name = String(entry.slug ?? entry.name)
+    const name = skillName(entry)
     if (fm.name !== name)
       throw new Error(
         `Skill identity differs from its tree entry: ${entry.path}`,
@@ -91,7 +92,7 @@ export function planMaintainerSync(project: MaintainerProject) {
     )
     for (const dependency of requires) {
       if (
-        /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(dependency) &&
+        skillNamePattern.test(dependency) &&
         !names.has(skillKey(entry.package, dependency))
       )
         problems.push(

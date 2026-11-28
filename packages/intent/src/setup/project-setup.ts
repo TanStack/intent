@@ -23,9 +23,9 @@ export interface SetupGithubActionsResult {
   skipped: Array<string>
 }
 
-export interface MonorepoResult<T> {
+export interface MonorepoResult {
   package: string
-  result: T
+  result: EditPackageJsonResult
 }
 
 interface TemplateVars {
@@ -327,7 +327,7 @@ function editPackageJson(
 
 export function runEditPackageJsonAll(
   root: string,
-): Array<MonorepoResult<EditPackageJsonResult>> | EditPackageJsonResult {
+): Array<MonorepoResult> | EditPackageJsonResult {
   const fsCache = createIntentFsCache()
   if (readWorkspacePatterns(root, fsCache) === null) {
     return editPackageJson(root, fsCache)

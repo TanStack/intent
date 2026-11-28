@@ -1,4 +1,3 @@
-import { appendFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 import { isCI } from 'std-env'
 import { resolveProjectContext } from '../core/project-context.js'
@@ -22,7 +21,7 @@ import {
 } from '../maintainer/distribution.js'
 import { planSetupGithubActions } from '../setup/index.js'
 import { detectPackageManager } from '../discovery/package-manager.js'
-import { getMetaDir } from './support.js'
+import { appendGithubSummary, getMetaDir } from './support.js'
 import {
   buildMaintainerGuidanceBlock,
   planIntentSkillsBlock,
@@ -188,6 +187,12 @@ export function maintainerHelp(action?: string): string {
   return lines.join('\n')
 }
 
+const reviewItemLabels = {
+  skill: 'Review skill',
+  planning: 'Review planning records',
+  source: 'Review unmapped change',
+}
+
 function kebab(key: string): string {
   return key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
 }
@@ -233,10 +238,12 @@ export async function runMaintainerCommand(
 ): Promise<void> {
   const allowed: ReadonlyArray<string> | undefined =
     maintainerActions[action]?.options
-  if (!allowed)
+  if (!allowed) {
+    const actions = Object.keys(maintainerActions)
     fail(
-      `Unknown maintainer action: ${action}. Expected setup, add, remove, status, sync, review, or check.`,
+      `Unknown maintainer action: ${action}. Expected ${actions.slice(0, -1).join(', ')}, or ${actions.at(-1)}.`,
     )
+  }
   if (name !== undefined && action !== 'add' && action !== 'remove')
     fail(`maintainer ${action} does not take a skill name.`)
   for (const key of Object.keys(options)) {
@@ -267,17 +274,13 @@ export async function runMaintainerCommand(
         fail(
           `--${oneShot === 'no-change' ? 'unchanged' : 'updated'} needs a reason.`,
         )
-      try {
-        const count = recordPendingReview(
-          process.cwd(),
-          options.base,
-          oneShot,
-          reason,
-        )
-        console.log(`Recorded ${count} review outcome(s) as ${oneShot}.`)
-      } catch (error) {
-        fail(errorMessage(error))
-      }
+      const count = recordPendingReview(
+        process.cwd(),
+        options.base,
+        oneShot,
+        reason,
+      )
+      console.log(`Recorded ${count} review outcome(s) as ${oneShot}.`)
       return
     }
     if (options.interactive) {
@@ -353,10 +356,10 @@ export async function runMaintainerCommand(
         })
         const changes = [
           ...registered.changes,
-          ...(distributionChange ? [distributionChange] : []),
+          distributionChange,
           ...workflow.changes,
-          ...(guidance.change ? [guidance.change] : []),
-        ]
+          guidance.change,
+        ].filter((change) => change !== undefined)
         writeChanges(project.root, [
           ...new Map(changes.map((change) => [change.path, change])).values(),
         ])
@@ -439,6 +442,10 @@ export async function runMaintainerCommand(
     },
     review,
   }
+  if (options.json) {
+    console.log(JSON.stringify(status, null, 2))
+    return
+  }
   const validatedExamples = new Map<string, string>()
   let validation: unknown
   if (action === 'check') {
@@ -461,26 +468,18 @@ export async function runMaintainerCommand(
   const examples =
     action === 'check'
       ? validatedExamples
-      : options.json
-        ? new Map<string, string>()
-        : await (
-            await import('../validate/blocks.js')
-          ).describeSkillExamples(
-            project.root,
-            review.items
-              .filter((item) => item.kind === 'skill' && !item.problems.length)
-              .map((item) => item.path),
-          )
+      : await (
+          await import('../validate/blocks.js')
+        ).describeSkillExamples(
+          project.root,
+          review.items
+            .filter((item) => item.kind === 'skill' && !item.problems.length)
+            .map((item) => item.path),
+        )
   const lines = [
     ...status.problems,
     ...status.staleFiles.map((path) => `Run intent maintainer sync: ${path}`),
     ...review.items.map((item) => {
-      const label =
-        item.kind === 'skill'
-          ? 'Review skill'
-          : item.kind === 'planning'
-            ? 'Review planning records'
-            : 'Review unmapped change'
       const detail = item.problems.length
         ? item.problems.join('; ')
         : item.changedFiles.length
@@ -489,14 +488,11 @@ export async function runMaintainerCommand(
       const example = examples.get(
         action === 'check' ? resolve(project.root, item.path) : item.path,
       )
-      return `${label} ${item.path}: ${detail}${example ? `; ${example}` : ''}`
+      return `${reviewItemLabels[item.kind]} ${item.path}: ${detail}${example ? `; ${example}` : ''}`
     }),
   ]
-  if (options.json) console.log(JSON.stringify(status, null, 2))
-  else {
-    console.log(headline)
-    for (const line of lines) console.log(`  ${line}`)
-  }
+  console.log(headline)
+  for (const line of lines) console.log(`  ${line}`)
   if (action === 'check') {
     if (options.githubSummary)
       writeGithubCheckSummary({
@@ -527,24 +523,19 @@ function writeGithubCheckSummary({
   lines: Array<string>
   validationFailed: boolean
 }): void {
-  const summaryPath = process.env.GITHUB_STEP_SUMMARY
-  if (!summaryPath) return
   const ok = lines.length === 0 && !validationFailed
-  appendFileSync(
-    summaryPath,
-    [
-      '### Intent maintainer check',
-      '',
-      ok ? 'Maintainer check passed.' : 'Maintainer check failed.',
-      '',
-      '```text',
-      headline,
-      ...lines.map((line) => `  ${line}`),
-      ...(validationFailed
-        ? ['Skill validation failed; see the validation summary above.']
-        : []),
-      '```',
-      '',
-    ].join('\n'),
-  )
+  appendGithubSummary([
+    '### Intent maintainer check',
+    '',
+    ok ? 'Maintainer check passed.' : 'Maintainer check failed.',
+    '',
+    '```text',
+    headline,
+    ...lines.map((line) => `  ${line}`),
+    ...(validationFailed
+      ? ['Skill validation failed; see the validation summary above.']
+      : []),
+    '```',
+    '',
+  ])
 }

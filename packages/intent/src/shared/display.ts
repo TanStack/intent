@@ -1,14 +1,8 @@
-import {
-  formatRuntimeSkillLookupHint,
-  isStableLoadPath,
-} from '../skills/paths.js'
-
-export interface SkillDisplay {
+interface SkillDisplay {
   name: string
   description: string
   loadCommand?: string
   type?: string
-  path?: string
 }
 
 export function printTable(
@@ -33,7 +27,7 @@ function printSkillLine(
   displayName: string,
   skill: SkillDisplay,
   indent: number,
-  opts: { nameWidth: number; showTypes: boolean; packageName: string },
+  opts: { nameWidth: number; showTypes: boolean },
 ): void {
   const nameStr = ' '.repeat(indent) + displayName
   const padding = ' '.repeat(Math.max(2, opts.nameWidth - nameStr.length))
@@ -44,24 +38,11 @@ function printSkillLine(
   if (skill.loadCommand) {
     console.log(`${' '.repeat(indent + 2)}Load: ${skill.loadCommand}`)
   }
-  if (skill.path) {
-    const pathIndent = ' '.repeat(indent + 2)
-    if (isStableLoadPath(skill.path)) {
-      console.log(`${pathIndent}${skill.path}`)
-    } else {
-      console.log(
-        `${pathIndent}${formatRuntimeSkillLookupHint({
-          packageName: opts.packageName,
-          skillName: skill.name,
-        })}`,
-      )
-    }
-  }
 }
 
 export function printSkillTree(
   skills: Array<SkillDisplay>,
-  opts: { nameWidth: number; showTypes: boolean; packageName: string },
+  opts: { nameWidth: number; showTypes: boolean },
 ): void {
   const roots: Array<string> = []
   const children = new Map<string, Array<SkillDisplay>>()
@@ -75,12 +56,6 @@ export function printSkillTree(
       const parent = skill.name.slice(0, slashIdx)
       if (!children.has(parent)) children.set(parent, [])
       children.get(parent)!.push(skill)
-    }
-  }
-
-  if (roots.length === 0) {
-    for (const skill of skills) {
-      if (!roots.includes(skill.name)) roots.push(skill.name)
     }
   }
 

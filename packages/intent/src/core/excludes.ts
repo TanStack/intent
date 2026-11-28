@@ -1,8 +1,7 @@
-import { dirname, resolve } from 'node:path'
-import { isRecord } from '../shared/guards.js'
+import { dirname } from 'node:path'
+import { isRecord, stringArray } from '../shared/guards.js'
 import { isWithinOrEqual } from '../shared/paths.js'
 import { getPackageShortName } from '../skills/use.js'
-import { resolveProjectContext } from './project-context.js'
 import { readPackageJson } from './package-json.js'
 import type { ProjectContext } from './project-context.js'
 import type { IntentCoreOptions } from './types.js'
@@ -18,10 +17,7 @@ export interface ExcludeMatcher {
 }
 
 function normalizeExcludePatterns(value: unknown): Array<string> {
-  if (!Array.isArray(value)) return []
-
-  return value
-    .filter((pattern): pattern is string => typeof pattern === 'string')
+  return stringArray(value)
     .map((pattern) => pattern.trim())
     .filter(Boolean)
 }
@@ -36,7 +32,7 @@ function readPackageExcludes(
 
 export function getConfigDirs(
   cwd: string,
-  context = resolveProjectContext({ cwd }),
+  context: ProjectContext,
 ): Array<string> {
   const root = context.workspaceRoot ?? context.packageRoot ?? cwd
   const dirs: Array<string> = []
@@ -56,7 +52,7 @@ export function getConfigDirs(
 
 function getConfigExcludePatterns(
   cwd: string,
-  context = resolveProjectContext({ cwd }),
+  context: ProjectContext,
   fsCache?: IntentFsCache,
 ): Array<string> {
   return [...getConfigDirs(cwd, context)]
@@ -65,14 +61,12 @@ function getConfigExcludePatterns(
 }
 
 export function getEffectiveExcludePatterns(
-  options: IntentCoreOptions = {},
-  context?: ProjectContext,
+  options: IntentCoreOptions,
+  context: ProjectContext,
   fsCache?: IntentFsCache,
 ): Array<string> {
-  const cwd =
-    context?.cwd ?? resolve(process.cwd(), options.cwd ?? process.cwd())
   return [
-    ...getConfigExcludePatterns(cwd, context, fsCache),
+    ...getConfigExcludePatterns(context.cwd, context, fsCache),
     ...normalizeExcludePatterns(options.exclude),
   ]
 }
@@ -134,7 +128,7 @@ export function compileExcludePatterns(
   })
 }
 
-// Deliberately kind-agnostic, unlike the allowlist/lockfile — not a gap to close later.
+// Deliberately kind-agnostic, unlike the allowlist — not a gap to close later.
 export function isPackageExcluded(
   packageName: string,
   matchers: Array<ExcludeMatcher>,

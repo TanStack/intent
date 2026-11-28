@@ -1,7 +1,13 @@
 import { relative } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
 import { readDistribution } from './distribution.js'
-import { readRecord, recordPath, skillEntries, skillPath } from './project.js'
+import {
+  isActive,
+  readRecord,
+  recordPath,
+  skillEntries,
+  skillPath,
+} from './project.js'
 import { writeChanges } from './files.js'
 import type { MaintainerProject } from './project.js'
 import type { FileChange } from './files.js'
@@ -43,7 +49,7 @@ export function retireSkill(
     (other) =>
       other !== entry &&
       other.package === entry.package &&
-      !['planned', 'retired'].includes(String(other.status)) &&
+      isActive(other) &&
       Array.isArray(other.requires) &&
       other.requires.includes(name),
   )

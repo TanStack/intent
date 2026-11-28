@@ -18,6 +18,8 @@ import {
 } from '../src/hooks/install.js'
 import { parseIntentInvocation } from '../src/hooks/policy.js'
 
+const CATALOG_COMMAND = 'pnpm exec intent list --json --no-notices'
+const LOAD_COMMAND = 'pnpm exec intent load <package>#<skill>'
 const tempDirs: Array<string> = []
 
 afterEach(() => {
@@ -58,7 +60,10 @@ describe('hook installer', () => {
     (agent) => {
       const root = tempRoot(`intent-hooks-parser-${agent}-`)
       const scriptPath = join(root, `intent-${agent}-gate.mjs`)
-      writeFileSync(scriptPath, buildHookRunnerScript(agent))
+      writeFileSync(
+        scriptPath,
+        buildHookRunnerScript(agent, CATALOG_COMMAND, LOAD_COMMAND),
+      )
       const denial =
         agent === 'copilot'
           ? { permissionDecision: 'deny' }
@@ -96,7 +101,9 @@ describe('hook installer', () => {
   it.each(['claude', 'codex', 'copilot'] as const)(
     'parses commands in the %s runner exactly like the source parser',
     (agent) => {
-      const parseInScript = parserFromScript(buildHookRunnerScript(agent))
+      const parseInScript = parserFromScript(
+        buildHookRunnerScript(agent, CATALOG_COMMAND, LOAD_COMMAND),
+      )
       const inputs = [
         ...commands.map(([command]) => command),
         'INTENT LOAD @tanstack/router#routing',
@@ -387,7 +394,11 @@ describe('hook installer', () => {
   })
 
   it('builds a runner script with command-free denial text', () => {
-    const script = buildHookRunnerScript('claude')
+    const script = buildHookRunnerScript(
+      'claude',
+      CATALOG_COMMAND,
+      LOAD_COMMAND,
+    )
 
     expect(script).toContain('const AGENT = "claude"')
     expect(script).toContain('permissionDecision')
@@ -399,7 +410,10 @@ describe('hook installer', () => {
   it('runs the generated gate script through the load then edit cycle', () => {
     const root = tempRoot('intent-hooks-runner-')
     const scriptPath = join(root, 'intent-claude-gate.mjs')
-    writeFileSync(scriptPath, buildHookRunnerScript('claude'))
+    writeFileSync(
+      scriptPath,
+      buildHookRunnerScript('claude', CATALOG_COMMAND, LOAD_COMMAND),
+    )
 
     const beforeLoad = runHookScript(scriptPath, {
       cwd: root,
@@ -436,7 +450,10 @@ describe('hook installer', () => {
   it('unlocks edits after the agent checks the catalog without a matching skill', () => {
     const root = tempRoot('intent-hooks-runner-list-')
     const scriptPath = join(root, 'intent-claude-gate.mjs')
-    writeFileSync(scriptPath, buildHookRunnerScript('claude'))
+    writeFileSync(
+      scriptPath,
+      buildHookRunnerScript('claude', CATALOG_COMMAND, LOAD_COMMAND),
+    )
 
     const list = runHookScript(scriptPath, {
       cwd: root,
@@ -513,7 +530,10 @@ describe('hook installer', () => {
     const catalogCommand = writeFakeIntentListCommand(root)
     const scriptPath = join(root, '.intent', 'hooks', 'intent-claude-gate.mjs')
     mkdirSync(join(root, '.intent', 'hooks'), { recursive: true })
-    writeFileSync(scriptPath, buildHookRunnerScript('claude', catalogCommand))
+    writeFileSync(
+      scriptPath,
+      buildHookRunnerScript('claude', catalogCommand, LOAD_COMMAND),
+    )
 
     const sessionStart = runHookScript(scriptPath, {
       cwd: root,
@@ -546,6 +566,7 @@ describe('hook installer', () => {
       buildHookRunnerScript(
         'claude',
         `${quoteShell(process.execPath)} ${quoteShell(join(root, 'missing.mjs'))}`,
+        LOAD_COMMAND,
       ),
     )
 
@@ -574,7 +595,10 @@ describe('hook installer', () => {
   it('does not unlock edits after non-executed load text', () => {
     const root = tempRoot('intent-hooks-non-executed-load-')
     const scriptPath = join(root, 'intent-claude-gate.mjs')
-    writeFileSync(scriptPath, buildHookRunnerScript('claude'))
+    writeFileSync(
+      scriptPath,
+      buildHookRunnerScript('claude', CATALOG_COMMAND, LOAD_COMMAND),
+    )
 
     const echoLoad = runHookScript(scriptPath, {
       cwd: root,
@@ -602,7 +626,10 @@ describe('hook installer', () => {
   it('unlocks edits after a load in an or-chain command', () => {
     const root = tempRoot('intent-hooks-runner-or-chain-')
     const scriptPath = join(root, 'intent-claude-gate.mjs')
-    writeFileSync(scriptPath, buildHookRunnerScript('claude'))
+    writeFileSync(
+      scriptPath,
+      buildHookRunnerScript('claude', CATALOG_COMMAND, LOAD_COMMAND),
+    )
 
     const load = runHookScript(scriptPath, {
       cwd: root,
@@ -636,7 +663,7 @@ describe('hook installer', () => {
     mkdirSync(join(root, '.intent', 'hooks'), { recursive: true })
     writeFileSync(
       scriptPath,
-      buildHookRunnerScript('claude', failingCatalogCommand),
+      buildHookRunnerScript('claude', failingCatalogCommand, LOAD_COMMAND),
     )
 
     const result = runHookScript(scriptPath, {
@@ -672,6 +699,7 @@ describe('hook installer', () => {
       buildHookRunnerScript(
         'claude',
         `${quoteShell(process.execPath)} ${quoteShell(join(root, 'missing.mjs'))}`,
+        LOAD_COMMAND,
       ),
     )
 
@@ -728,7 +756,6 @@ describe('hook installer', () => {
         configPath: null,
         reason: 'project scope is not supported; use --scope user',
         scope: 'project',
-        scriptPath: null,
         status: 'skipped',
       }),
     ).toBe(

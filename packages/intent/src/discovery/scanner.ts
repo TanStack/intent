@@ -13,7 +13,7 @@ import {
   resolve,
   sep,
 } from 'node:path'
-import { errorMessage, isRecord } from '../shared/guards.js'
+import { errorMessage } from '../shared/guards.js'
 import { isWithinOrEqual, toPosixPath } from '../shared/paths.js'
 import { detectGlobalNodeModules } from '../shared/node-modules.js'
 import { parseFrontmatter, readScalarField } from '../shared/frontmatter.js'
@@ -22,17 +22,15 @@ import {
   findWorkspaceRoot,
   readWorkspacePatterns,
 } from '../core/workspace-patterns.js'
-import { compareVersions, normalizeVersion } from '../shared/version.js'
 import { getPackageShortName } from '../skills/use.js'
 import { createIntentFsCache } from './fs-cache.js'
-import { detectPackageManager } from './package-manager.js'
+import { detectPackageManager, findPnpFileInDir } from './package-manager.js'
 import { createPackageRegistrar } from './register.js'
 import { createDependencyWalker } from './walk.js'
 import type { IntentFsCache } from './fs-cache.js'
 import type { ReadFs } from '../shared/fs-identity.js'
 import type {
   InstalledVariant,
-  IntentConfig,
   IntentPackage,
   ScanOptions,
   ScanResult,
@@ -87,10 +85,8 @@ function findPnpFile(start: string): string | null {
   let prev: string | undefined
 
   while (dir !== prev) {
-    for (const fileName of ['.pnp.cjs', '.pnp.js']) {
-      const pnpPath = join(dir, fileName)
-      if (existsSync(pnpPath)) return pnpPath
-    }
+    const pnpPath = findPnpFileInDir(dir)
+    if (pnpPath) return pnpPath
 
     prev = dir
     dir = dirname(dir)
@@ -142,9 +138,7 @@ function loadPnpApi(root: string): LoadedPnp | null {
 
     // setup() also installs a global CommonJS module-resolution hook. Restore
     // the resolver: Intent reads package data as files and never requires
-    // candidate package code, so leaving the resolver installed is an
-    // unnecessary, process-wide side effect (notably for a long-running
-    // `mcp serve`). The in-place `fs` patch survives the restore.
+    // candidate package code. The in-place `fs` patch survives the restore.
     moduleApi._resolveFilename = originalResolveFilename
 
     if (
@@ -186,67 +180,6 @@ function getPnpDependencyLocator(
     return { name: target[0], reference: target[1] }
   }
   return { name: dependencyName, reference: target }
-}
-
-function validateIntentField(intent: unknown): IntentConfig | null {
-  if (!intent || typeof intent !== 'object') return null
-  const pb = intent as Record<string, unknown>
-
-  if (pb.version !== 1) return null
-  if (typeof pb.repo !== 'string' || !pb.repo) return null
-  if (typeof pb.docs !== 'string' || !pb.docs) return null
-
-  const requires = Array.isArray(pb.requires)
-    ? pb.requires.filter((r): r is string => typeof r === 'string')
-    : undefined
-
-  return {
-    version: 1,
-    repo: pb.repo,
-    docs: pb.docs,
-    requires,
-  }
-}
-
-/**
- * Derive an IntentConfig from standard package.json fields when no explicit
- * `intent` field is present. A package with a `skills/` directory signals
- * intent support; `repo` and `docs` are derived from `repository` and
- * `homepage`.
- */
-function deriveIntentConfig(
-  pkgJson: Record<string, unknown>,
-): IntentConfig | null {
-  const { repository } = pkgJson
-  let repo: string | null = null
-  if (typeof repository === 'string') {
-    repo = repository
-  } else if (isRecord(repository) && typeof repository.url === 'string') {
-    // Normalize git+https://github.com/foo/bar.git → foo/bar
-    repo = repository.url
-      .replace(/^git\+/, '')
-      .replace(/\.git$/, '')
-      .replace(/^https?:\/\/github\.com\//, '')
-  }
-
-  const docs =
-    typeof pkgJson.homepage === 'string' ? pkgJson.homepage : undefined
-
-  if (!repo) return null
-
-  const requires =
-    isRecord(pkgJson.intent) && Array.isArray(pkgJson.intent.requires)
-      ? pkgJson.intent.requires.filter(
-          (r): r is string => typeof r === 'string',
-        )
-      : undefined
-
-  return {
-    version: 1,
-    repo,
-    docs: docs ?? '',
-    requires,
-  }
 }
 
 /**
@@ -325,7 +258,6 @@ function discoverSkillByNameHint(
   includeMetadata: boolean,
 ): Array<SkillEntry> {
   const skills: Array<SkillEntry> = []
-  const seen = new Set<string>()
   const skillNameHints = getSkillNameHints(packageName, skillNameHint)
   let realPackageRoot: string | null | undefined
 
@@ -354,9 +286,6 @@ function discoverSkillByNameHint(
       path: skillFile,
       description: '',
     }
-    if (skill.name !== hint || seen.has(skill.name)) continue
-
-    seen.add(skill.name)
     skills.push(skill)
   }
 
@@ -397,8 +326,6 @@ function resolveSkillNameHintPath(
   skillsDir: string,
   hint: string,
 ): { childDir: string; skillFile: string } | null {
-  if (hint.startsWith('/') || hint.startsWith('\\')) return null
-
   const parts = hint.split('/')
   if (
     parts.some(
@@ -451,23 +378,6 @@ function topoSort(packages: Array<IntentPackage>): Array<IntentPackage> {
     visit(pkg.name)
   }
   return sorted
-}
-
-function getPackageDepth(packageRoot: string, projectRoot: string): number {
-  return relative(projectRoot, packageRoot).split(sep).length
-}
-
-function comparePackageVersions(a: string, b: string): number {
-  const versionA = normalizeVersion(a)
-  const versionB = normalizeVersion(b)
-
-  if (!versionA || !versionB) {
-    if (versionA) return 1
-    if (versionB) return -1
-    return 0
-  }
-
-  return compareVersions(versionA, versionB)
 }
 
 function getScanScope(options: ScanOptions): ScanScope {
@@ -605,7 +515,6 @@ export function scanForIntents(
         : undefined,
     },
   }
-  const packageIndexes = new Map<string, number>()
   const packageVariants = new Map<string, Map<string, InstalledVariant>>()
   let pnpApi: PnpApi | null | undefined
 
@@ -615,7 +524,6 @@ export function scanForIntents(
   )
 
   function getPnpApi(): PnpApi | null {
-    if (scanScope === 'global') return null
     if (pnpApi === undefined) {
       const loaded = loadPnpApi(projectRoot)
       pnpApi = loaded?.api ?? null
@@ -652,20 +560,13 @@ export function scanForIntents(
 
   const { scanNodeModulesDir, scanTarget, tryRegister } =
     createPackageRegistrar({
-      comparePackageVersions,
-      deriveIntentConfig,
       discoverSkills: (skillsDir, packageName) =>
         discoverSkills(skillsDir, packageName, fsCache, warnings),
-      getPackageDepth,
+      fsCache,
       getPackageKind,
-      getFsIdentity: fsCache.getFsIdentity,
-      exists: fsCache.exists,
-      packageIndexes,
       packages,
       projectRoot,
-      readPkgJson: fsCache.readPackageJson,
       rememberVariant,
-      validateIntentField,
       warnings,
     })
 
@@ -676,11 +577,8 @@ export function scanForIntents(
     walkWorkspacePackages,
   } = createDependencyWalker({
     fsCache,
-    getFsIdentity: fsCache.getFsIdentity,
-    primeFsIdentity: fsCache.primeFsIdentity,
     packages,
     projectRoot,
-    readPkgJson: fsCache.readPackageJson,
     scanNodeModulesDir,
     tryRegister,
     warnings,
@@ -742,11 +640,10 @@ export function scanForIntents(
       packages.length === packageCountBeforeDependencyDiscovery
 
     if (
-      nodeModules.local.path &&
       nodeModules.local.exists &&
       packages.length === packageCountBeforeLocalDiscovery
     ) {
-      scanNestedNodeModulesDir(nodeModules.local.path)
+      scanNestedNodeModulesDir(nodeModulesDir)
     }
 
     if (shouldTryPnpFallback) {
@@ -817,27 +714,26 @@ export function scanForIntents(
   }
 }
 
-export interface ScanIntentPackageAtRootOptions {
-  fallbackName?: string
+interface ScanIntentPackageAtRootOptions {
+  fallbackName: string
   fsCache?: IntentFsCache
   includeSkillMetadata?: boolean
-  projectRoot?: string
+  projectRoot: string
   skillNameHint?: string
 }
 
-export interface ScanIntentPackageAtRootResult {
+interface ScanIntentPackageAtRootResult {
   package: IntentPackage | null
   warnings: Array<string>
 }
 
 export function scanIntentPackageAtRoot(
   packageRoot: string,
-  options: ScanIntentPackageAtRootOptions = {},
+  options: ScanIntentPackageAtRootOptions,
 ): ScanIntentPackageAtRootResult {
-  const projectRoot = options.projectRoot ?? packageRoot
+  const { projectRoot } = options
   const packages: Array<IntentPackage> = []
   const warnings: Array<string> = []
-  const packageIndexes = new Map<string, number>()
   const fsCache = options.fsCache ?? createIntentFsCache()
   const getPackageKind = createPackageKindResolver(
     createWorkspacePackageKeySet(
@@ -849,8 +745,6 @@ export function scanIntentPackageAtRoot(
   )
 
   const { tryRegister } = createPackageRegistrar({
-    comparePackageVersions,
-    deriveIntentConfig,
     discoverSkills: options.skillNameHint
       ? (skillsDir, packageName) =>
           discoverSkillByNameHint(
@@ -858,24 +752,19 @@ export function scanIntentPackageAtRoot(
             packageName,
             options.skillNameHint!,
             fsCache.getReadFs(),
-            options.includeSkillMetadata !== false,
+            options.includeSkillMetadata === true,
           )
       : (skillsDir, packageName) =>
           discoverSkills(skillsDir, packageName, fsCache, warnings),
-    getPackageDepth,
+    fsCache,
     getPackageKind,
-    getFsIdentity: fsCache.getFsIdentity,
-    exists: fsCache.exists,
-    packageIndexes,
     packages,
     projectRoot,
-    readPkgJson: fsCache.readPackageJson,
     rememberVariant() {},
-    validateIntentField,
     warnings,
   })
 
-  tryRegister(packageRoot, options.fallbackName ?? 'unknown')
+  tryRegister(packageRoot, options.fallbackName)
 
   return {
     package: packages[0] ?? null,

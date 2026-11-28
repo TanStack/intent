@@ -42,9 +42,7 @@ export function planFrontmatterRepair(path: string, source: string) {
   const fm = fields
   const expected = { ...fm }
   const metadata = fm.metadata
-  const canMove =
-    metadata === undefined ||
-    (!!metadata && typeof metadata === 'object' && !Array.isArray(metadata))
+  const canMove = metadata === undefined || isRecord(metadata)
   if (canMove) {
     for (const key of metadataKeys) {
       if (
@@ -75,9 +73,7 @@ export function planFrontmatterRepair(path: string, source: string) {
       changes.push(`rewrite name to "${parent}"`)
     }
     if (canMove) {
-      const expectedMetadata = {
-        ...(metadata as Record<string, unknown> | undefined),
-      }
+      const expectedMetadata = { ...metadata }
       for (const key of metadataKeys) {
         if (typeof fm[key] !== 'string') continue
         if (document.hasIn(['metadata', key])) {

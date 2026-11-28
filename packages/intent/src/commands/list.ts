@@ -152,11 +152,11 @@ export async function runListCommand(
   )
   const nameWidth = computeSkillNameWidth(allSkills)
   const showTypes = result.skills.some((skill) => skill.type)
-  const scopeFlag = options.globalOnly
-    ? '--global-only'
+  const scopeArgs = options.globalOnly
+    ? ['--global-only']
     : options.global
-      ? '--global'
-      : undefined
+      ? ['--global']
+      : []
 
   console.log(`\nSkills:\n`)
   for (const pkg of result.packages) {
@@ -168,11 +168,11 @@ export async function runListCommand(
         loadCommand: formatIntentCommand(result.packageManager, [
           'load',
           `${skill.packageName}#${skill.skillName}`,
-          ...(scopeFlag ? [scopeFlag] : []),
+          ...scopeArgs,
         ]),
         type: skill.type,
       })),
-      { nameWidth, packageName: pkg.name, showTypes },
+      { nameWidth, showTypes },
     )
     console.log()
   }

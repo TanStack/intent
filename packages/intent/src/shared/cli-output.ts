@@ -18,25 +18,19 @@ export interface NoticeOutputOptions {
 
 const TRUE_LIKE_VALUES = new Set(['1', 'true', 'yes', 'on'])
 
-function envSuppressesNotices(): boolean {
-  const value = process.env.INTENT_NO_NOTICES?.trim().toLowerCase()
-  return value ? TRUE_LIKE_VALUES.has(value) : false
-}
-
-function shouldSuppressNotices(options: NoticeOutputOptions): boolean {
-  return options.noNotices === true || envSuppressesNotices()
-}
-
 export function printNotices(
   notices: Array<string>,
   options: NoticeOutputOptions = {},
 ): void {
   if (notices.length === 0) return
 
+  const envValue = process.env.INTENT_NO_NOTICES?.trim().toLowerCase()
+  const suppressedByEnv = envValue ? TRUE_LIKE_VALUES.has(envValue) : false
+  const suppressed = options.noNotices === true || suppressedByEnv
   // ALLOW_ALL_NOTICE stays visible even when suppressed: agent hooks read
   // warnings/conflicts but never notices, so keeping it here (rather than in
   // warnings) also keeps it out of agent-injected context automatically.
-  const visible = shouldSuppressNotices(options)
+  const visible = suppressed
     ? notices.filter((notice) => notice === ALLOW_ALL_NOTICE)
     : notices
   if (visible.length === 0) return

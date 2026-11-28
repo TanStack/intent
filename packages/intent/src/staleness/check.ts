@@ -7,6 +7,7 @@ import gt from 'semver/functions/gt.js'
 import parse from 'semver/functions/parse.js'
 import valid from 'semver/functions/valid.js'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
+import { isRecord } from '../shared/guards.js'
 import { toPosixPath } from '../shared/paths.js'
 import { parseFrontmatter, readScalarField } from '../shared/frontmatter.js'
 import { readIntentArtifacts } from './artifact-coverage.js'
@@ -83,20 +84,13 @@ async function fetchNpmVersion(packageName: string): Promise<string | null> {
       { signal: AbortSignal.timeout(NPM_REGISTRY_FETCH_TIMEOUT_MS) },
     )
     if (!res.ok) return null
-    const data = (await res.json()) as Record<string, unknown>
-    return typeof data.version === 'string' ? data.version : null
+    const data: unknown = await res.json()
+    return isRecord(data) && typeof data.version === 'string'
+      ? data.version
+      : null
   } catch {
     return null
   }
-}
-
-async function fetchCurrentVersion(
-  packageDir: string,
-  packageName: string,
-  fsCache: IntentFsCache,
-): Promise<string | null> {
-  const version = fsCache.readPackageJson(packageDir)?.version
-  return typeof version === 'string' ? version : fetchNpmVersion(packageName)
 }
 
 interface SyncState {
@@ -106,30 +100,27 @@ interface SyncState {
 
 function isStringRecord(value: unknown): value is Record<string, string> {
   return (
-    !!value &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
+    isRecord(value) &&
     Object.values(value).every((entry) => typeof entry === 'string')
   )
 }
 
 function parseSyncState(value: unknown): SyncState | null {
-  if (!value || typeof value !== 'object') return null
+  if (!isRecord(value)) return null
 
-  const raw = value as Record<string, unknown>
   const parsed: SyncState = {}
 
-  if (typeof raw.library_version === 'string') {
-    parsed.library_version = raw.library_version
+  if (typeof value.library_version === 'string') {
+    parsed.library_version = value.library_version
   }
 
-  if (raw.skills && typeof raw.skills === 'object') {
+  if (value.skills && typeof value.skills === 'object') {
     const skills: Record<string, { sources_sha?: Record<string, string> }> = {}
 
-    for (const [skillName, skillValue] of Object.entries(raw.skills)) {
-      if (!skillValue || typeof skillValue !== 'object') continue
+    for (const [skillName, skillValue] of Object.entries(value.skills)) {
+      if (!isRecord(skillValue)) continue
 
-      const sourcesSha = (skillValue as Record<string, unknown>).sources_sha
+      const sourcesSha = skillValue.sources_sha
       if (sourcesSha !== undefined && !isStringRecord(sourcesSha)) continue
 
       skills[skillName] = {}
@@ -155,7 +146,7 @@ function readSyncState(packageDir: string): SyncState | null {
 
 export function readPackageName(
   packageDir: string,
-  fsCache = createIntentFsCache(),
+  fsCache: IntentFsCache,
 ): string {
   const packageJson = fsCache.readPackageJson(packageDir)
   return typeof packageJson?.name === 'string'
@@ -370,12 +361,12 @@ export function buildWorkspaceCoverageSignals({
   artifactRoot,
   artifacts,
   packageDirs,
-  fsCache = createIntentFsCache(),
+  fsCache,
 }: {
   artifactRoot: string
   artifacts: IntentArtifactSet | null
   packageDirs: Array<string>
-  fsCache?: IntentFsCache
+  fsCache: IntentFsCache
 }): Array<StalenessSignal> {
   if (!artifacts) return []
 
@@ -454,7 +445,10 @@ export async function checkStaleness(
   const skillVersion =
     skillMetas.find((s) => s.libraryVersion)?.libraryVersion ?? null
 
-  const currentVersion = await fetchCurrentVersion(packageDir, library, fsCache)
+  const localVersion = fsCache.readPackageJson(packageDir)?.version
+  const currentVersion = await (typeof localVersion === 'string'
+    ? localVersion
+    : fetchNpmVersion(library))
 
   const versionDrift =
     skillVersion && currentVersion

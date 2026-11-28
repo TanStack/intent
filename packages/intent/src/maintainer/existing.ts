@@ -1,8 +1,6 @@
-import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { basename, dirname, relative } from 'node:path'
 import { resolveProjectContext } from '../core/project-context.js'
-import { createIntentFsCache } from '../discovery/fs-cache.js'
 import { reviewIgnorePatterns } from '../review/review.js'
 import { resolveWorkspacePackages } from '../core/workspace-patterns.js'
 import { errorMessage, isRecord } from '../shared/guards.js'
@@ -13,15 +11,18 @@ import {
   projectPath,
   readRecord,
   recordPath,
+  runGit,
   skillEntries,
   skillKey,
+  skillName,
+  skillNamePattern,
   skillPath,
 } from './project.js'
 import type { IntentFsCache } from '../discovery/fs-cache.js'
 import type { MaintainerProject } from './project.js'
 import type { FileChange } from './files.js'
 
-export interface ExistingSkill {
+interface ExistingSkill {
   id: string
   name: string
   package: string
@@ -38,26 +39,20 @@ const defaultDomain = 'uncategorized'
 // dependencies, and packages outside the workspace are not library skills.
 export function findExistingSkills(
   project: MaintainerProject,
-  changes: ReadonlyArray<FileChange> = [],
-  fsCache: IntentFsCache = createIntentFsCache(),
-  checked: Set<string> = new Set(),
+  changes: ReadonlyArray<FileChange>,
+  fsCache: IntentFsCache,
+  checked: Set<string>,
 ): Array<ExistingSkill> {
   const listFiles = (patterns: Array<string> = []) =>
-    execFileSync(
-      'git',
-      [
-        '-c',
-        'core.fsmonitor=false',
-        'ls-files',
-        '--cached',
-        '--others',
-        '--exclude-standard',
-        '-z',
-        '--',
-        ...patterns,
-      ],
-      { cwd: project.root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
-    )
+    runGit(project.root, [
+      'ls-files',
+      '--cached',
+      '--others',
+      '--exclude-standard',
+      '-z',
+      '--',
+      ...patterns,
+    ])
       .split('\0')
       .filter(Boolean)
   const files = listFiles()
@@ -79,9 +74,7 @@ export function findExistingSkills(
     ),
   )
   const registeredNames = new Set(
-    entries.map((entry) =>
-      skillKey(entry.package, String(entry.slug ?? entry.name)),
-    ),
+    entries.map((entry) => skillKey(entry.package, skillName(entry))),
   )
   const mapPath = recordPath(project, 'domain_map.yaml', checked)
   const mapped: Array<unknown> =
@@ -136,7 +129,7 @@ export function findExistingSkills(
         if (
           !frontmatter ||
           typeof frontmatter.name !== 'string' ||
-          !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(frontmatter.name) ||
+          !skillNamePattern.test(frontmatter.name) ||
           frontmatter.name.length > 64 ||
           frontmatter.name !== skill.name
         )

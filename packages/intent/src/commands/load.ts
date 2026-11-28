@@ -1,9 +1,5 @@
 import { fail } from '../shared/cli-error.js'
-import {
-  IntentCoreError,
-  loadIntentSkill,
-  resolveIntentSkill,
-} from '../core/index.js'
+import { loadIntentSkill, resolveIntentSkill } from '../core/index.js'
 import { coreOptionsFromGlobalFlags, printDebugInfo } from './support.js'
 import type { LoadedIntentSkill, ResolvedIntentSkill } from '../core/index.js'
 import type { GlobalScanFlags } from './support.js'
@@ -32,15 +28,6 @@ function printLoadDebug(loaded: LoadedIntentSkill | ResolvedIntentSkill): void {
   ])
 }
 
-function orFail<T>(run: () => T): T {
-  try {
-    return run()
-  } catch (err) {
-    if (err instanceof IntentCoreError) fail(err.message)
-    throw err
-  }
-}
-
 export function runLoadCommand(
   use: string | undefined,
   options: LoadCommandOptions,
@@ -56,7 +43,7 @@ export function runLoadCommand(
   const coreOptions = coreOptionsFromGlobalFlags(options)
 
   if (options.path) {
-    const resolved = orFail(() => resolveIntentSkill(use, coreOptions))
+    const resolved = resolveIntentSkill(use, coreOptions)
     printLoadDebug(resolved)
 
     console.log(resolved.path)
@@ -66,7 +53,7 @@ export function runLoadCommand(
     return
   }
 
-  const loaded = orFail(() => loadIntentSkill(use, coreOptions))
+  const loaded = loadIntentSkill(use, coreOptions)
   printLoadDebug(loaded)
 
   if (options.json) {

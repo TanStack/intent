@@ -6,9 +6,11 @@ import { parseFrontmatter } from '../shared/frontmatter.js'
 import { stringList } from './add.js'
 import {
   authoringMarker,
+  isActive,
   projectPath,
   readRecord,
   skillEntries,
+  skillNamePattern,
   skillPath,
 } from './project.js'
 import type { MaintainerProject, SkillEntry } from './project.js'
@@ -21,7 +23,7 @@ export interface DistributionOptions {
   skill?: string | Array<string>
 }
 
-export interface Distribution {
+interface Distribution {
   mode: 'repo' | 'none'
   repository?: string
   name?: string
@@ -30,9 +32,8 @@ export interface Distribution {
 
 const repositoryPattern =
   /^[a-zA-Z0-9][a-zA-Z0-9-]*\/[a-zA-Z0-9][a-zA-Z0-9_.-]*$/
-const namePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
-function isDistribution(value: unknown): value is Distribution {
+function assertDistribution(value: unknown): asserts value is Distribution {
   if (!isRecord(value) || !['repo', 'none'].includes(String(value.mode)))
     throw new Error('skill_tree.yaml distribution.mode must be repo or none.')
   if (value.mode === 'repo' || value.name !== undefined) {
@@ -40,7 +41,7 @@ function isDistribution(value: unknown): value is Distribution {
       typeof value.repository !== 'string' ||
       !repositoryPattern.test(value.repository) ||
       typeof value.name !== 'string' ||
-      !namePattern.test(value.name)
+      !skillNamePattern.test(value.name)
     )
       throw new Error(
         'Repository distribution requires an owner/repo repository and a kebab-case plugin name.',
@@ -48,19 +49,22 @@ function isDistribution(value: unknown): value is Distribution {
     if (!stringList(value.skills, 'distribution.skills').length)
       throw new Error('Choose at least one distribution skill.')
   }
-  return true
 }
 
 export function readDistribution(
   tree: ReturnType<typeof readRecord>,
 ): Distribution | undefined {
   const value: unknown = tree.document.toJS().distribution
-  if (value === undefined || !isDistribution(value)) return undefined
+  if (value === undefined) return undefined
+  assertDistribution(value)
   return value
 }
 
-function readJson(path: string): Record<string, unknown> {
-  const value: unknown = JSON.parse(readFileSync(path, 'utf8'))
+function readJson(
+  path: string,
+  source = readFileSync(path, 'utf8'),
+): Record<string, unknown> {
+  const value: unknown = JSON.parse(source)
   if (!isRecord(value)) throw new Error(`Expected a JSON object: ${path}`)
   return value
 }
@@ -82,7 +86,7 @@ function inferDistributionRepository(project: MaintainerProject): string {
 export function planDistributionChoice(
   project: MaintainerProject,
   options: DistributionOptions,
-  changes: ReadonlyArray<FileChange> = [],
+  changes: ReadonlyArray<FileChange>,
 ): FileChange | undefined {
   if (!options.distribution) {
     if (options.repository || options.pluginName || options.skill)
@@ -126,7 +130,7 @@ export function planDistributionChoice(
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, '-')
             .replace(/-$/, ''))
-    if (!namePattern.test(name))
+    if (!skillNamePattern.test(name))
       missing.push('a kebab-case name with --plugin-name <name>')
     if (previous?.name && previous.name !== name)
       throw new Error(
@@ -144,7 +148,7 @@ export function planDistributionChoice(
     const entries = skillEntries(project, tree)
     for (const selected of skills) {
       const entry = distributionEntry(entries, selected)
-      if (!entry || ['planned', 'retired'].includes(String(entry.status)))
+      if (!entry || !isActive(entry))
         throw new Error(
           `Distribution skill is not an implemented tree entry: ${selected}`,
         )
@@ -185,7 +189,7 @@ function jsonChange(
 ): FileChange | undefined {
   const absolute = projectPath(project.root, path)
   const source = existsSync(absolute) ? readFileSync(absolute, 'utf8') : null
-  const current = source === null ? {} : readJson(absolute)
+  const current = source === null ? {} : readJson(absolute, source)
   const fields = update(current)
   let content = source ?? '{}\n'
   const indent = content.match(/\n([\t ]+)"/)?.[1] ?? '  '
@@ -230,14 +234,14 @@ export function planDistribution(
   const exported: Array<{ name: string; path: string }> = []
   for (const selectedName of selected) {
     const entry = distributionEntry(entries, selectedName)
-    if (!entry || ['planned', 'retired'].includes(String(entry.status)))
+    if (!entry || !isActive(entry))
       throw new Error(`Distribution skill is not implemented: ${selectedName}`)
     const path = skillPath(project, entry)
     const fm = parseFrontmatter(path)
     if (
       !isRecord(fm) ||
       fm.name !== selectedName ||
-      !namePattern.test(selectedName)
+      !skillNamePattern.test(selectedName)
     )
       throw new Error(`Invalid distribution skill identity: ${selectedName}`)
     if (readFileSync(path, 'utf8').includes(authoringMarker))
@@ -265,9 +269,7 @@ export function planDistribution(
       path: relative(project.root, path).replaceAll('\\', '/'),
     })
   }
-  const paths = exported.map(
-    (skill) => `./${dirname(skill.path).replaceAll('\\', '/')}`,
-  )
+  const paths = exported.map((skill) => `./${dirname(skill.path)}`)
   for (const directory of ['.claude-plugin', '.cursor-plugin']) {
     const pluginPath = `${directory}/plugin.json`
     if (
@@ -300,7 +302,8 @@ export function planDistribution(
           )
         if (
           current.name !== undefined &&
-          (typeof current.name !== 'string' || !namePattern.test(current.name))
+          (typeof current.name !== 'string' ||
+            !skillNamePattern.test(current.name))
         )
           throw new Error(`Invalid marketplace name in ${marketplacePath}.`)
         if (

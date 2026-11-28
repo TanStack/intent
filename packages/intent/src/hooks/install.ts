@@ -5,6 +5,7 @@ import { detectPackageManager } from '../discovery/package-manager.js'
 import { fail } from '../shared/cli-error.js'
 import { formatIntentCommand } from '../shared/command-runner.js'
 import { errorMessage, isRecord } from '../shared/guards.js'
+import { toPosixPath } from '../shared/paths.js'
 import { ALL_HOOK_AGENTS, HOOK_AGENT_ADAPTERS } from './adapters.js'
 import {
   EDIT_TOOLS_BY_AGENT,
@@ -17,12 +18,11 @@ type HookInstallStatus = 'created' | 'skipped' | 'unchanged' | 'updated'
 
 export type HookInstallResult = {
   agent: HookAgent
-  configPath: string | null
   scope: HookInstallScope
-  scriptPath: string | null
-  status: HookInstallStatus
-  reason?: string
-}
+} & (
+  | { configPath: null; reason: string; status: 'skipped' }
+  | { configPath: string; status: Exclude<HookInstallStatus, 'skipped'> }
+)
 
 export type InstallHooksOptions = {
   agents?: string
@@ -56,30 +56,11 @@ export function runInstallHooks({
   )
 }
 
-export function validateHookInstallOptions({
-  agents,
-  scope,
-}: Pick<InstallHooksOptions, 'agents' | 'scope'>): void {
-  parseScope(scope)
-  parseAgents(agents)
-}
-
 export function buildHookRunnerScript(
   agent: HookAgent,
-  catalogCommand?: string,
-  loadCommand?: string,
+  catalogCommand: string,
+  loadCommand: string,
 ): string {
-  if (catalogCommand === undefined || loadCommand === undefined) {
-    const packageManager = detectPackageManager()
-    catalogCommand ??= formatIntentCommand(
-      packageManager,
-      'list --json --no-notices',
-    )
-    loadCommand ??= formatIntentCommand(
-      packageManager,
-      'load <package>#<skill>',
-    )
-  }
   const editTools = [...EDIT_TOOLS_BY_AGENT[agent]].sort()
 
   return `#!/usr/bin/env node
@@ -368,9 +349,7 @@ export function formatHookInstallResult(result: HookInstallResult): string {
     return `Skipped Intent hooks for ${result.agent}: ${result.reason}`
   }
 
-  const target = result.configPath
-    ? formatPath(result.configPath)
-    : result.agent
+  const target = formatPath(result.configPath)
   switch (result.status) {
     case 'created':
       return `Installed Intent hooks for ${result.agent} (${result.scope}) in ${target}.`
@@ -402,7 +381,6 @@ function installAgentHook({
       configPath: null,
       reason: 'project scope is not supported; use --scope user',
       scope,
-      scriptPath: null,
       status: 'skipped',
     }
   }
@@ -425,11 +403,14 @@ function installAgentHook({
     scriptPath,
     buildHookRunnerScript(agent, catalogCommand, loadCommand),
   )
+  const relativeScriptPath = relative(root, scriptPath)
+  const projectScript =
+    scope === 'project' ? toPosixPath(relativeScriptPath) : null
   const configStatus = updateJsonConfig(configPath, (config) =>
     upsertAdapterHooks({
       config,
       configKind: adapter.configKind,
-      project: scope === 'project',
+      projectScript,
       scriptPath,
     }),
   )
@@ -438,7 +419,6 @@ function installAgentHook({
     agent,
     configPath,
     scope,
-    scriptPath,
     status:
       scriptStatus === 'created' || configStatus === 'created'
         ? 'created'
@@ -451,31 +431,31 @@ function installAgentHook({
 function upsertAdapterHooks({
   config,
   configKind,
-  project,
+  projectScript,
   scriptPath,
 }: {
   config: Record<string, unknown>
   configKind: (typeof HOOK_AGENT_ADAPTERS)[HookAgent]['configKind']
-  project: boolean
+  projectScript: string | null
   scriptPath: string
 }): Record<string, unknown> {
   switch (configKind) {
     case 'claude-settings':
-      return upsertGateHooks(config, 'Bash|Write|Edit|MultiEdit|NotebookEdit', {
+      return upsertGateHooks(config, 'claude', {
         type: 'command',
         command: 'node',
         args: [
-          project
-            ? '${CLAUDE_PROJECT_DIR}/.intent/hooks/intent-claude-gate.mjs'
+          projectScript
+            ? `\${CLAUDE_PROJECT_DIR}/${projectScript}`
             : scriptPath,
         ],
         timeout: 10,
       })
     case 'codex-hooks':
-      return upsertGateHooks(config, 'Bash|apply_patch|Edit|Write', {
+      return upsertGateHooks(config, 'codex', {
         type: 'command',
-        command: project
-          ? 'node "$(git rev-parse --show-toplevel)/.intent/hooks/intent-codex-gate.mjs"'
+        command: projectScript
+          ? `node "$(git rev-parse --show-toplevel)/${projectScript}"`
           : `node ${quoteShell(scriptPath)}`,
         timeout: 10,
       })
@@ -486,7 +466,7 @@ function upsertAdapterHooks({
 
 function upsertGateHooks(
   config: Record<string, unknown>,
-  matcher: string,
+  agent: HookAgent,
   entry: Record<string, unknown>,
 ): Record<string, unknown> {
   const hooks = objectValue(config.hooks)
@@ -495,7 +475,7 @@ function upsertGateHooks(
     hooks: [{ ...entry, statusMessage: CATALOG_STATUS_MESSAGE }],
   })
   hooks.PreToolUse = upsertHookGroup(arrayValue(hooks.PreToolUse), {
-    matcher,
+    matcher: ['Bash', ...EDIT_TOOLS_BY_AGENT[agent]].join('|'),
     hooks: [{ ...entry, statusMessage: GATE_STATUS_MESSAGE }],
   })
   return { ...config, hooks }
@@ -523,24 +503,23 @@ function upsertHookGroup(
 }
 
 function withoutIntentHooks(value: unknown): Array<unknown> {
-  if (!value || typeof value !== 'object') return [value]
+  if (!isRecord(value)) return [value]
 
-  const hooks = arrayValue((value as { hooks?: unknown }).hooks)
+  const hooks = arrayValue(value.hooks)
   if (hooks.length === 0) return isIntentHook(value) ? [] : [value]
 
   const nextHooks = hooks.filter((hook) => !isIntentHook(hook))
   if (nextHooks.length === hooks.length) return [value]
   if (nextHooks.length === 0) return []
 
-  return [{ ...(value as Record<string, unknown>), hooks: nextHooks }]
+  return [{ ...value, hooks: nextHooks }]
 }
 
 function isIntentHook(value: unknown): boolean {
-  if (!value || typeof value !== 'object') return false
-  const entry = value as Record<string, unknown>
-  const command = typeof entry.command === 'string' ? entry.command : ''
-  const args = Array.isArray(entry.args)
-    ? entry.args.filter((arg): arg is string => typeof arg === 'string')
+  if (!isRecord(value)) return false
+  const command = typeof value.command === 'string' ? value.command : ''
+  const args = Array.isArray(value.args)
+    ? value.args.filter((arg): arg is string => typeof arg === 'string')
     : []
 
   return [command, ...args].some(isIntentGateScriptReference)
@@ -596,7 +575,7 @@ function parseAgents(value: string | undefined): Array<HookAgent> {
 
   if (invalid.length > 0) {
     fail(
-      `Unknown hook agent: ${invalid.join(', ')}. Expected copilot, claude, codex, or all.`,
+      `Unknown hook agent: ${invalid.join(', ')}. Expected ${ALL_HOOK_AGENTS.join(', ')}, or all.`,
     )
   }
 

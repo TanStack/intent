@@ -13,8 +13,7 @@ import {
 import { detectPackageManager } from '../discovery/package-manager.js'
 import { formatIntentCommand } from '../shared/command-runner.js'
 import { failureMessage } from './support.js'
-import type { IntentFsCache } from '../discovery/fs-cache.js'
-import type { StalenessReport } from '../shared/types.js'
+import type { resolveStaleTargets } from './support.js'
 
 export interface StaleCommandOptions {
   json?: boolean
@@ -22,13 +21,7 @@ export interface StaleCommandOptions {
   packageLabel?: string
 }
 
-type StaleTargetResolver = (
-  targetDir?: string,
-  fsCache?: IntentFsCache,
-) => Promise<{
-  reports: Array<StalenessReport>
-  workflowAdvisories?: Array<string>
-}>
+type StaleTargetResolver = typeof resolveStaleTargets
 
 export async function runStaleCommand(
   targetDir: string | undefined,
@@ -40,10 +33,10 @@ export async function runStaleCommand(
     return
   }
 
-  const fsCache = createIntentFsCache()
-  const { reports: unfilteredReports, workflowAdvisories = [] } =
-    await resolveStaleTargets(targetDir, fsCache)
-  const reports = filterStaleReportSkills(unfilteredReports, targetDir, fsCache)
+  const { reports, workflowAdvisories } = await resolveFilteredReports(
+    targetDir,
+    resolveStaleTargets,
+  )
 
   if (options.json) {
     console.log(JSON.stringify(reports, null, 2))
@@ -126,13 +119,9 @@ async function runGithubReview(
   const packageLabel = options.packageLabel ?? 'workspace'
 
   try {
-    const fsCache = createIntentFsCache()
-    const { reports: unfilteredReports, workflowAdvisories = [] } =
-      await resolveStaleTargets(targetDir, fsCache)
-    const reports = filterStaleReportSkills(
-      unfilteredReports,
+    const { reports, workflowAdvisories } = await resolveFilteredReports(
       targetDir,
-      fsCache,
+      resolveStaleTargets,
     )
     const items = [
       ...collectStaleReviewItems(reports),
@@ -152,11 +141,15 @@ async function runGithubReview(
   }
 }
 
-function filterStaleReportSkills(
-  reports: Array<StalenessReport>,
+async function resolveFilteredReports(
   targetDir: string | undefined,
-  fsCache = createIntentFsCache(),
-): Array<StalenessReport> {
+  resolveStaleTargets: StaleTargetResolver,
+) {
+  const fsCache = createIntentFsCache()
+  const { reports, workflowAdvisories = [] } = await resolveStaleTargets(
+    targetDir,
+    fsCache,
+  )
   const cwd = resolve(process.cwd(), targetDir ?? process.cwd())
   const context = resolveProjectContext({ cwd, fsCache })
   const sourcePolicy = compileSkillSourcePolicy(
@@ -166,12 +159,15 @@ function filterStaleReportSkills(
     getEffectiveExcludePatterns({}, context, fsCache),
   )
 
-  return reports.map((report) => ({
-    ...report,
-    skills: report.skills.filter(
-      (skill) =>
-        sourcePolicy.permits(report.library, undefined, skill.name) &&
-        !isSkillExcluded(report.library, skill.name, excludeMatchers),
-    ),
-  }))
+  return {
+    reports: reports.map((report) => ({
+      ...report,
+      skills: report.skills.filter(
+        (skill) =>
+          sourcePolicy.permits(report.library, undefined, skill.name) &&
+          !isSkillExcluded(report.library, skill.name, excludeMatchers),
+      ),
+    })),
+    workflowAdvisories,
+  }
 }

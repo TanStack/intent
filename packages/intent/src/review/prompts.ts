@@ -1,10 +1,8 @@
-import { stdin, stdout } from 'node:process'
 import { stripVTControlCharacters } from 'node:util'
 import { confirm, isCancel, select, text } from '@clack/prompts'
 import type { ReviewDecision, ReviewPrompts } from './interactive.js'
 
 export function createReviewPrompts(): ReviewPrompts {
-  const io = { input: stdin, output: stdout }
   const required = (value: string | undefined) =>
     value?.trim() ? undefined : 'Enter the review evidence.'
   return {
@@ -16,7 +14,6 @@ export function createReviewPrompts(): ReviewPrompts {
         console.log(`  Changed: ${JSON.stringify(path)}`)
       for (;;) {
         const action = await select({
-          ...io,
           message: `Review ${JSON.stringify(item.path)}`,
           initialValue: 'changes',
           options: [
@@ -55,13 +52,11 @@ export function createReviewPrompts(): ReviewPrompts {
         }
         if (action === 'unresolved') return { outcome: 'unresolved' }
         const reason = await text({
-          ...io,
           message: 'Reason for this outcome',
           validate: required,
         })
         if (isCancel(reason)) return null
         const evidence = await text({
-          ...io,
           message: 'Evidence (source or command and actual result)',
           validate: required,
         })
@@ -84,7 +79,6 @@ export function createReviewPrompts(): ReviewPrompts {
           console.log(`  Evidence: ${stripVTControlCharacters(evidence)}`)
       }
       const answer = await confirm({
-        ...io,
         message: `Record ${resolved.length} outcome(s), leaving ${report.items.length - resolved.length} pending?`,
         initialValue: false,
       })

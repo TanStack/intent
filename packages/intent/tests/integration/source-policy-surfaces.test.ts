@@ -282,6 +282,7 @@ describe('source policy — all four surfaces filter excluded and unlisted', () 
       buildHookRunnerScript(
         'claude',
         `${JSON.stringify(process.execPath)} ${JSON.stringify(catalogPath)}`,
+        'pnpm exec intent load <package>#<skill>',
       ),
     )
     const hookResult = spawnSync(process.execPath, [hookPath], {

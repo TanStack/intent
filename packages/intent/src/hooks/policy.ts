@@ -2,7 +2,7 @@ import type { HookAgent, IntentInvocation } from './types.js'
 
 export const EDIT_TOOLS_BY_AGENT: Record<HookAgent, ReadonlySet<string>> = {
   claude: new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']),
-  codex: new Set(['apply_patch', 'Write', 'Edit']),
+  codex: new Set(['apply_patch', 'Edit', 'Write']),
   copilot: new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']),
 }
 
@@ -24,16 +24,11 @@ export function parseIntentInvocation(
   // project has the CLI installed.
   const match = command.match(INTENT_INVOCATION_PATTERN)
 
-  if (!match?.[1] || !match[2]) {
+  if (!match) {
     return undefined
   }
 
-  const action = match[2].toLowerCase()
-
-  if (action !== 'list' && action !== 'load') {
-    return undefined
-  }
-
+  const action = match[2]?.toLowerCase() === 'load' ? 'load' : 'list'
   const skillUse = action === 'load' ? match[3] : undefined
 
   if (action === 'load' && !skillUse) {

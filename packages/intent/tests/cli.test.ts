@@ -3193,7 +3193,7 @@ describe('cli commands', () => {
       })
       process.chdir(root)
 
-      await runValidateCommand([first, second])
+      await runValidateCommand(undefined, {}, [first, second])
 
       const lines: Array<string> = logSpy.mock.calls.flat().map(String)
       expect.soft(lines).toContain('✅ Validated 2 skill files — all passed')
@@ -3225,7 +3225,7 @@ describe('cli commands', () => {
     })
     process.chdir(root)
 
-    await runValidateCommand(['guidance', 'guidance/guides'])
+    await runValidateCommand(undefined, {}, ['guidance', 'guidance/guides'])
 
     const lines: Array<string> = logSpy.mock.calls.flat().map(String)
     expect(lines).toContain('✅ Validated 1 skill files — all passed')

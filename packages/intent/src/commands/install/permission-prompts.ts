@@ -10,7 +10,10 @@ import {
 import { compileExcludePatterns, isSkillExcluded } from '../../core/excludes.js'
 import { parseSkillSources } from '../../core/skill-sources.js'
 import { compileSkillSourcePolicy } from '../../core/source-policy.js'
-import { selectedPermissionSkills } from './permissions.js'
+import {
+  parsePermissionPackageId,
+  selectedPermissionSkills,
+} from './permissions.js'
 import type { PermissionPackage, PermissionPrompts } from './permissions.js'
 
 export interface ClackPermissionRuntime {
@@ -19,6 +22,20 @@ export interface ClackPermissionRuntime {
   cancel: typeof cancel
   isCancel: typeof isCancel
   select: typeof select
+}
+
+function ruleCoversSkill(
+  matcher: ReturnType<typeof compileSkillSourcePolicy>['matchers'][number],
+  name: string,
+  kind: 'npm' | 'workspace',
+  skill: string | undefined,
+): boolean {
+  return (
+    matcher.matchesPackage(name, kind) &&
+    (!('skill' in matcher.source) ||
+      matcher.source.skill === undefined ||
+      matcher.source.skill === skill)
+  )
 }
 
 function descriptionHint(description: string): string {
@@ -217,12 +234,8 @@ export function createPermissionPrompts(
             if ('pattern' in source) return !selection.skills.includes('*')
             // A collection of exact skills does not grant future package skills.
             return (
-              !policy.matchers.some(
-                (matcher) =>
-                  matcher.matchesPackage(source.id, source.kind) &&
-                  (!('skill' in matcher.source) ||
-                    matcher.source.skill === undefined ||
-                    matcher.source.skill === source.skill),
+              !policy.matchers.some((matcher) =>
+                ruleCoversSkill(matcher, source.id, source.kind, source.skill),
               ) && !selection.skills.includes('*')
             )
           })
@@ -254,10 +267,7 @@ export function createPermissionPrompts(
               const discovered =
                 rule === '*' ||
                 packages.some((pkg) => {
-                  const kind = pkg.id.startsWith('workspace:')
-                    ? 'workspace'
-                    : 'npm'
-                  const name = pkg.id.replace(/^workspace:/, '')
+                  const { kind, name } = parsePermissionPackageId(pkg.id)
                   return (
                     matcher?.matchesPackage(name, kind) &&
                     (skillName === undefined ||
@@ -301,15 +311,10 @@ export function createPermissionPrompts(
           const excludes = compileExcludePatterns(selection.exclude)
           const reasons = new Map<string, string>()
           for (const pkg of packages) {
-            const kind = pkg.id.startsWith('workspace:') ? 'workspace' : 'npm'
-            const name = pkg.id.replace(/^workspace:/, '')
+            const { kind, name } = parsePermissionPackageId(pkg.id)
             for (const skill of pkg.skills) {
-              const matcher = policy.matchers.find(
-                (entry) =>
-                  entry.matchesPackage(name, kind) &&
-                  (!('skill' in entry.source) ||
-                    entry.source.skill === undefined ||
-                    entry.source.skill === skill.name),
+              const matcher = policy.matchers.find((entry) =>
+                ruleCoversSkill(entry, name, kind, skill.name),
               )
               reasons.set(
                 skill.id,
