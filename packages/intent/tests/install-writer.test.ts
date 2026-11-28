@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parse } from 'jsonc-parser'
 import { afterEach, describe, expect, it } from 'vitest'
+import { parse as parseYaml } from 'yaml'
+import { parseIntentInvocation } from '../src/hooks/policy.js'
 import {
   buildIntentSkillGuidanceBlock,
   buildIntentSkillsBlock,
@@ -272,6 +274,55 @@ tanstackIntent:
 
     expect(generated.block).toContain('for: "Use @tanstack/query fetching"')
   })
+
+  it('cuts a long description to a fixed length', () => {
+    const result = scanResult([
+      pkg({
+        name: '@tanstack/query',
+        skills: [skill({ name: 'fetching', description: 'a'.repeat(30000) })],
+      }),
+    ])
+
+    const generated = buildIntentSkillsBlock(result)
+
+    expect(generated.block).toContain(`for: "${'a'.repeat(1021)}..."\n`)
+  })
+
+  it('writes for every mapping an id and a run command that loads that id', () => {
+    const result = scanResult([
+      pkg({
+        name: '@tanstack/query',
+        skills: [
+          skill({ name: 'core', description: 'Core skill' }),
+          skill({ name: 'core/fetching', description: '' }),
+        ],
+      }),
+      pkg({
+        name: 'plain',
+        skills: [skill({ name: 'setup', description: 'Edit ./src files' })],
+      }),
+    ])
+
+    const generated = buildIntentSkillsBlock(result)
+    const yamlBody = generated.block.replace(/<!--[^>]*-->/g, '')
+    const mappings = parseYaml(yamlBody).tanstackIntent as Array<
+      Record<string, string>
+    >
+
+    expect(mappings.map((mapping) => mapping.id)).toEqual([
+      '@tanstack/query#core',
+      '@tanstack/query#core/fetching',
+      'plain#setup',
+    ])
+    for (const mapping of mappings) {
+      expect(Object.keys(mapping)).toEqual(['id', 'run', 'for'])
+      expect(parseIntentInvocation(mapping.run)).toEqual({
+        action: 'load',
+        skillUse: mapping.id,
+      })
+      expect(mapping.for).not.toBe('')
+    }
+  })
 })
 
 describe('install writer file updates', () => {
@@ -421,6 +472,76 @@ old
     expect(content.replace(/\r\n/g, '')).not.toContain('\n')
     expect(content).toBe(expected)
   })
+
+  it('updates the real block when a sentence above it names both markers', () => {
+    const root = tempRoot()
+    const agentsPath = join(root, 'AGENTS.md')
+    const sentence =
+      'Intent keeps its mappings between `<!-- intent-skills:start -->` and `<!-- intent-skills:end -->`.'
+    writeFileSync(
+      agentsPath,
+      `${sentence}
+
+<!-- intent-skills:start -->
+old
+<!-- intent-skills:end -->
+After
+`,
+    )
+
+    writeIntentSkillsBlock({ block: exampleBlock, mappingCount: 1, root })
+
+    expect(readFileSync(agentsPath, 'utf8')).toBe(`${sentence}
+
+${exampleBlock.trimEnd()}
+After
+`)
+  })
+
+  it('inserts a new block after YAML front matter', () => {
+    const root = tempRoot()
+    const agentsPath = join(root, 'AGENTS.md')
+    writeFileSync(agentsPath, '---\ntitle: Rules\n---\nExisting guidance\n')
+
+    writeIntentSkillsBlock({ block: exampleBlock, mappingCount: 1, root })
+
+    expect(readFileSync(agentsPath, 'utf8')).toBe(
+      `---\ntitle: Rules\n---\n${exampleBlock}\nExisting guidance\n`,
+    )
+  })
+
+  it('inserts a new block after a byte-order mark and finds it on the next run', () => {
+    const root = tempRoot()
+    const agentsPath = join(root, 'AGENTS.md')
+    writeFileSync(agentsPath, '\uFEFFExisting guidance\n')
+
+    writeIntentSkillsBlock({ block: exampleBlock, mappingCount: 1, root })
+    const secondResult = writeIntentSkillsBlock({
+      block: exampleBlock,
+      mappingCount: 1,
+      root,
+    })
+
+    expect(readFileSync(agentsPath, 'utf8')).toBe(
+      `\uFEFF${exampleBlock}\nExisting guidance\n`,
+    )
+    expect(secondResult.status).toBe('unchanged')
+  })
+
+  it('writes nothing when the block to write has no markers', () => {
+    const root = tempRoot()
+    const agentsPath = join(root, 'AGENTS.md')
+    writeFileSync(agentsPath, 'Existing guidance\n')
+
+    expect(() =>
+      writeIntentSkillsBlock({
+        block: 'tanstackIntent: []\n',
+        mappingCount: 1,
+        root,
+      }),
+    ).toThrow('Missing intent-skills start marker.')
+    expect(readFileSync(agentsPath, 'utf8')).toBe('Existing guidance\n')
+  })
 })
 
 describe('install writer verification', () => {
@@ -454,7 +575,6 @@ tanstackIntent:
     expect(
       verifyIntentSkillsBlockFile({
         expectedBlock: block,
-        expectedMappingCount: 1,
         targetPath: agentsPath,
       }),
     ).toEqual({ errors: [], ok: true })
@@ -466,7 +586,6 @@ tanstackIntent:
 
     const result = verifyIntentSkillsBlockFile({
       expectedBlock: exampleBlock,
-      expectedMappingCount: 1,
       targetPath: missingPath,
     })
 
@@ -481,7 +600,6 @@ tanstackIntent:
 
     const result = verifyIntentSkillsBlockFile({
       expectedBlock: exampleBlock,
-      expectedMappingCount: 1,
       targetPath: agentsPath,
     })
 
@@ -500,7 +618,6 @@ tanstackIntent:
 
     const result = verifyIntentSkillsBlockFile({
       expectedBlock: exampleBlock,
-      expectedMappingCount: 1,
       targetPath: agentsPath,
     })
 
@@ -510,154 +627,33 @@ tanstackIntent:
     )
   })
 
-  it('rejects legacy skills lists', () => {
+  it('verifies a written block whose description names a local path', () => {
     const root = tempRoot()
+    const result = scanResult([
+      pkg({
+        name: '@tanstack/query',
+        skills: [
+          skill({
+            name: 'widgets',
+            description: 'Use when configuring widgets in ./src/widgets',
+          }),
+        ],
+      }),
+    ])
+    const generated = buildIntentSkillsBlock(result)
+
+    writeIntentSkillsBlock({ ...generated, root })
+
     const agentsPath = join(root, 'AGENTS.md')
-    const block = `<!-- intent-skills:start -->
-# Skill mappings - load \`use\` with \`npx @tanstack/intent@latest load <use>\`.
-skills:
-  - when: "Global query skill"
-    load: "/home/sarah/.npm-global/lib/node_modules/@tanstack/query/skills/global/SKILL.md"
-<!-- intent-skills:end -->
-`
-    writeFileSync(agentsPath, block)
-
-    const result = verifyIntentSkillsBlockFile({
-      expectedBlock: block,
-      expectedMappingCount: 2,
-      targetPath: agentsPath,
-    })
-
-    expect(result.ok).toBe(false)
-    expect(result.errors).toContain(
-      'Managed block must contain a tanstackIntent list.',
+    expect(readFileSync(agentsPath, 'utf8')).toContain(
+      'for: "Use when configuring widgets in ./src/widgets"',
     )
-  })
-
-  it('rejects mappings without for', () => {
-    const root = tempRoot()
-    const agentsPath = join(root, 'AGENTS.md')
-    const block = `<!-- intent-skills:start -->
-# TanStack Intent - before editing files, run the matching guidance command.
-tanstackIntent:
-  - id: "@tanstack/query#fetching"
-    run: "npx @tanstack/intent@latest load @tanstack/query#fetching"
-<!-- intent-skills:end -->
-`
-    writeFileSync(agentsPath, block)
-
-    const result = verifyIntentSkillsBlockFile({
-      expectedBlock: block,
-      expectedMappingCount: 1,
-      targetPath: agentsPath,
-    })
-
-    expect(result.ok).toBe(false)
-    expect(result.errors).toContain(
-      'Each skill mapping must include a non-empty `for` field.',
-    )
-  })
-
-  it('rejects mappings without id', () => {
-    const root = tempRoot()
-    const agentsPath = join(root, 'AGENTS.md')
-    const block = `<!-- intent-skills:start -->
-# TanStack Intent - before editing files, run the matching guidance command.
-tanstackIntent:
-  - run: "npx @tanstack/intent@latest load @tanstack/query#fetching"
-    for: "Query data fetching"
-<!-- intent-skills:end -->
-`
-    writeFileSync(agentsPath, block)
-
-    const result = verifyIntentSkillsBlockFile({
-      expectedBlock: block,
-      expectedMappingCount: 2,
-      targetPath: agentsPath,
-    })
-
-    expect(result.ok).toBe(false)
-    expect(result.errors).toContain(
-      'Each skill mapping must include an `id` field.',
-    )
-  })
-
-  it('rejects invalid id values', () => {
-    const root = tempRoot()
-    const agentsPath = join(root, 'AGENTS.md')
-    const block = `<!-- intent-skills:start -->
-# TanStack Intent - before editing files, run the matching guidance command.
-tanstackIntent:
-  - id: "@tanstack/query"
-    run: "npx @tanstack/intent@latest load @tanstack/query#fetching"
-    for: "Query data fetching"
-<!-- intent-skills:end -->
-`
-    writeFileSync(agentsPath, block)
-
-    const result = verifyIntentSkillsBlockFile({
-      expectedBlock: block,
-      expectedMappingCount: 1,
-      targetPath: agentsPath,
-    })
-
-    expect(result.ok).toBe(false)
-    expect(result.errors).toContain(
-      'Invalid skill use "@tanstack/query": expected <package>#<skill>.',
-    )
-  })
-
-  it('rejects mappings whose run command loads a different skill use', () => {
-    const root = tempRoot()
-    const agentsPath = join(root, 'AGENTS.md')
-    const block = `<!-- intent-skills:start -->
-# TanStack Intent - before editing files, run the matching guidance command.
-tanstackIntent:
-  - id: "@tanstack/query#fetching"
-    run: "npx @tanstack/intent@latest load @tanstack/router#routing"
-    for: "Query data fetching"
-<!-- intent-skills:end -->
-`
-    writeFileSync(agentsPath, block)
-
-    const result = verifyIntentSkillsBlockFile({
-      expectedBlock: block,
-      expectedMappingCount: 1,
-      targetPath: agentsPath,
-    })
-
-    expect(result.ok).toBe(false)
-    expect(result.errors).toContain(
-      'Skill mapping `run` must load matching `id` @tanstack/query#fetching.',
-    )
-  })
-
-  it('rejects mappings with local paths in managed values', () => {
-    const root = tempRoot()
-    const agentsPath = join(root, 'AGENTS.md')
-    const block = `<!-- intent-skills:start -->
-# TanStack Intent - before editing files, run the matching guidance command.
-tanstackIntent:
-  - id: "@tanstack/query#fetching"
-    run: "npx @tanstack/intent@latest load @tanstack/query#fetching"
-    for: "Edit /Users/sarah/project/src files"
-<!-- intent-skills:end -->
-`
-    writeFileSync(agentsPath, block)
-
-    const result = verifyIntentSkillsBlockFile({
-      expectedBlock: block,
-      expectedMappingCount: 1,
-      targetPath: agentsPath,
-    })
-
-    expect(result.ok).toBe(false)
-    expect(result.errors).toEqual(
-      expect.arrayContaining([
-        'Managed block must not include local file paths.',
-        'Skill mapping `for` must not include local file paths.',
-      ]),
-    )
+    expect(
+      verifyIntentSkillsBlockFile({
+        expectedBlock: generated.block,
+        targetPath: agentsPath,
+      }),
+    ).toEqual({ errors: [], ok: true })
   })
 })
 

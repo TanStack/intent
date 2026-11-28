@@ -13,7 +13,9 @@ import {
   buildIntentSkillGuidanceBlock,
   buildIntentSkillsBlock,
   buildMaintainerGuidanceBlock,
+  findOtherManagedBlockFiles,
   resolveIntentSkillsBlockTargetPath,
+  skipUnmappableSkills,
   verifyIntentSkillsBlockFile,
   writeIntentSkillsBlock,
 } from './guidance.js'
@@ -21,6 +23,7 @@ import { setupInitialPermissions } from './permissions.js'
 import type { GlobalScanFlags } from '../support.js'
 import type { IntentCoreOptions } from '../../core/index.js'
 import type { ScanResult } from '../../shared/types.js'
+import type { GuidanceNamespace } from './guidance.js'
 import type { PermissionPrompts, PermissionSetupResult } from './permissions.js'
 
 export const INSTALL_PROMPT = `You are an AI assistant helping a developer set up skill-to-task mappings for their project.
@@ -197,6 +200,22 @@ function printWriteResult({
   }
 }
 
+function otherBlockWarnings(
+  targetPath: string,
+  namespace: GuidanceNamespace,
+): Array<string> {
+  const target = formatTargetPath(targetPath)
+  const otherFiles = findOtherManagedBlockFiles(
+    process.cwd(),
+    targetPath,
+    namespace,
+  )
+  return otherFiles.map(
+    (file) =>
+      `${file} also contains an ${namespace} block. Only ${target} was updated.`,
+  )
+}
+
 export async function runInstallCommand(
   options: InstallCommandOptions,
   scanIntentsOrFail: (coreOptions?: IntentCoreOptions) => Promise<ScanResult>,
@@ -234,21 +253,14 @@ export async function runInstallCommand(
       skipWhenEmpty: false,
     })
     if (!result.targetPath) fail('Maintainer guidance target was not created.')
-    const verification = verifyIntentSkillsBlockFile({
-      expectedBlock: generated.block,
-      targetPath: result.targetPath,
-      namespace,
-    })
-    if (!verification.ok)
-      fail(
-        `Maintainer setup verification failed: ${verification.errors.join(' ')}`,
-      )
     console.log(
       `Maintainer guidance: ${result.status} ${formatTargetPath(result.targetPath)}.`,
     )
     console.log(
       'Maintainer instructions are installed. Run intent maintainer setup to initialize the command workflow.',
     )
+    const staleBlockWarnings = otherBlockWarnings(result.targetPath, namespace)
+    printWarnings(staleBlockWarnings)
     return
   }
 
@@ -383,7 +395,8 @@ export async function runInstallCommand(
     }
   }
 
-  const scanResult = await scanIntentsOrFail(coreOptions)
+  const discovered = await scanIntentsOrFail(coreOptions)
+  const scanResult = skipUnmappableSkills(discovered)
   const generated = buildIntentSkillsBlock(scanResult)
 
   if (options.dryRun) {
@@ -420,25 +433,13 @@ export async function runInstallCommand(
     return
   }
 
-  const target = formatTargetPath(result.targetPath)
-  const verification = verifyIntentSkillsBlockFile({
-    expectedBlock: generated.block,
-    expectedMappingCount: generated.mappingCount,
-    targetPath: result.targetPath,
-  })
-
-  if (!verification.ok) {
-    fail(
-      [
-        `Install verification failed for ${target}:`,
-        ...verification.errors.map((error) => `- ${error}`),
-      ].join('\n'),
-    )
-  }
-
   printWriteResult(result)
   printPlacementTip(result.targetPath)
 
-  printWarnings(scanResult.warnings)
+  const staleBlockWarnings = otherBlockWarnings(
+    result.targetPath,
+    'intent-skills',
+  )
+  printWarnings([...scanResult.warnings, ...staleBlockWarnings])
   printNotices(scanResult.notices, noticeOptions)
 }

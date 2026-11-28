@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
+import { applyEdits, modify } from 'jsonc-parser'
 import { repositoryWritePath } from '../shared/write-path.js'
 import { errorMessage, isRecord } from '../shared/guards.js'
 import { writeChanges } from '../maintainer/files.js'
@@ -10,6 +11,7 @@ import {
   findWorkspaceRoot,
   readWorkspacePatterns,
 } from '../core/workspace-patterns.js'
+import type { FormattingOptions } from 'jsonc-parser'
 import type { FileChange } from '../maintainer/files.js'
 import type { IntentFsCache } from '../discovery/fs-cache.js'
 
@@ -29,15 +31,14 @@ export interface MonorepoResult {
 }
 
 interface TemplateVars {
-  PACKAGE_NAME: string
   PACKAGE_LABEL: string
-  PAYLOAD_PACKAGE: string
-  REPO: string
-  DOCS_PATH: string
-  SRC_PATH: string
-  WATCH_PATHS: string
   INTENT_WORKFLOW_REF: string
   INTENT_ARTIFACTS: string
+}
+
+interface DetectedTemplateVars {
+  vars: TemplateVars
+  repo: string
 }
 
 // The pin belongs to the installed artifact. Never resolve a mutable release
@@ -101,21 +102,29 @@ function deriveWorkspacePackageName(
   return repoName
 }
 
+// A missing manifest means defaults. A manifest that exists and cannot be
+// used must stop the run: a guessed label would be written into the workflow.
 function readPackageJson(root: string): Record<string, unknown> {
   const pkgPath = join(root, 'package.json')
+  let pkgJson: unknown
   try {
-    return JSON.parse(readFileSync(pkgPath, 'utf8')) as Record<string, unknown>
+    const raw = readFileSync(pkgPath, 'utf8')
+    pkgJson = JSON.parse(raw)
   } catch (err: unknown) {
     const isNotFound =
       err &&
       typeof err === 'object' &&
       'code' in err &&
       (err as NodeJS.ErrnoException).code === 'ENOENT'
-    if (!isNotFound) {
-      console.error(`Warning: could not read ${pkgPath}: ${errorMessage(err)}`)
-    }
-    return {}
+    if (isNotFound) return {}
+    throw new Error(`Cannot read ${pkgPath}: ${errorMessage(err)}`)
   }
+  if (!isRecord(pkgJson)) {
+    throw new Error(
+      `Cannot read ${pkgPath}: package.json must contain an object.`,
+    )
+  }
+  return pkgJson
 }
 
 function detectRepo(
@@ -139,61 +148,12 @@ function detectRepo(
   return fallback
 }
 
-function normalizePattern(pattern: string): string {
-  return pattern.endsWith('**') ? pattern : pattern.replace(/\/$/, '') + '/**'
-}
-
-function isRemoteUrl(value: string): boolean {
-  return value.startsWith('http://') || value.startsWith('https://')
-}
-
-function localDocsPattern(value: string): string | null {
-  return isRemoteUrl(value) ? null : normalizePattern(value)
-}
-
-function buildWatchPaths(root: string, packageDirs: Array<string>): string {
-  const paths = new Set<string>()
-
-  if (existsSync(join(root, 'docs'))) {
-    paths.add('docs/**')
-  }
-
-  for (const packageDir of packageDirs) {
-    const relDir = relative(root, packageDir).split('\\').join('/')
-    if (existsSync(join(packageDir, 'src'))) {
-      paths.add(`${relDir}/src/**`)
-    }
-
-    const intent = readPackageJson(packageDir).intent
-    const docs =
-      isRecord(intent) && typeof intent.docs === 'string'
-        ? intent.docs
-        : 'docs/'
-    const docsPattern = localDocsPattern(docs)
-    if (docsPattern) {
-      paths.add(
-        normalizePattern(join(relDir, docsPattern).split('\\').join('/')),
-      )
-    }
-  }
-
-  if (paths.size === 0) {
-    paths.add('packages/*/src/**')
-    paths.add('packages/*/docs/**')
-  }
-
-  return [...paths]
-    .sort()
-    .map((path) => `      - '${path}'`)
-    .join('\n')
-}
-
-function detectVars(root: string, packageDirs?: Array<string>): TemplateVars {
+function detectVars(
+  root: string,
+  packageDirs?: Array<string>,
+): DetectedTemplateVars {
   const pkgJson = readPackageJson(root)
   const rawName = typeof pkgJson.name === 'string' ? pkgJson.name : 'unknown'
-  const intent = isRecord(pkgJson.intent) ? pkgJson.intent : undefined
-  const docs = typeof intent?.docs === 'string' ? intent.docs : 'docs/'
-  const isMonorepo = packageDirs !== undefined
   const monorepoFallbackPkg = packageDirs?.[0]
     ? readPackageJson(packageDirs[0])
     : null
@@ -203,56 +163,34 @@ function detectVars(root: string, packageDirs?: Array<string>): TemplateVars {
   )
 
   let packageName = rawName
-  if (isMonorepo && isGenericWorkspaceName(rawName, root)) {
+  if (packageDirs !== undefined && isGenericWorkspaceName(rawName, root)) {
     packageName = deriveWorkspacePackageName(root, repo, packageDirs)
   }
 
-  const shortName = packageName.replace(/^@[^/]+\//, '')
-  let srcPath = isMonorepo
-    ? 'packages/*/src/**'
-    : `packages/${shortName}/src/**`
-  if (!isMonorepo && existsSync(join(root, 'src'))) {
-    srcPath = 'src/**'
-  }
-
-  const docsPath = isMonorepo ? 'packages/*/docs/**' : localDocsPattern(docs)
-  const watchPaths = isMonorepo
-    ? buildWatchPaths(root, packageDirs)
-    : [docsPath, srcPath]
-        .filter((path): path is string => Boolean(path))
-        .map((path) => `      - '${path}'`)
-        .join('\n')
-
   return {
-    PACKAGE_NAME: packageName,
-    PACKAGE_LABEL: packageName,
-    PAYLOAD_PACKAGE: packageName,
-    REPO: repo,
-    DOCS_PATH: docsPath ?? 'docs/**',
-    SRC_PATH: srcPath,
-    WATCH_PATHS: watchPaths,
-    INTENT_WORKFLOW_REF: '',
-    INTENT_ARTIFACTS: '',
+    vars: {
+      PACKAGE_LABEL: packageName,
+      INTENT_WORKFLOW_REF: '',
+      INTENT_ARTIFACTS: '',
+    },
+    repo,
   }
 }
 
 function applyTemplate(content: string, vars: TemplateVars): string {
-  if (vars.WATCH_PATHS) {
-    content = content.replace(
-      /\s+- '?\{\{DOCS_PATH\}\}'?\n\s+- '?\{\{SRC_PATH\}\}'?/,
-      vars.WATCH_PATHS,
-    )
-  }
   return content
-    .replace(/\{\{PACKAGE_NAME\}\}/g, vars.PACKAGE_NAME)
     .replace(/\{\{PACKAGE_LABEL\}\}/g, vars.PACKAGE_LABEL)
-    .replace(/\{\{PAYLOAD_PACKAGE\}\}/g, vars.PAYLOAD_PACKAGE)
-    .replace(/\{\{REPO\}\}/g, vars.REPO)
-    .replace(/\{\{DOCS_PATH\}\}/g, vars.DOCS_PATH)
-    .replace(/\{\{SRC_PATH\}\}/g, vars.SRC_PATH)
-    .replace(/\{\{WATCH_PATHS\}\}/g, vars.WATCH_PATHS)
     .replace(/\{\{INTENT_WORKFLOW_REF\}\}/g, vars.INTENT_WORKFLOW_REF)
     .replace(/\{\{INTENT_ARTIFACTS\}\}/g, vars.INTENT_ARTIFACTS)
+}
+
+function detectFormatting(content: string): FormattingOptions {
+  const indentation = content.match(/(?:^|\r?\n)([ \t]+)"/)?.[1] ?? '  '
+  return {
+    eol: content.includes('\r\n') ? '\r\n' : '\n',
+    insertSpaces: !indentation.includes('\t'),
+    tabSize: indentation.includes('\t') ? 1 : indentation.length,
+  }
 }
 
 export function runEditPackageJson(root: string): EditPackageJsonResult {
@@ -275,9 +213,9 @@ function editPackageJson(
   }
 
   const raw = readFileSync(pkgPath, 'utf8')
-  let pkg: Record<string, unknown>
+  let pkg: unknown
   try {
-    pkg = JSON.parse(raw) as Record<string, unknown>
+    pkg = JSON.parse(raw)
   } catch (err) {
     const detail = err instanceof SyntaxError ? err.message : String(err)
     console.error(`Failed to parse ${pkgPath}: ${detail}`)
@@ -285,39 +223,58 @@ function editPackageJson(
     return result
   }
 
-  const indentMatch = raw.match(/^(\s+)"/m)
-  const indentSize = indentMatch?.[1] ? indentMatch[1].length : 2
+  if (!isRecord(pkg)) {
+    throw new Error(
+      `Cannot update ${pkgPath}: package.json must contain an object.`,
+    )
+  }
+  // A value of another type is the user's data: replacing it with a new
+  // array would delete it.
+  const { keywords, files } = pkg
+  if (keywords !== undefined && !Array.isArray(keywords)) {
+    throw new Error(`Cannot update ${pkgPath}: "keywords" must be an array.`)
+  }
+  if (files !== undefined && !Array.isArray(files)) {
+    throw new Error(`Cannot update ${pkgPath}: "files" must be an array.`)
+  }
 
-  const keywords: Array<unknown> = Array.isArray(pkg.keywords)
-    ? pkg.keywords
-    : []
-  pkg.keywords = keywords
-  if (keywords.includes('tanstack-intent')) {
+  // Each edit touches only the array it changes, so the indentation, line
+  // endings, and key order of the file stay as the user wrote them.
+  const formattingOptions = detectFormatting(raw)
+  let content = raw
+
+  if (keywords?.includes('tanstack-intent')) {
     result.alreadyPresent.push('keywords: "tanstack-intent"')
   } else {
-    keywords.push('tanstack-intent')
+    const edits = modify(content, ['keywords', -1], 'tanstack-intent', {
+      formattingOptions,
+    })
+    content = applyEdits(content, edits)
     result.added.push('keywords: "tanstack-intent"')
   }
 
-  const files: Array<unknown> = Array.isArray(pkg.files) ? pkg.files : []
-  pkg.files = files
+  // An absent allowlist stays absent: npm publishes the whole package without
+  // one, and a new allowlist would drop everything else, such as build output.
+  if (files !== undefined) {
+    // In monorepos, _artifacts lives at repo root, not under packages —
+    // the negation pattern is a no-op and shouldn't be added.
+    const requiredFiles = context.isMonorepo
+      ? ['skills']
+      : ['skills', '!skills/_artifacts']
 
-  // In monorepos, _artifacts lives at repo root, not under packages —
-  // the negation pattern is a no-op and shouldn't be added.
-  const requiredFiles = context.isMonorepo
-    ? ['skills']
-    : ['skills', '!skills/_artifacts']
+    for (const entry of requiredFiles) {
+      if (files.includes(entry)) {
+        result.alreadyPresent.push(`files: "${entry}"`)
+        continue
+      }
 
-  for (const entry of requiredFiles) {
-    if (files.includes(entry)) {
-      result.alreadyPresent.push(`files: "${entry}"`)
-    } else {
-      files.push(entry)
+      const edits = modify(content, ['files', -1], entry, { formattingOptions })
+      content = applyEdits(content, edits)
       result.added.push(`files: "${entry}"`)
     }
   }
 
-  writeFileSync(pkgPath, JSON.stringify(pkg, null, indentSize) + '\n')
+  if (result.added.length > 0) writeFileSync(pkgPath, content)
 
   for (const a of result.added) console.log(`✓ Added ${a}`)
   for (const a of result.alreadyPresent) console.log(`  Already present: ${a}`)
@@ -354,7 +311,7 @@ export function planSetupGithubActions(
   const fsCache = createIntentFsCache()
   const workspaceRoot = findWorkspaceRoot(root, fsCache) ?? root
   const packageDirs = findPackagesWithSkills(workspaceRoot, fsCache)
-  const vars = detectVars(
+  const { vars, repo } = detectVars(
     workspaceRoot,
     packageDirs.length > 0 ? packageDirs : undefined,
   )
@@ -406,7 +363,7 @@ export function planSetupGithubActions(
     messages.push(
       `\nTemplate variables applied:`,
       `  Package:  ${vars.PACKAGE_LABEL}`,
-      `  Repo:     ${vars.REPO}`,
+      `  Repo:     ${repo}`,
     )
     if (vars.INTENT_WORKFLOW_REF)
       messages.push(`  Workflow: TanStack/intent@${vars.INTENT_WORKFLOW_REF}`)

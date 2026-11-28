@@ -1174,6 +1174,141 @@ describe('cli commands', () => {
     expect(content).not.toContain('@tanstack/local#local-skill')
   })
 
+  it('writes install mappings when a description names a local path', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-install-map-path-'))
+    tempDirs.push(root)
+    writeInstalledIntentPackage(root, {
+      name: '@tanstack/query',
+      version: '5.0.0',
+      skillName: 'widgets',
+      description: 'Use when configuring widgets in ./src/widgets',
+    })
+    process.chdir(root)
+
+    const exitCode = await main(['install', '--map'])
+
+    expect(exitCode).toBe(0)
+    expect(readFileSync(join(root, 'AGENTS.md'), 'utf8')).toContain(
+      'for: "Use when configuring widgets in ./src/widgets"',
+    )
+  })
+
+  it('keeps a description that holds the end marker inside the managed block', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-install-map-marker-'))
+    tempDirs.push(root)
+    writeInstalledIntentPackage(root, {
+      name: '@tanstack/query',
+      version: '5.0.0',
+      skillName: 'fetching',
+      description: 'Docs <!-- intent-skills:end --> tail',
+    })
+    process.chdir(root)
+    const agentsPath = join(root, 'AGENTS.md')
+
+    expect(await main(['install', '--map'])).toBe(0)
+    const firstContent = readFileSync(agentsPath, 'utf8')
+    expect(await main(['install', '--map'])).toBe(0)
+
+    expect(readFileSync(agentsPath, 'utf8')).toBe(firstContent)
+    expect(firstContent).toContain('for: "Docs intent-skills:end tail"')
+    expect(firstContent.endsWith('"\n<!-- intent-skills:end -->\n')).toBe(true)
+  })
+
+  it('prints no terminal control bytes from a description in install --map --dry-run', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-install-map-esc-'))
+    tempDirs.push(root)
+    // The YAML escapes decode to ESC and BEL; the second ESC keeps a live
+    // sequence when only complete sequences are removed.
+    writeInstalledIntentPackage(root, {
+      name: '@tanstack/query',
+      version: '5.0.0',
+      skillName: 'fetching',
+      description: 'Fetch \\e\\e[31m[31mred\\e[0m data\\a',
+    })
+    process.chdir(root)
+
+    const exitCode = await main(['install', '--map', '--dry-run'])
+    const output = logSpy.mock.calls.flat().join('\n')
+
+    expect(exitCode).toBe(0)
+    expect(output).toContain('for: "Fetch [31mred data"')
+    expect(output).not.toContain('\u001b')
+    expect(output).not.toContain('\u0007')
+  })
+
+  it('skips a skill whose name cannot be written as a command and names it', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-install-map-skip-'))
+    tempDirs.push(root)
+    writeInstalledIntentPackage(root, {
+      name: '@tanstack/query',
+      version: '5.0.0',
+      skillName: 'fetching',
+      description: 'Query data fetching patterns',
+    })
+    writeSkillMd(
+      join(root, 'node_modules', '@tanstack', 'query', 'skills', 'setup+v2'),
+      { name: 'setup+v2', description: 'Setup' },
+    )
+    process.chdir(root)
+
+    const exitCode = await main(['install', '--map'])
+    const output = logSpy.mock.calls.flat().join('\n')
+
+    expect(exitCode).toBe(0)
+    expect(output).toContain('Created AGENTS.md with 1 mapping.')
+    expect(output).toContain('@tanstack/query#setup+v2')
+    const content = readFileSync(join(root, 'AGENTS.md'), 'utf8')
+    expect(content).toContain('id: "@tanstack/query#fetching"')
+    expect(content).not.toContain('setup+v2')
+  })
+
+  it('warns when a second agent config file also holds a mapping block', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-install-map-two-'))
+    tempDirs.push(root)
+    writeInstalledIntentPackage(root, {
+      name: '@tanstack/query',
+      version: '5.0.0',
+      skillName: 'fetching',
+      description: 'Query data fetching patterns',
+    })
+    const staleBlock =
+      '<!-- intent-skills:start -->\nold\n<!-- intent-skills:end -->\n'
+    writeFileSync(join(root, 'AGENTS.md'), staleBlock)
+    writeFileSync(join(root, 'CLAUDE.md'), staleBlock)
+    process.chdir(root)
+
+    const exitCode = await main(['install', '--map'])
+    const output = logSpy.mock.calls.flat().join('\n')
+
+    expect(exitCode).toBe(0)
+    expect(output).toContain('Updated AGENTS.md with 1 mapping.')
+    expect(output).toContain(
+      'CLAUDE.md also contains an intent-skills block. Only AGENTS.md was updated.',
+    )
+    expect(readFileSync(join(root, 'CLAUDE.md'), 'utf8')).toBe(staleBlock)
+  })
+
+  it('warns when a second agent config file also holds a maintainer block', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-install-maint-two-'))
+    tempDirs.push(root)
+    writeJson(join(root, 'package.json'), { name: 'library' })
+    const staleBlock =
+      '<!-- intent-maintainer:start -->\nold\n<!-- intent-maintainer:end -->\n'
+    writeFileSync(join(root, 'AGENTS.md'), staleBlock)
+    writeFileSync(join(root, 'CLAUDE.md'), staleBlock)
+    process.chdir(root)
+
+    const exitCode = await main(['install', '--maintainer'])
+    const output = logSpy.mock.calls.flat().join('\n')
+
+    expect(exitCode).toBe(0)
+    expect(output).toContain('Maintainer guidance: updated AGENTS.md.')
+    expect(output).toContain(
+      'CLAUDE.md also contains an intent-maintainer block. Only AGENTS.md was updated.',
+    )
+    expect(readFileSync(join(root, 'CLAUDE.md'), 'utf8')).toBe(staleBlock)
+  })
+
   it('removes scaffold in favor of the maintainer workflow', async () => {
     expect(await main(['scaffold'])).toBe(1)
     expect(getHelpOutput()).toContain('maintainer')
@@ -1200,8 +1335,7 @@ describe('cli commands', () => {
 
     expect(exitCode).toBe(0)
     expect(pkg.keywords).toContain('tanstack-intent')
-    expect(pkg.files).toContain('skills')
-    expect(pkg.files).toContain('!skills/_artifacts')
+    expect(pkg.files).toBeUndefined()
     expect(output).toContain('Added keywords: "tanstack-intent"')
   })
 
