@@ -1,7 +1,14 @@
 import { relative } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
+import { toPosixPath } from '../shared/paths.js'
 import { readDistribution } from './distribution.js'
-import { readRecord, recordPath, skillEntries, skillPath } from './project.js'
+import {
+  isActive,
+  readRecord,
+  recordPath,
+  skillEntries,
+  skillPath,
+} from './project.js'
 import { writeChanges } from './files.js'
 import type { MaintainerProject } from './project.js'
 import type { FileChange } from './files.js'
@@ -43,7 +50,7 @@ export function retireSkill(
     (other) =>
       other !== entry &&
       other.package === entry.package &&
-      !['planned', 'retired'].includes(String(other.status)) &&
+      isActive(other) &&
       Array.isArray(other.requires) &&
       other.requires.includes(name),
   )
@@ -59,7 +66,7 @@ export function retireSkill(
   if (spec === null)
     throw new Error('Missing skill_spec.md. Run intent maintainer setup.')
   const path = skillPath(project, entry)
-  const relativePath = relative(project.root, path).replaceAll('\\', '/')
+  const relativePath = toPosixPath(relative(project.root, path))
   const changes: Array<FileChange> = [
     { path: tree.path, source: tree.source, content: tree.document.toString() },
     {
@@ -72,7 +79,7 @@ export function retireSkill(
   return {
     path: relativePath,
     files: changes.map((change) =>
-      relative(project.root, change.path).replaceAll('\\', '/'),
+      toPosixPath(relative(project.root, change.path)),
     ),
     exists: existsSync(path),
   }

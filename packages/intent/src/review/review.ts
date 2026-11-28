@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   closeSync,
@@ -15,8 +14,9 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { resolveProjectContext } from '../core/project-context.js'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
+import { recordNames, runGit } from '../maintainer/project.js'
 import { errorMessage, isRecord } from '../shared/guards.js'
-import { isDefaultSkillPath } from '../shared/paths.js'
+import { isDefaultSkillPath, toPosixPath } from '../shared/paths.js'
 import { parseFrontmatter } from '../shared/frontmatter.js'
 
 type Snapshot = Record<string, string | null>
@@ -124,13 +124,8 @@ function legacyReviewFingerprint(
   return digest(JSON.stringify([id, value, problems]))
 }
 
-function git(root: string, args: Array<string>): string {
-  return execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], {
-    cwd: root,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    maxBuffer: 32 * 1024 * 1024,
-  })
+export function git(root: string, args: Array<string>): string {
+  return runGit(root, args, ['ignore', 'pipe', 'pipe'])
 }
 
 function revision(root: string, ref: string): string {
@@ -527,10 +522,9 @@ export function createReview(cwd: string, baseRef?: string): ReviewReport {
       problems,
     })
   }
-  const artifactNames = ['domain_map.yaml', 'skill_spec.md', 'skill_tree.yaml']
   const existingArtifactDirs = sorted([
     ...files
-      .filter((path) => artifactNames.includes(basename(path)))
+      .filter((path) => recordNames.includes(basename(path)))
       .map((path) => dirname(path)),
     ...Object.keys(state?.items ?? {})
       .filter((id) => id.startsWith('planning:'))
@@ -620,10 +614,7 @@ export function createReview(cwd: string, baseRef?: string): ReviewReport {
         targetPath: safePath(root, file),
         fsCache,
       })
-      const packageDir = relative(root, packageRoot ?? root).replaceAll(
-        '\\',
-        '/',
-      )
+      const packageDir = toPosixPath(relative(root, packageRoot ?? root))
       for (const source of sources) {
         try {
           if (typeof source !== 'string')
@@ -667,7 +658,7 @@ export function createReview(cwd: string, baseRef?: string): ReviewReport {
             : 'skills/_artifacts',
         ]
     for (const dir of dirs) {
-      const paths = artifactNames.map((name) =>
+      const paths = recordNames.map((name) =>
         join(dir, name).replaceAll('\\', '/'),
       )
       const problems: Array<string> = []

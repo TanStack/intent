@@ -150,7 +150,7 @@ export function buildStaleReviewBody(items: Array<StaleReviewItem>): string {
   ].join('\n')
 }
 
-export interface WriteStaleReviewWorkflowFilesOptions {
+interface WriteStaleReviewWorkflowFilesOptions {
   outputPath?: string
   summaryPath?: string
   reviewItemsPath?: string

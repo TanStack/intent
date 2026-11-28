@@ -3,13 +3,19 @@ import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { parseDocument, stringify } from 'yaml'
 import { isRecord } from '../shared/guards.js'
+import { toPosixPath } from '../shared/paths.js'
 import { resolveProjectContext } from '../core/project-context.js'
-import { createIntentFsCache } from '../discovery/fs-cache.js'
+import type { StdioOptions } from 'node:child_process'
 import type { IntentFsCache } from '../discovery/fs-cache.js'
 import type { FileChange } from './files.js'
 
 export const authoringMarker = '<!-- intent:needs-authoring -->'
-const recordNames = ['domain_map.yaml', 'skill_spec.md', 'skill_tree.yaml']
+export const skillNamePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+export const recordNames = [
+  'domain_map.yaml',
+  'skill_spec.md',
+  'skill_tree.yaml',
+]
 
 export interface MaintainerProject {
   root: string
@@ -42,6 +48,19 @@ export function projectPath(
   return current
 }
 
+export function runGit(
+  cwd: string,
+  args: Array<string>,
+  stdio?: StdioOptions,
+): string {
+  return execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: 32 * 1024 * 1024,
+    stdio,
+  })
+}
+
 export function resolveMaintainerProject(
   cwd: string,
   artifacts?: string,
@@ -51,31 +70,25 @@ export function resolveMaintainerProject(
     // Git prints forward slashes on every platform; normalize so the root
     // compares equal to paths built with node:path (backslashes on Windows).
     root = resolve(
-      execFileSync(
-        'git',
-        ['-c', 'core.fsmonitor=false', 'rev-parse', '--show-toplevel'],
-        { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      runGit(
+        cwd,
+        ['rev-parse', '--show-toplevel'],
+        ['ignore', 'pipe', 'pipe'],
       ).trim(),
     )
   } catch {
     throw new Error('Maintainer commands require a Git working tree.')
   }
-  const files = execFileSync(
-    'git',
-    [
-      '-c',
-      'core.fsmonitor=false',
-      'ls-files',
-      '--cached',
-      '--others',
-      '--exclude-standard',
-      '-z',
-      '--',
-      ...recordNames.map((name) => `:(glob)**/${name}`),
-      ':(exclude,glob)**/node_modules/**',
-    ],
-    { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
-  )
+  const files = runGit(root, [
+    'ls-files',
+    '--cached',
+    '--others',
+    '--exclude-standard',
+    '-z',
+    '--',
+    ...recordNames.map((name) => `:(glob)**/${name}`),
+    ':(exclude,glob)**/node_modules/**',
+  ])
   const locations = [...new Set(files.split('\0').filter(Boolean).map(dirname))]
   if (!artifacts && locations.length > 1)
     throw new Error(
@@ -97,7 +110,7 @@ export function recordPath(
 ): string {
   return projectPath(
     project.root,
-    join(project.artifacts, name).replaceAll('\\', '/'),
+    toPosixPath(join(project.artifacts, name)),
     checked,
   )
 }
@@ -168,6 +181,14 @@ export function skillKey(packageDir: string | undefined, name: string): string {
   return packageDir ? `${packageDir}:${name}` : name
 }
 
+export function skillName(entry: SkillEntry): string {
+  return String(entry.slug ?? entry.name)
+}
+
+export function isActive(entry: SkillEntry): boolean {
+  return !['planned', 'retired'].includes(String(entry.status))
+}
+
 export function skillPath(
   project: MaintainerProject,
   entry: SkillEntry,
@@ -185,8 +206,8 @@ export function skillPath(
 
 export function planSetupRecords(
   project: MaintainerProject,
-  fsCache: IntentFsCache = createIntentFsCache(),
-  checked: Set<string> = new Set(),
+  fsCache: IntentFsCache,
+  checked: Set<string>,
 ): Array<FileChange> {
   const { root } = project
   const context = resolveProjectContext({ cwd: root, fsCache })
@@ -213,14 +234,12 @@ export function planSetupRecords(
     'skill_tree.yaml': stringify({
       library,
       generated_from: {
-        domain_map: relative(
-          root,
-          recordPath(project, 'domain_map.yaml', checked),
-        ).replaceAll('\\', '/'),
-        skill_spec: relative(
-          root,
-          recordPath(project, 'skill_spec.md', checked),
-        ).replaceAll('\\', '/'),
+        domain_map: toPosixPath(
+          relative(root, recordPath(project, 'domain_map.yaml', checked)),
+        ),
+        skill_spec: toPosixPath(
+          relative(root, recordPath(project, 'skill_spec.md', checked)),
+        ),
       },
       skills: [],
     }),

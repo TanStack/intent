@@ -1,14 +1,5 @@
-/**
- * Minimal semver helpers for the discovery scan path.
- *
- * The scanner only needs to pick the newer of two installed versions of the
- * same package, and only when a duplicate is found. Pulling in the `semver`
- * package for that cost ~28ms of module loading (46 CommonJS files) on every
- * `intent list`, so this module reimplements just the three operations the
- * scanner uses — `valid`, `coerce`, and `compare` — with the same results.
- * Staleness checks still use `semver` for its richer API; they run only on
- * `intent stale`.
- */
+// `valid`, `coerce`, and `compare` with the results of the `semver` package.
+// The scanner imports `normalizeVersion` and `compareVersions` from here.
 
 interface ParsedVersion {
   major: number
@@ -101,10 +92,8 @@ export function normalizeVersion(version: string): string | null {
 function compareIdentifiers(a: string | number, b: string | number): number {
   const aNumeric = typeof a === 'number'
   const bNumeric = typeof b === 'number'
-  if (aNumeric && bNumeric) return a === b ? 0 : a < b ? -1 : 1
   // Numeric identifiers always have lower precedence than alphanumeric ones.
-  if (aNumeric) return -1
-  if (bNumeric) return 1
+  if (aNumeric !== bNumeric) return aNumeric ? -1 : 1
   return a === b ? 0 : a < b ? -1 : 1
 }
 
@@ -142,13 +131,9 @@ export function compareVersions(a: string, b: string): number {
   if (!right) throw new TypeError(`Invalid Version: ${b}`)
 
   return (
-    compareNumbers(left.major, right.major) ||
-    compareNumbers(left.minor, right.minor) ||
-    compareNumbers(left.patch, right.patch) ||
+    compareIdentifiers(left.major, right.major) ||
+    compareIdentifiers(left.minor, right.minor) ||
+    compareIdentifiers(left.patch, right.patch) ||
     comparePrerelease(left.prerelease, right.prerelease)
   )
-}
-
-function compareNumbers(a: number, b: number): number {
-  return a === b ? 0 : a < b ? -1 : 1
 }

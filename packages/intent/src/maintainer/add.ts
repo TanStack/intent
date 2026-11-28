@@ -4,6 +4,7 @@ import { stringify } from 'yaml'
 import { resolveProjectContext } from '../core/project-context.js'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
 import { isRecord } from '../shared/guards.js'
+import { toPosixPath } from '../shared/paths.js'
 import { parseFrontmatter } from '../shared/frontmatter.js'
 import {
   authoringMarker,
@@ -12,6 +13,8 @@ import {
   recordPath,
   skillEntries,
   skillKey,
+  skillName,
+  skillNamePattern,
   skillPath,
 } from './project.js'
 import { writeChanges } from './files.js'
@@ -19,7 +22,7 @@ import type { IntentFsCache } from '../discovery/fs-cache.js'
 import type { MaintainerProject, SkillEntry } from './project.js'
 import type { FileChange } from './files.js'
 
-export interface AddSkillOptions {
+interface AddSkillOptions {
   package?: string
   path?: string
   domain?: string
@@ -53,7 +56,7 @@ export function addSkill(
   return {
     path: plan.paths[0]!,
     files: plan.changes.map((change) =>
-      relative(project.root, change.path).replaceAll('\\', '/'),
+      toPosixPath(relative(project.root, change.path)),
     ),
   }
 }
@@ -74,9 +77,7 @@ export function planAddSkills(
   const tree = readRecord(project, 'skill_tree.yaml', changes, checked)
   const entries = skillEntries(project, tree, checked)
   const names = new Set(
-    entries.map((entry) =>
-      skillKey(entry.package, String(entry.slug ?? entry.name)),
-    ),
+    entries.map((entry) => skillKey(entry.package, skillName(entry))),
   )
   const registeredPaths = new Set(
     entries.map((entry) => skillPath(project, entry, checked)),
@@ -113,7 +114,7 @@ export function planAddSkills(
     }
     const { entry, path, packageDir, manifestName, tasks, change } = addition
     if (change) changes.push(change)
-    names.add(skillKey(entry.package, String(entry.slug ?? entry.name)))
+    names.add(skillKey(entry.package, skillName(entry)))
     registeredPaths.add(path)
     tree.document.addIn(['skills'], entry)
     if (!mappedNames.has(name)) {
@@ -129,7 +130,7 @@ export function planAddSkills(
       })
     }
     nextSpec = `${nextSpec.trimEnd()}\n\n- Registered \`${name}\` in \`${packageDir ?? '.'}\` (domain \`${options.domain}\`).${tasks.length ? ` Developer tasks: ${tasks.join('; ')}.` : ''} ${tasks.length ? 'Decisions and checks' : 'Task coverage, decisions, and checks'} still need to be recorded.\n`
-    paths.push(join(packageDir ?? '', entry.path).replaceAll('\\', '/'))
+    paths.push(toPosixPath(join(packageDir ?? '', entry.path)))
   }
   if (paths.length) {
     changes.push(
@@ -162,7 +163,7 @@ function prepareAddition(
   checked: Set<string>,
   existingFrontmatter?: Record<string, unknown>,
 ) {
-  if (!name || name.length > 64 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name))
+  if (!name || name.length > 64 || !skillNamePattern.test(name))
     throw new Error(
       'Choose a skill name of at most 64 lowercase letters, numbers, and hyphens.',
     )

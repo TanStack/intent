@@ -1,7 +1,6 @@
-import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { projectPath } from '../maintainer/project.js'
-import { createReview, recordReview } from './review.js'
+import { projectPath, recordNames } from '../maintainer/project.js'
+import { createReview, git, recordReview } from './review.js'
 import type { ReviewReport } from './review.js'
 
 type ReviewItem = ReviewReport['items'][number]
@@ -38,7 +37,7 @@ function inspectItem(
     if (item.kind === 'planning')
       return Object.keys(item.snapshot)
         .filter((path) =>
-          ['domain_map.yaml', 'skill_tree.yaml', 'skill_spec.md'].some(
+          recordNames.some(
             (name) => path === name || path.endsWith(`/${name}`),
           ),
         )
@@ -49,18 +48,8 @@ function inspectItem(
   if (!item.changedFiles.length)
     return 'No files changed from the comparison base. This item has no current review outcome.'
   for (const path of item.changedFiles) projectPath(report.root, path)
-  const git = (args: Array<string>) =>
-    execFileSync(
-      'git',
-      ['-c', 'core.fsmonitor=false', '--literal-pathspecs', ...args],
-      {
-        cwd: report.root,
-        encoding: 'utf8',
-        maxBuffer: 32 * 1024 * 1024,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      },
-    )
-  const diff = git([
+  const diff = git(report.root, [
+    '--literal-pathspecs',
     'diff',
     '--no-ext-diff',
     '--no-textconv',
@@ -69,7 +58,8 @@ function inspectItem(
     '--',
     ...item.changedFiles,
   ])
-  const untracked = git([
+  const untracked = git(report.root, [
+    '--literal-pathspecs',
     'ls-files',
     '--others',
     '--exclude-standard',

@@ -4,16 +4,20 @@ import { applyEdits, modify, parse } from 'jsonc-parser'
 import { resolveProjectContext } from '../core/project-context.js'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
 import { isRecord } from '../shared/guards.js'
+import { toPosixPath } from '../shared/paths.js'
 import { parseFrontmatter } from '../shared/frontmatter.js'
 import { stringList } from './add.js'
 import { planDistribution } from './distribution.js'
 import {
   authoringMarker,
+  isActive,
   projectPath,
   readRecord,
   recordPath,
   skillEntries,
   skillKey,
+  skillName,
+  skillNamePattern,
   skillPath,
 } from './project.js'
 import type { ParseError } from 'jsonc-parser'
@@ -33,28 +37,20 @@ export function planMaintainerSync(project: MaintainerProject) {
   const skills: Array<string> = []
   const names = new Set(
     entries
-      .filter((entry) => !['planned', 'retired'].includes(String(entry.status)))
-      .map((entry) =>
-        skillKey(entry.package, String(entry.slug ?? entry.name)),
-      ),
+      .filter(isActive)
+      .map((entry) => skillKey(entry.package, skillName(entry))),
   )
   const dependencies = new Map<string, Array<string>>()
   tree.document.setIn(
     ['generated_from', 'domain_map'],
-    relative(project.root, recordPath(project, 'domain_map.yaml')).replaceAll(
-      '\\',
-      '/',
-    ),
+    toPosixPath(relative(project.root, recordPath(project, 'domain_map.yaml'))),
   )
   tree.document.setIn(
     ['generated_from', 'skill_spec'],
-    relative(project.root, recordPath(project, 'skill_spec.md')).replaceAll(
-      '\\',
-      '/',
-    ),
+    toPosixPath(relative(project.root, recordPath(project, 'skill_spec.md'))),
   )
   for (const [index, entry] of entries.entries()) {
-    if (['planned', 'retired'].includes(String(entry.status))) continue
+    if (!isActive(entry)) continue
     if (
       entry.package &&
       entry.path.startsWith(`${entry.package}/`) &&
@@ -76,7 +72,7 @@ export function planMaintainerSync(project: MaintainerProject) {
       !fm.description.trim()
     )
       throw new Error(`Invalid skill frontmatter: ${entry.path}`)
-    const name = String(entry.slug ?? entry.name)
+    const name = skillName(entry)
     if (fm.name !== name)
       throw new Error(
         `Skill identity differs from its tree entry: ${entry.path}`,
@@ -91,7 +87,7 @@ export function planMaintainerSync(project: MaintainerProject) {
     )
     for (const dependency of requires) {
       if (
-        /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(dependency) &&
+        skillNamePattern.test(dependency) &&
         !names.has(skillKey(entry.package, dependency))
       )
         problems.push(
@@ -149,7 +145,7 @@ export function planMaintainerSync(project: MaintainerProject) {
       checked,
     )
     const directories = packages.get(packagePath) ?? []
-    directories.push(relative(packageRoot, dirname(path)).replaceAll('\\', '/'))
+    directories.push(toPosixPath(relative(packageRoot, dirname(path))))
     packages.set(packagePath, directories)
   }
   const visiting = new Set<string>()
