@@ -4422,6 +4422,133 @@ describe('cli commands', () => {
     expect(reports).toHaveLength(1)
     expect(reports[0]!.library).toBe('@tanstack/router')
   })
+
+  it('reports stale skills of a single-package repository whose intent.skills lists only dependencies', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-stale-own-'))
+    tempDirs.push(root)
+
+    writeJson(join(root, 'package.json'), {
+      name: '@scope/lib',
+      version: '3.0.0',
+      intent: { skills: ['@tanstack/query'] },
+    })
+    writeSkillMd(join(root, 'skills', 'core'), {
+      name: 'core',
+      description: 'Core skill',
+      library_version: '1.0.0',
+    })
+
+    mockFetchVersion('3.0.0')
+
+    process.chdir(root)
+
+    const exitCode = await main(['stale', '--json'])
+    const output = logSpy.mock.calls.at(-1)?.[0]
+    const reports = JSON.parse(String(output)) as Array<{
+      library: string
+      skills: Array<{ name: string; needsReview: boolean }>
+    }>
+
+    expect(exitCode).toBe(0)
+    expect(reports).toHaveLength(1)
+    expect(reports[0]!.library).toBe('@scope/lib')
+    expect(reports[0]!.skills).toEqual([
+      expect.objectContaining({ name: 'core', needsReview: true }),
+    ])
+  })
+
+  it('reports stale skills of workspace packages when the root intent.skills lists only dependencies', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-stale-own-mono-'))
+    tempDirs.push(root)
+
+    writeJson(join(root, 'package.json'), {
+      private: true,
+      workspaces: ['packages/*'],
+      intent: { skills: ['@tanstack/query'] },
+    })
+    writeJson(join(root, 'packages', 'lib', 'package.json'), {
+      name: '@scope/lib',
+      version: '3.0.0',
+    })
+    writeSkillMd(join(root, 'packages', 'lib', 'skills', 'core'), {
+      name: 'core',
+      description: 'Core skill',
+      library_version: '1.0.0',
+    })
+
+    mockFetchVersion('3.0.0')
+
+    process.chdir(root)
+
+    const exitCode = await main(['stale', '--json'])
+    const output = logSpy.mock.calls.at(-1)?.[0]
+    const reports = JSON.parse(String(output)) as Array<{
+      library: string
+      skills: Array<{ name: string; needsReview: boolean }>
+    }>
+
+    expect(exitCode).toBe(0)
+    expect(reports).toHaveLength(1)
+    expect(reports[0]!.library).toBe('@scope/lib')
+    expect(reports[0]!.skills).toEqual([
+      expect.objectContaining({ name: 'core', needsReview: true }),
+    ])
+  })
+
+  it('rejects stale --json combined with --github-review without writing review files', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-stale-flags-'))
+    tempDirs.push(root)
+    vi.stubEnv('GITHUB_OUTPUT', join(root, 'github-output'))
+    vi.stubEnv('GITHUB_STEP_SUMMARY', join(root, 'github-summary'))
+    process.chdir(root)
+
+    const exitCode = await main(['stale', '--json', '--github-review'])
+
+    expect(exitCode).toBe(1)
+    expect(errorSpy).toHaveBeenCalledWith(
+      '--github-review cannot be combined with --json.',
+    )
+    expect(existsSync(join(root, 'review-items.json'))).toBe(false)
+  })
+
+  it('rejects stale --package-label without --github-review', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-stale-label-'))
+    tempDirs.push(root)
+    process.chdir(root)
+
+    const exitCode = await main(['stale', '--package-label', 'lib'])
+
+    expect(exitCode).toBe(1)
+    expect(errorSpy).toHaveBeenCalledWith(
+      '--package-label requires --github-review.',
+    )
+  })
+
+  it('fails stale for a directory that does not exist instead of checking the enclosing package', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-stale-missing-'))
+    tempDirs.push(root)
+
+    writeJson(join(root, 'package.json'), {
+      name: '@tanstack/router',
+      version: '1.0.0',
+    })
+    writeSkillMd(join(root, 'skills', 'routing'), {
+      name: 'routing',
+      description: 'Routing skill',
+      library_version: '1.0.0',
+    })
+
+    mockFetchVersion('1.0.0')
+
+    process.chdir(root)
+
+    const exitCode = await main(['stale', 'nope'])
+
+    expect(exitCode).toBe(1)
+    expect(errorSpy).toHaveBeenCalledWith(
+      `Skills directory not found: ${join(root, 'nope')}`,
+    )
+  })
 })
 
 describe('package metadata', () => {

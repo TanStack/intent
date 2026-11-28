@@ -875,6 +875,24 @@ it('rejects a review record that annotates nothing instead of silently recording
   errorSpy.mockRestore()
 })
 
+it('names the record file when it is not valid JSON', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const report = join(root, '.intent/review.json')
+  write('.intent/review.json', '{ "items": [')
+  expect(await main(['review', root, '--record', report])).toBe(1)
+  expect(errorSpy.mock.calls.flat().join('\n')).toContain(report)
+  errorSpy.mockRestore()
+})
+
+it('rejects --package-label without --github-review', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  expect(await main(['review', root, '--package-label', 'library'])).toBe(1)
+  expect(errorSpy).toHaveBeenCalledWith(
+    '--package-label requires --github-review.',
+  )
+  errorSpy.mockRestore()
+})
+
 it('tells report readers which outcomes and fields a recording needs', () => {
   expect(createReview(root).recording).toEqual({
     outcomes: ['updated', 'no-change', 'out-of-scope'],

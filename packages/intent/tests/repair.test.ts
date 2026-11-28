@@ -330,6 +330,47 @@ it.each([
   },
 )
 
+it('names the absolute path of a skills directory that does not exist', async () => {
+  expect(await main(['repair', 'nope'])).toBe(1)
+  expect(console.error).toHaveBeenCalledWith(
+    `Skills directory not found: ${join(process.cwd(), 'nope')}`,
+  )
+})
+
+it('names the directory that holds no SKILL.md files', async () => {
+  mkdirSync(join(root, 'empty'))
+  expect(await main(['repair', 'empty'])).toBe(1)
+  expect(console.error).toHaveBeenCalledWith(
+    `No SKILL.md files found in ${join(process.cwd(), 'empty')}`,
+  )
+})
+
+it('reports repairs for a directory outside the repository and refuses only to write there', async () => {
+  const outside = mkdtempSync(join(tmpdir(), 'intent-repair-outside-'))
+  const source =
+    '---\nname: client\ndescription: Use client.\nlibrary: client\n---\nBody\n'
+  try {
+    mkdirSync(join(outside, 'skills/client'), { recursive: true })
+    writeFileSync(join(outside, 'skills/client/SKILL.md'), source)
+    const outsideSkills = join(outside, 'skills')
+
+    expect(await main(['repair', outsideSkills, '--json'])).toBe(0)
+    const report = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0])
+    expect(report.repairs).toEqual([
+      expect.objectContaining({
+        changes: ['move top-level "library" under metadata.library'],
+      }),
+    ])
+
+    expect(await main(['repair', outsideSkills, '--write'])).toBe(1)
+    expect(readFileSync(join(outside, 'skills/client/SKILL.md'), 'utf8')).toBe(
+      source,
+    )
+  } finally {
+    rmSync(outside, { recursive: true, force: true })
+  }
+})
+
 // Links the TypeScript 7 devDependency in as the fixture's own typescript.
 // The typescript7 alias also links TypeScript 7's tsc into this package's
 // .bin, so test:types runs the workspace's TypeScript 6 by path.

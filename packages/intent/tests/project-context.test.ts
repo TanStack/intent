@@ -208,4 +208,19 @@ describe('resolveProjectContext', () => {
       targetSkillsDir: join(packageRoot, 'skills'),
     })
   })
+
+  it('resolves a file target that no package.json owns', () => {
+    const root = createRoot()
+    mkdirSync(join(root, '.git'))
+    mkdirSync(join(root, 'src'))
+    writeFileSync(join(root, 'src', 'file.ts'), '')
+
+    const context = resolveProjectContext({
+      cwd: root,
+      targetPath: 'src/file.ts',
+    })
+
+    expect(context.packageRoot).toBeNull()
+    expect(context.workspaceRoot).toBeNull()
+  })
 })
