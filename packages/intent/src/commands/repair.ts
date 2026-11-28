@@ -8,7 +8,11 @@ import { repositoryWritePath } from '../shared/write-path.js'
 import { renderRepairPatch } from '../shared/patch.js'
 import { planExampleRepairs } from '../validate/blocks.js'
 import { planFrontmatterRepair } from '../validate/repairs.js'
-import { collectDefaultSkillsDirs, resolveSkillsDir } from './validate.js'
+import {
+  collectDefaultSkillsDirs,
+  repairRoot,
+  resolveSkillsDir,
+} from './validate.js'
 import type { FileChange } from '../maintainer/files.js'
 
 export interface RepairCommandOptions {
@@ -26,10 +30,10 @@ export async function runRepairCommand(
   const fsCache = createIntentFsCache()
   const { findSkillFiles } = fsCache
   const context = resolveProjectContext({ cwd: process.cwd(), fsCache })
-  const root = context.workspaceRoot ?? context.packageRoot ?? context.cwd
+  const root = repairRoot(context)
   const directories =
     dir === undefined
-      ? collectDefaultSkillsDirs(context, findSkillFiles, fsCache)
+      ? collectDefaultSkillsDirs(context, fsCache)
       : [resolveSkillsDir(dir, fsCache)]
   if (dir !== undefined && !existsSync(directories[0]!))
     fail(`Skills directory not found: ${dir}`)

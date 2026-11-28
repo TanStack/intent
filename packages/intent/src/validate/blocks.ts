@@ -22,7 +22,7 @@ interface SkillBlockFinding {
   severity: 'error' | 'warning'
 }
 
-export interface SkillBlockCheck {
+interface SkillBlockCheck {
   blocks: number
   findings: Array<SkillBlockFinding>
   // Set when the code blocks could not be typechecked; links are still checked.
@@ -166,9 +166,7 @@ function loadTypeScript(root: string): typeof TS | null {
 // package root exports only version fields, not the compiler API.
 const hasCompilerApi = (ts: typeof TS) => typeof ts.createProgram === 'function'
 
-// These entries are ES modules. They are imported by the path they resolve
-// to from the repository, so the repository's TypeScript is used rather than
-// one installed near Intent.
+// ES modules, imported by resolved path: the repository's copy, then Intent's.
 async function loadNativeTypeScript(
   root: string,
 ): Promise<NativeTypeScript | null> {
@@ -278,13 +276,9 @@ function extractCodeBlocks(
         : language.startsWith('j')
           ? 'js'
           : 'ts'
-    blocks.push({
-      file,
-      line,
-      code: fence.code,
-      extension,
-      ...(expectError ? { expectError: expectError[1]?.split(',') ?? [] } : {}),
-    })
+    const block: CodeBlock = { file, line, code: fence.code, extension }
+    if (expectError) block.expectError = expectError[1]?.split(',') ?? []
+    blocks.push(block)
   }
   return blocks
 }
@@ -1023,8 +1017,6 @@ export async function describeSkillExamples(
   return summaries
 }
 
-// Share the result of validation with the maintainer report, without retaining
-// compiler state across invocations or skipping any validation roots.
 export function summarizeSkillExamples(
   result: SkillBlockCheck,
   skills: ReadonlyArray<{ file: string; content: string }>,

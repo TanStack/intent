@@ -1,10 +1,4 @@
-import {
-  appendFileSync,
-  existsSync,
-  readFileSync,
-  readdirSync,
-  statSync,
-} from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { parseDocument, parse as parseYaml } from 'yaml'
 import { fail } from '../shared/cli-error.js'
@@ -25,7 +19,11 @@ import {
   agentSkillNamePattern,
   planFrontmatterRepair,
 } from '../validate/repairs.js'
-import { failureMessage, printWarnings } from './support.js'
+import {
+  appendGithubSummary,
+  failureMessage,
+  printWarnings,
+} from './support.js'
 import type { SkillBlockCache } from '../validate/blocks.js'
 import type { IntentFsCache } from '../discovery/fs-cache.js'
 import type { FileChange } from '../maintainer/files.js'
@@ -40,11 +38,6 @@ interface ValidationIssue {
 interface FrontmatterFixPlan extends FileChange {
   file: string
   changes: Array<string>
-}
-
-interface SetVersionPlan {
-  file: string
-  filePath: string
 }
 
 export interface ValidateCommandOptions {
@@ -64,17 +57,8 @@ const specTopLevelKeys = new Set([
   'allowed-tools',
 ])
 
-// Array fields Intent still emits at the top level; their migration to a
-// structured surface is tracked separately (#161), so they are not flagged here.
+// Array fields Intent still emits at the top level, so they are not flagged.
 const intentArrayKeys = new Set(['sources', 'requires'])
-
-function isScalarValue(value: unknown): boolean {
-  return (
-    typeof value === 'string' ||
-    typeof value === 'number' ||
-    typeof value === 'boolean'
-  )
-}
 
 function buildValidationFailure(
   errors: Array<ValidationIssue>,
@@ -255,37 +239,19 @@ function readTreeEntries(
   return entries
 }
 
-function normalizeLineEndings(value: string, lineEnding: string): string {
-  return lineEnding === '\r\n' ? value.replace(/\r?\n/g, '\r\n') : value
-}
-
-function repairRoot(fsCache?: IntentFsCache): string {
-  const context = resolveProjectContext({ cwd: process.cwd(), fsCache })
+export function repairRoot(context: ProjectContext): string {
   return context.workspaceRoot ?? context.packageRoot ?? context.cwd
 }
 
-function applyFrontmatterFixes(
-  plans: Array<FrontmatterFixPlan>,
-  root: string,
-): void {
-  writeChanges(
-    root,
-    plans.map((plan) => ({
-      ...plan,
-      path: repositoryWritePath(root, plan.path),
-    })),
-  )
-}
-
 function applySetVersion(
-  plans: Array<SetVersionPlan>,
+  filePaths: Array<string>,
   version: string,
   root: string,
 ): void {
   const changes: Array<FileChange> = []
 
-  for (const plan of plans) {
-    const path = repositoryWritePath(root, plan.filePath)
+  for (const filePath of filePaths) {
+    const path = repositoryWritePath(root, filePath)
     const content = readFileSync(path, 'utf8')
     const match = content.match(
       /^---(\r?\n)([\s\S]*?)(\r?\n)---(\r?\n?)([\s\S]*)/,
@@ -306,34 +272,28 @@ function applySetVersion(
 
     doc.setIn(['metadata', 'library_version'], version)
 
-    const nextFrontmatter = normalizeLineEndings(
-      doc.toString().replace(/\r?\n$/, ''),
-      openingLineEnding,
-    )
+    let nextFrontmatter = doc.toString().replace(/\r?\n$/, '')
+    if (openingLineEnding === '\r\n')
+      nextFrontmatter = nextFrontmatter.replace(/\r?\n/g, '\r\n')
     const nextContent = `---${openingLineEnding}${nextFrontmatter}${closingLineEnding}---${afterClose}${body}`
     changes.push({ path, source: content, content: nextContent })
   }
   writeChanges(root, changes)
 }
 
-function collectAgentSkillSpecWarnings({
-  fm,
-  rel,
-}: {
-  fm: Record<string, unknown>
-  rel: string
-}): Array<ValidationIssue> {
-  const warnings: Array<ValidationIssue> = []
+function collectAgentSkillSpecWarnings(
+  fm: Record<string, unknown>,
+  rel: string,
+): Array<string> {
+  const warnings: Array<string> = []
 
   if (
     fm.license !== undefined &&
     (typeof fm.license !== 'string' || fm.license.trim().length === 0)
   ) {
-    warnings.push({
-      file: rel,
-      message:
-        'Agent Skills spec warning: license should be a non-empty string',
-    })
+    warnings.push(
+      `${rel}: Agent Skills spec warning: license should be a non-empty string`,
+    )
   }
 
   if (fm.compatibility !== undefined) {
@@ -341,16 +301,13 @@ function collectAgentSkillSpecWarnings({
       typeof fm.compatibility !== 'string' ||
       fm.compatibility.trim().length === 0
     ) {
-      warnings.push({
-        file: rel,
-        message:
-          'Agent Skills spec warning: compatibility should be a non-empty string',
-      })
+      warnings.push(
+        `${rel}: Agent Skills spec warning: compatibility should be a non-empty string`,
+      )
     } else if (fm.compatibility.length > 500) {
-      warnings.push({
-        file: rel,
-        message: `Agent Skills spec warning: compatibility exceeds 500 characters (${fm.compatibility.length} chars)`,
-      })
+      warnings.push(
+        `${rel}: Agent Skills spec warning: compatibility exceeds 500 characters (${fm.compatibility.length} chars)`,
+      )
     }
   }
 
@@ -358,18 +315,16 @@ function collectAgentSkillSpecWarnings({
     fm['allowed-tools'] !== undefined &&
     typeof fm['allowed-tools'] !== 'string'
   ) {
-    warnings.push({
-      file: rel,
-      message:
-        'Agent Skills spec warning: allowed-tools should be a space-separated string',
-    })
+    warnings.push(
+      `${rel}: Agent Skills spec warning: allowed-tools should be a space-separated string`,
+    )
   }
 
   return warnings
 }
 
 export async function runValidateCommand(
-  dir?: string | Array<string>,
+  dir?: string,
   options: ValidateCommandOptions = {},
   additionalDirs: Array<string> = [],
   exampleSummaries?: Map<string, string>,
@@ -390,16 +345,6 @@ export async function runValidateCommand(
     }
   }
 
-  if (!options.githubSummary) {
-    await runValidateCommandInternal(
-      dir,
-      options,
-      additionalDirs,
-      exampleSummaries,
-    )
-    return
-  }
-
   try {
     await runValidateCommandInternal(
       dir,
@@ -407,35 +352,35 @@ export async function runValidateCommand(
       additionalDirs,
       exampleSummaries,
     )
-    writeGithubValidationSummary({ ok: true })
+    if (options.githubSummary) writeGithubValidationSummary({ ok: true })
   } catch (err) {
-    writeGithubValidationSummary({
-      ok: false,
-      message: failureMessage(err),
-    })
+    if (options.githubSummary)
+      writeGithubValidationSummary({
+        ok: false,
+        message: failureMessage(err),
+      })
     throw err
   }
 }
 
 async function runValidateCommandInternal(
-  dir?: string | Array<string>,
-  options: ValidateCommandOptions = {},
-  additionalDirs: Array<string> = [],
-  exampleSummaries?: Map<string, string>,
+  dir: string | undefined,
+  options: ValidateCommandOptions,
+  additionalDirs: Array<string>,
+  exampleSummaries: Map<string, string> | undefined,
 ): Promise<void> {
   const fsCache = createIntentFsCache()
   const { findSkillFiles } = fsCache
   // Explicit directories are validated in one run, so a caller with several
   // skills roots gets every error in one report and one summary.
   const explicitDirs = [
-    ...new Set([...(dir === undefined ? [] : [dir].flat()), ...additionalDirs]),
+    ...new Set([...(dir === undefined ? [] : [dir]), ...additionalDirs]),
   ].map((target) => resolveSkillsDir(target, fsCache))
   const skillsDirs = [
     ...new Set([
       ...(dir === undefined
         ? collectDefaultSkillsDirs(
             resolveProjectContext({ cwd: process.cwd(), fsCache }),
-            findSkillFiles,
             fsCache,
           )
         : []),
@@ -453,7 +398,7 @@ async function runValidateCommandInternal(
   const skippedBlockChecks = new Set<string>()
   const blockCache: SkillBlockCache = {}
   const fixPlans: Array<FrontmatterFixPlan> = []
-  const setVersionPlans: Array<SetVersionPlan> = []
+  const setVersionPaths: Array<string> = []
   let validatedCount = 0
   const validatedFiles = new Set<string>()
   const artifacts = new Map<string, ReturnType<typeof readIntentArtifacts>>()
@@ -522,7 +467,7 @@ async function runValidateCommandInternal(
       if (options.setVersion !== undefined) {
         const meta = fm.metadata
         if (meta === undefined || isRecord(meta)) {
-          setVersionPlans.push({ file: rel, filePath })
+          setVersionPaths.push(filePath)
         }
       }
 
@@ -569,7 +514,7 @@ async function runValidateCommandInternal(
         if (
           !specTopLevelKeys.has(key) &&
           !intentArrayKeys.has(key) &&
-          isScalarValue(value)
+          ['string', 'number', 'boolean'].includes(typeof value)
         ) {
           errors.push({
             file: rel,
@@ -602,11 +547,7 @@ async function runValidateCommandInternal(
         })
       }
 
-      warnings.push(
-        ...collectAgentSkillSpecWarnings({ fm, rel }).map(
-          ({ file, message }) => `${file}: ${message}`,
-        ),
-      )
+      warnings.push(...collectAgentSkillSpecWarnings(fm, rel))
 
       const skillDir = dirname(filePath)
       const skillName = basename(skillDir)
@@ -759,7 +700,6 @@ async function runValidateCommandInternal(
       }
     }
 
-    // In monorepos, _artifacts lives at the workspace root, not under each package's skills/ dir.
     const artifactsDir = join(skillsDir, '_artifacts')
     if (!validateContext.isMonorepo && existsSync(artifactsDir)) {
       const requiredArtifacts = [
@@ -826,23 +766,31 @@ async function runValidateCommandInternal(
   }
 
   const willSetVersion =
-    options.setVersion !== undefined && setVersionPlans.length > 0
+    options.setVersion !== undefined && setVersionPaths.length > 0
   const willFix = options.fix === true && fixPlans.length > 0
 
   if (willSetVersion || willFix) {
-    const root = repairRoot(fsCache)
+    const root = repairRoot(
+      resolveProjectContext({ cwd: process.cwd(), fsCache }),
+    )
     if (willFix && willSetVersion) {
-      for (const plan of setVersionPlans)
-        repositoryWritePath(root, plan.filePath)
+      for (const filePath of setVersionPaths)
+        repositoryWritePath(root, filePath)
     }
     if (willFix) {
-      applyFrontmatterFixes(fixPlans, root)
+      writeChanges(
+        root,
+        fixPlans.map((plan) => ({
+          ...plan,
+          path: repositoryWritePath(root, plan.path),
+        })),
+      )
       console.log(`✅ Fixed ${fixPlans.length} skill files`)
     }
     if (willSetVersion) {
-      applySetVersion(setVersionPlans, options.setVersion!, root)
+      applySetVersion(setVersionPaths, options.setVersion!, root)
       console.log(
-        `✅ Set library_version to "${options.setVersion}" on ${setVersionPlans.length} skill files`,
+        `✅ Set library_version to "${options.setVersion}" on ${setVersionPaths.length} skill files`,
       )
     }
     await runValidateCommandInternal(
@@ -874,9 +822,6 @@ function writeGithubValidationSummary({
   message?: string
   ok: boolean
 }): void {
-  const summaryPath = process.env.GITHUB_STEP_SUMMARY
-  if (!summaryPath) return
-
   const lines = ['### Intent skill validation', '']
   if (ok) {
     lines.push('Skill validation passed.', '')
@@ -904,7 +849,7 @@ function writeGithubValidationSummary({
     )
   }
 
-  appendFileSync(summaryPath, lines.join('\n'))
+  appendGithubSummary(lines)
 }
 
 export function resolveSkillsDir(
@@ -919,12 +864,11 @@ export function resolveSkillsDir(
 
 export function collectDefaultSkillsDirs(
   context: ProjectContext,
-  findSkillFiles: (dir: string) => Array<string>,
-  fsCache?: IntentFsCache,
+  fsCache: IntentFsCache,
 ): Array<string> {
   const skillsDirs: Array<string> = []
   const addSkillsDir = (skillsDir: string): void => {
-    if (existsSync(skillsDir) && findSkillFiles(skillsDir).length > 0) {
+    if (existsSync(skillsDir) && fsCache.findSkillFiles(skillsDir).length > 0) {
       skillsDirs.push(skillsDir)
     }
   }

@@ -42,7 +42,7 @@ function printSkillLine(
 
 export function printSkillTree(
   skills: Array<SkillDisplay>,
-  opts: { nameWidth: number; showTypes: boolean; packageName?: string },
+  opts: { nameWidth: number; showTypes: boolean },
 ): void {
   const roots: Array<string> = []
   const children = new Map<string, Array<SkillDisplay>>()

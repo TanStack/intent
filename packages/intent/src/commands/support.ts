@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fail, isCliFailure } from '../shared/cli-error.js'
@@ -11,6 +11,7 @@ import {
 } from '../core/workspace-patterns.js'
 import type { IntentCoreOptions } from '../core/index.js'
 import type { IntentFsCache } from '../discovery/fs-cache.js'
+import type { NoticeOutputOptions } from '../shared/cli-output.js'
 import type {
   ScanOptions,
   ScanResult,
@@ -26,9 +27,9 @@ export interface GlobalScanFlags {
   notices?: boolean
 }
 
-export interface StaleTargetResult {
+interface StaleTargetResult {
   reports: Array<StalenessReport>
-  workflowAdvisories: Array<string>
+  workflowAdvisories?: Array<string>
 }
 
 export const INTENT_CHECK_SKILLS_WORKFLOW_VERSION = 5
@@ -42,8 +43,6 @@ export function getMetaDir(): string {
   return findMetaDir(dirname(fileURLToPath(import.meta.url)))
 }
 
-// Walks up to the first meta/ directory so the same code works from
-// src/commands/ and the flat bundled dist/. Falls back to ../../meta.
 export function findMetaDir(startDir: string): string {
   let dir = startDir
   for (let limit = 0; limit < 10; limit++) {
@@ -120,10 +119,15 @@ export function coreOptionsFromGlobalFlags(
   }
 }
 
-export function noticeOptionsFromGlobalFlags(options: GlobalScanFlags): {
-  noNotices?: boolean
-} {
+export function noticeOptionsFromGlobalFlags(
+  options: GlobalScanFlags,
+): NoticeOutputOptions {
   return { noNotices: options.notices === false }
+}
+
+export function appendGithubSummary(lines: Array<string>): void {
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY
+  if (summaryPath) appendFileSync(summaryPath, lines.join('\n'))
 }
 
 function formatDebugValue(value: string | number | Array<string>): string {

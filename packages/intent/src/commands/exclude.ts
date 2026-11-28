@@ -83,13 +83,8 @@ function normalizePattern(
   pattern: string | undefined,
   action: ExcludeAction,
 ): string {
-  if (!pattern) {
-    fail(
-      `Missing exclude pattern. Expected: intent exclude ${action} <pattern>`,
-    )
-  }
-  const trimmed = pattern.trim()
-  if (trimmed.length === 0) {
+  const trimmed = pattern?.trim()
+  if (!trimmed) {
     fail(
       `Missing exclude pattern. Expected: intent exclude ${action} <pattern>`,
     )
@@ -142,25 +137,25 @@ export function runExcludeCommand(
 
   const pattern = normalizePattern(patternArg, action)
   validatePattern(pattern)
+  const report = (excludes: Array<string>, message: string): void => {
+    if (options.json) printExcludes(excludes, true)
+    else console.log(message)
+  }
 
   if (action === 'add') {
     if (currentExcludes.includes(pattern)) {
-      if (options.json) {
-        printExcludes(currentExcludes, true)
-        return
-      }
-      console.log(`Exclude pattern "${pattern}" is already configured.`)
+      report(
+        currentExcludes,
+        `Exclude pattern "${pattern}" is already configured.`,
+      )
       return
     }
 
     const updated = [...currentExcludes, pattern]
     setConfiguredExcludes(pkg, updated)
     writePackageJson(cwd, pkg)
-    if (options.json) {
-      printExcludes(updated, true)
-      return
-    }
-    console.log(
+    report(
+      updated,
       `Added exclude pattern "${pattern}" to package.json intent.exclude.`,
     )
     return
@@ -168,21 +163,14 @@ export function runExcludeCommand(
 
   const updated = currentExcludes.filter((value) => value !== pattern)
   if (updated.length === currentExcludes.length) {
-    if (options.json) {
-      printExcludes(currentExcludes, true)
-      return
-    }
-    console.log(`Exclude pattern "${pattern}" is not configured.`)
+    report(currentExcludes, `Exclude pattern "${pattern}" is not configured.`)
     return
   }
 
   setConfiguredExcludes(pkg, updated)
   writePackageJson(cwd, pkg)
-  if (options.json) {
-    printExcludes(updated, true)
-    return
-  }
-  console.log(
+  report(
+    updated,
     `Removed exclude pattern "${pattern}" from package.json intent.exclude.`,
   )
 }

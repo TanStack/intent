@@ -14,6 +14,18 @@ export interface ReviewCommandOptions {
   packageLabel?: string
 }
 
+const reviewItemTypes = {
+  skill: 'source-review',
+  planning: 'planning-review',
+  source: 'unmapped-change',
+}
+
+const reviewItemLabels = {
+  skill: 'Skill',
+  planning: 'Planning records',
+  source: 'Unmapped change',
+}
+
 export function runReviewCommand(
   dir: string | undefined,
   options: ReviewCommandOptions,
@@ -40,9 +52,7 @@ export function runReviewCommand(
       if (items) {
         const annotated = items.filter(
           (item) =>
-            typeof item === 'object' &&
-            item !== null &&
-            'outcome' in item &&
+            isRecord(item) &&
             item.outcome !== undefined &&
             item.outcome !== 'unresolved',
         )
@@ -59,12 +69,7 @@ export function runReviewCommand(
     if (options.githubReview) {
       writeStaleReviewWorkflowFiles(
         report.items.map((item) => ({
-          type:
-            item.kind === 'source'
-              ? 'unmapped-change'
-              : item.kind === 'planning'
-                ? 'planning-review'
-                : 'source-review',
+          type: reviewItemTypes[item.kind],
           library: options.packageLabel ?? 'workspace',
           subject: item.path,
           reasons: item.problems.length
@@ -84,7 +89,7 @@ export function runReviewCommand(
       console.log(`${report.items.length} item(s) need skill review.`)
       for (const item of report.items.slice(0, 20)) {
         console.log(
-          `  ${item.kind === 'skill' ? 'Skill' : item.kind === 'planning' ? 'Planning records' : 'Unmapped change'}: ${JSON.stringify(item.path)}`,
+          `  ${reviewItemLabels[item.kind]}: ${JSON.stringify(item.path)}`,
         )
         for (const problem of item.problems)
           console.log(`    Unknown: ${problem}`)

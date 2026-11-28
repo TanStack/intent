@@ -23,7 +23,7 @@ import type { ValidateCommandOptions } from './commands/validate.js'
 import type { RepairCommandOptions } from './commands/repair.js'
 
 function createCli(
-  runtime: InstallCommandRuntime & MaintainerCommandRuntime = {},
+  runtime: InstallCommandRuntime & MaintainerCommandRuntime,
 ): CAC {
   const cli = cac('intent')
   cli.usage('<command> [options]')
@@ -468,12 +468,7 @@ export async function main(
     await cli.runMatchedCommand()
     return 0
   } catch (err) {
-    if (isCliFailure(err)) {
-      console.error(err.message)
-      return err.exitCode
-    }
-
-    if (err instanceof Error) {
+    if (isCliFailure(err) || err instanceof Error) {
       console.error(err.message)
       return 1
     }
