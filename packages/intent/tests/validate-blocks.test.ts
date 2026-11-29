@@ -885,6 +885,51 @@ it('does not let a lone backtick hide a link in the next list item', async () =>
   ])
 })
 
+it('leaves a fence inside an indented code block unchecked', async () => {
+  skill(
+    [
+      'Indent a fence by four spaces to show it as code:',
+      '',
+      '    ```ts',
+      "    import { retry } from '@acme/client'",
+      "    retry(() => fetchItems(), { max: 'many' })",
+      '    ```',
+      '',
+    ].join('\n'),
+  )
+  expect(await check()).toMatchObject({ blocks: 0, findings: [] })
+})
+
+it('ends an unclosed fence with its list item and checks the links after it', async () => {
+  skill(
+    [
+      '- Start with:',
+      '',
+      '    ```ts',
+      '    const count = 1',
+      '',
+      'See [missing](missing.md).',
+      '',
+    ].join('\n'),
+  )
+  expect(await check()).toMatchObject({
+    blocks: 1,
+    findings: [{ line: 13, message: 'Link target not found: missing.md' }],
+  })
+})
+
+it('ends an unclosed fence with its blockquote and checks the links after it', async () => {
+  skill(
+    ['> ```ts', '> const count = 1', '', 'See [missing](missing.md).', ''].join(
+      '\n',
+    ),
+  )
+  expect(await check()).toMatchObject({
+    blocks: 1,
+    findings: [{ line: 11, message: 'Link target not found: missing.md' }],
+  })
+})
+
 it('rejects links that leave the package, even when the target exists', async () => {
   write('docs/guide.md', '# Guide\n')
   write('packages/client/README.md', '# Client\n')

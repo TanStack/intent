@@ -41,57 +41,96 @@ interface CodeBlock {
 
 interface CodeFence {
   start: number
+  // The closing fence line, or the first line after an unclosed fence.
   end: number
+  closed: boolean
   language: string
   properties: Array<string>
   code: string
 }
+
+// Leading spaces, a bullet or an ordered marker, and the spaces before the
+// item's text. `* * *` and `- - -` are thematic breaks, not items.
+const listItemMarker = /^( *)(?!(?:[-*] *){3,}$)([-+*]|\d{1,9}[.)])( +|$)/
 
 // Scan whole fences before selecting languages: a Markdown example can contain
 // shorter fences, closing fences may be longer, and EOF also closes a fence.
 function codeFences(content: string): Array<CodeFence> {
   const lines = content.split(/\r?\n/)
   const fences: Array<CodeFence> = []
+  // Text columns of the list items that are still open, outermost first.
+  const itemColumns: Array<number> = []
   for (let start = 0; start < lines.length; start++) {
-    // A fence can stand in a blockquote (after its `>` markers) and under a
-    // list item (indented to the item's text, so by more than 3 spaces).
-    const opening = /^((?: *>)*)( *)(`{3,}|~{3,})(.*)$/.exec(lines[start]!)
+    const line = lines[start]!
+    if (line.trim() === '') continue
+    const indent = line.search(/[^ ]/)
+    // A line indented less than an item's text is not part of that item.
+    while ((itemColumns.at(-1) ?? 0) > indent) itemColumns.pop()
+    const itemColumn = itemColumns.at(-1) ?? 0
+    // Indented by more than 3 spaces from its container, a line is code or
+    // paragraph text: it starts no list item and opens no fence.
+    if (indent - itemColumn > 3) continue
+
+    const item = listItemMarker.exec(line)
+    if (item) {
+      const padding = item[3]!.length
+      const hasText = item[0].length < line.length
+      const textOffset = hasText && padding <= 4 ? padding : 1
+      itemColumns.push(item[1]!.length + item[2]!.length + textOffset)
+      continue
+    }
+
+    const opening = /^ *((?:> *)*>)?( *)(`{3,}|~{3,})(.*)$/.exec(line)
     if (!opening || (opening[3]![0] === '`' && opening[4]!.includes('`')))
       continue
-    const quoteDepth = opening[1]!.replaceAll(' ', '').length
-    const indent = opening[2]!.length
+    const quoteDepth = (opening[1] ?? '').replaceAll(/[^>]/g, '').length
+    const quoted = quoteDepth > 0
+    // One space after a `>` belongs to the blockquote marker.
+    const fenceIndent = quoted ? opening[2]!.length : indent
+    if (quoted && fenceIndent > 4) continue
     const marker = opening[3]!
-    // The body and the closing fence carry the opening line's prefix. A
-    // closing fence may be indented as far as the opening one, and by up to
-    // 3 spaces whatever the opening is.
-    const quotes = `(?: *>){0,${quoteDepth}}`
-    const dedent = new RegExp(`^${quotes} {0,${indent}}`)
-    const closingIndent = Math.max(indent, 3)
+    // A fence indented by up to 3 spaces was always read as a top-level one,
+    // whatever list item is open, and stays so: only a deeper fence is tied
+    // to its list item.
+    const containerColumn = quoted || indent <= 3 ? 0 : itemColumn
+    const quotes = `(?: *>){${quoteDepth}}`
+    const insideContainer = new RegExp(
+      quoted ? `^${quotes}` : `^(?: {${containerColumn}}|\\s*$)`,
+    )
+    const dedent = new RegExp(`^${quotes} {0,${fenceIndent}}`)
+    const closingIndent = quoted ? 4 : containerColumn + 3
     const closingFence = new RegExp(
       `^${quotes} {0,${closingIndent}}(\`{3,}|~{3,})[ \\t]*$`,
     )
     let end = start + 1
+    let closed = false
     for (; end < lines.length; end++) {
+      // A fence ends with its blockquote or list item, closed or not.
+      if (!insideContainer.test(lines[end]!)) break
       const closing = closingFence.exec(lines[end]!)
       if (
         closing &&
         closing[1]![0] === marker[0] &&
         closing[1]!.length >= marker.length
-      )
+      ) {
+        closed = true
         break
+      }
     }
     const [language, ...properties] = opening[4]!.trim().split(/\s+/)
     fences.push({
       start,
       end,
+      closed,
       language: language!.toLowerCase(),
       properties,
       code: lines
         .slice(start + 1, end)
-        .map((line) => line.replace(dedent, ''))
+        .map((bodyLine) => bodyLine.replace(dedent, ''))
         .join('\n'),
     })
-    start = end
+    // The line after an unclosed fence is not part of it and is scanned next.
+    start = closed ? end : end - 1
   }
   return fences
 }
@@ -400,7 +439,7 @@ export async function planExampleRepairs(
     .filter(
       (fence) =>
         checkedLanguages.has(fence.language) &&
-        fence.end < lines.length &&
+        fence.closed &&
         /^\s*\/\/\s*BEFORE\b/i.test(fence.code) &&
         /\/\/\s*AFTER\b/i.test(fence.code),
     )
@@ -493,13 +532,10 @@ export function skillLinks(
   const links: Array<{ target: string; path: string; line: number }> = []
   // Blank out fenced examples, keeping newlines so line numbers still match.
   const lines = content.split(/\r?\n/)
-  for (const fence of fences)
-    for (
-      let index = fence.start;
-      index <= fence.end && index < lines.length;
-      index++
-    )
-      lines[index] = ''
+  for (const fence of fences) {
+    const afterFence = fence.closed ? fence.end + 1 : fence.end
+    for (let index = fence.start; index < afterFence; index++) lines[index] = ''
+  }
   const unfenced = lines.join('\n')
   // Text in a code span is code, not a link. Spaces of the same length keep
   // each later link on its line.
