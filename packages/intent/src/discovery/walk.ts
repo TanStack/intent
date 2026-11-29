@@ -5,6 +5,7 @@ import {
   listNestedNodeModulesPackageDirs,
   resolveDepDir,
 } from '../shared/node-modules.js'
+import { errorMessage } from '../shared/guards.js'
 import { findWorkspacePackages } from '../core/workspace-patterns.js'
 import type { IntentFsCache } from './fs-cache.js'
 import type { IntentPackage } from '../shared/types.js'
@@ -136,11 +137,20 @@ export function createDependencyWalker(opts: DependencyWalkerOptions) {
     }
   }
 
+  // The registrar warns about the same directory in the same words; one
+  // warning per directory means skipping a message already recorded.
+  function warnUnreadableDir(dir: string, error: unknown): void {
+    const message = `Could not read directory ${dir}: ${errorMessage(error)}`
+    if (!opts.warnings.includes(message)) opts.warnings.push(message)
+  }
+
   function scanNestedNodeModulesDir(nodeModulesDir: string): void {
-    for (const dirPath of listNestedNodeModulesPackageDirs(
+    const packageDirs = listNestedNodeModulesPackageDirs(
       nodeModulesDir,
       fsCache.getFsIdentity,
-    )) {
+      warnUnreadableDir,
+    )
+    for (const dirPath of packageDirs) {
       if (!opts.tryRegister(dirPath, null, 'local')) continue
 
       const pkgJson = fsCache.readPackageJson(dirPath)

@@ -2,11 +2,17 @@ import { join } from 'node:path'
 import { isRecord } from '../shared/guards.js'
 import { createFsIdentityCache, nodeReadFs } from '../shared/fs-identity.js'
 import { findSkillFiles as findSkillFilesUncached } from '../shared/skill-files.js'
+import type { UnreadableSkillDirHandler } from '../shared/skill-files.js'
 import type { ReadFs } from '../shared/fs-identity.js'
 
 type PackageJsonReadResult = {
   packageJson: Record<string, unknown> | null
   error: unknown | null
+}
+
+type SkillFilesResult = {
+  files: Array<string>
+  unreadableDirs: Array<{ dir: string; error: unknown }>
 }
 
 type IntentFsCacheStats = {
@@ -18,6 +24,11 @@ export type IntentFsCache = {
   readPackageJson: (dir: string) => Record<string, unknown> | null
   readPackageJsonResult: (dir: string) => PackageJsonReadResult
   findSkillFiles: (dir: string) => Array<string>
+  /** Like `findSkillFiles`, and tells the handler about each unreadable directory. */
+  findSkillFilesReporting: (
+    dir: string,
+    onUnreadableDir: UnreadableSkillDirHandler,
+  ) => Array<string>
   getFsIdentity: (path: string) => string
   /** Record a directory known not to be a symlink, skipping its `lstat`. */
   primeFsIdentity: (realPath: string) => void
@@ -36,7 +47,7 @@ export type IntentFsCache = {
 
 export function createIntentFsCache(): IntentFsCache {
   const packageJsonCache = new Map<string, PackageJsonReadResult>()
-  const skillFilesCache = new Map<string, Array<string>>()
+  const skillFilesCache = new Map<string, SkillFilesResult>()
   let activeFs: ReadFs = nodeReadFs
   const getFsIdentity = createFsIdentityCache(() => activeFs)
   const stats: IntentFsCacheStats = {
@@ -74,22 +85,43 @@ export function createIntentFsCache(): IntentFsCache {
     return readPackageJsonResult(dir).packageJson
   }
 
-  function findSkillFiles(dir: string): Array<string> {
+  // The unreadable directories are cached with the files, so a call with a
+  // handler and a call without one get the same files, and a cached hit still
+  // reports every unreadable directory to its handler.
+  function findSkillFilesReporting(
+    dir: string,
+    onUnreadableDir?: UnreadableSkillDirHandler,
+  ): Array<string> {
     const key = getFsIdentity(dir)
-    const cached = skillFilesCache.get(key)
-    if (cached) {
-      return [...cached]
+    let result = skillFilesCache.get(key)
+    if (!result) {
+      const unreadableDirs: SkillFilesResult['unreadableDirs'] = []
+      const files = findSkillFilesUncached(
+        dir,
+        activeFs,
+        (unreadableDir, error) =>
+          unreadableDirs.push({ dir: unreadableDir, error }),
+      )
+      result = { files, unreadableDirs }
+      skillFilesCache.set(key, result)
     }
 
-    const files = findSkillFilesUncached(dir, activeFs)
-    skillFilesCache.set(key, files)
-    return [...files]
+    for (const unreadable of result.unreadableDirs) {
+      onUnreadableDir?.(unreadable.dir, unreadable.error)
+    }
+    return [...result.files]
+  }
+
+  // Callers pass this to `flatMap`, so it must not take a second parameter.
+  function findSkillFiles(dir: string): Array<string> {
+    return findSkillFilesReporting(dir)
   }
 
   return {
     readPackageJson,
     readPackageJsonResult,
     findSkillFiles,
+    findSkillFilesReporting,
     getFsIdentity,
     primeFsIdentity: getFsIdentity.prime,
     getStats: () => ({ ...stats }),

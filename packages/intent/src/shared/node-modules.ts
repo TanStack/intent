@@ -90,6 +90,7 @@ export function listNodeModulesPackageDirs(
 export function listNestedNodeModulesPackageDirs(
   nodeModulesDir: string,
   getFsIdentity: (path: string) => string,
+  onUnreadableDir?: UnreadableDirHandler,
 ): Array<string> {
   const packageDirs: Array<string> = []
   const visitedNodeModulesDirs = new Set<string>()
@@ -111,7 +112,7 @@ export function listNestedNodeModulesPackageDirs(
     const key = getFsIdentity(dir)
     if (visitedNodeModulesDirs.has(key)) return
     visitedNodeModulesDirs.add(key)
-    forEachPackageDir(dir, addPackageDir)
+    forEachPackageDir(dir, addPackageDir, onUnreadableDir)
   }
 
   scanNodeModulesDir(nodeModulesDir)
@@ -140,9 +141,14 @@ export function detectGlobalNodeModules(packageManager: string): {
       transform: (output) => join(output, 'node_modules'),
     })
   }
-  // bun and a Yarn without `yarn global` have no global directory this can
-  // find. The directory npm uses is not theirs, so it is not reported for them.
-  if (packageManager !== 'yarn' && packageManager !== 'bun') {
+  // pnpm, bun, and a Yarn without `yarn global` have no global directory this
+  // can find when their own command fails. The directory npm uses is not theirs,
+  // so it is not reported for them.
+  if (
+    packageManager !== 'pnpm' &&
+    packageManager !== 'yarn' &&
+    packageManager !== 'bun'
+  ) {
     commands.push({ command: 'npm', args: ['root', '-g'] })
   }
 

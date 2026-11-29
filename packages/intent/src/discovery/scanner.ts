@@ -299,14 +299,15 @@ function discoverSkills(
   warnings: Array<string>,
 ): Array<SkillEntry> {
   const readFs = fsCache.getReadFs()
-  let skillFiles: Array<string>
-  try {
-    skillFiles = fsCache.findSkillFiles(skillsDir)
-  } catch (error) {
-    const reason = errorMessage(error)
-    warnings.push(`Could not read the skills of "${packageName}": ${reason}`)
-    return []
-  }
+  const skillFiles = fsCache.findSkillFilesReporting(
+    skillsDir,
+    (dir, error) => {
+      const reason = errorMessage(error)
+      warnings.push(
+        `Could not read directory ${dir} in "${packageName}": ${reason}`,
+      )
+    },
+  )
   const realPackageRoot =
     skillFiles.length > 0 ? resolveRealPackageRoot(skillsDir, readFs) : null
   return skillFiles.flatMap((skillFile): Array<SkillEntry> => {

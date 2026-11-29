@@ -607,6 +607,53 @@ describe('scanForIntents', () => {
     },
   )
 
+  it.skipIf(cannotDenyRead)(
+    'keeps the readable skills and warns when one skill directory cannot be read',
+    () => {
+      const pkgDir = createDir(root, 'node_modules', 'half-locked')
+      writeJson(join(pkgDir, 'package.json'), {
+        name: 'half-locked',
+        version: '1.0.0',
+        intent: { version: 1, repo: 'test/half-locked', docs: 'docs/' },
+      })
+      const readableDir = createDir(pkgDir, 'skills', 'open')
+      writeSkillMd(readableDir, { name: 'open', description: 'Open skill' })
+      const lockedDir = createDir(pkgDir, 'skills', 'locked')
+      writeSkillMd(lockedDir, { name: 'locked', description: 'Locked skill' })
+      chmodSync(lockedDir, 0o000)
+      try {
+        const result = scanForIntents(root)
+        expect(result.packages[0]!.skills.map((skill) => skill.name)).toEqual([
+          'open',
+        ])
+        expect(result.warnings).toHaveLength(1)
+        expect(result.warnings[0]).toContain(lockedDir)
+      } finally {
+        chmodSync(lockedDir, 0o755)
+      }
+    },
+  )
+
+  it.skipIf(cannotDenyRead)(
+    'warns once when a nested node_modules directory cannot be read',
+    () => {
+      const hostDir = createDir(root, 'node_modules', 'host')
+      writeJson(join(hostDir, 'package.json'), {
+        name: 'host',
+        version: '1.0.0',
+      })
+      const nestedDir = createDir(hostDir, 'node_modules')
+      chmodSync(nestedDir, 0o000)
+      try {
+        const result = scanForIntents(root)
+        expect(result.warnings).toHaveLength(1)
+        expect(result.warnings[0]).toContain(nestedDir)
+      } finally {
+        chmodSync(nestedDir, 0o755)
+      }
+    },
+  )
+
   it('sorts packages by dependency order (requires)', () => {
     const coreDir = createDir(root, 'node_modules', '@tanstack', 'db')
     writeJson(join(coreDir, 'package.json'), {
@@ -2355,6 +2402,11 @@ describe.skipIf(process.platform === 'win32')(
         '/npm-global/node_modules',
       )
       expect(detectGlobalNodeModules('bun')).toEqual({ path: null })
+    })
+
+    it('reports no global directory for a pnpm whose command fails', () => {
+      writeCommand('pnpm', 'exit 1')
+      expect(detectGlobalNodeModules('pnpm')).toEqual({ path: null })
     })
 
     it('reports no global directory for a Yarn that has no global command', () => {
