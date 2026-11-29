@@ -299,12 +299,24 @@ function discoverSkills(
   warnings: Array<string>,
 ): Array<SkillEntry> {
   const readFs = fsCache.getReadFs()
-  const skillFiles = fsCache.findSkillFiles(skillsDir)
+  let skillFiles: Array<string>
+  try {
+    skillFiles = fsCache.findSkillFiles(skillsDir)
+  } catch (error) {
+    const reason = errorMessage(error)
+    warnings.push(`Could not read the skills of "${packageName}": ${reason}`)
+    return []
+  }
   const realPackageRoot =
     skillFiles.length > 0 ? resolveRealPackageRoot(skillsDir, readFs) : null
   return skillFiles.flatMap((skillFile): Array<SkillEntry> => {
     const childDir = dirname(skillFile)
-    if (childDir === skillsDir) return []
+    if (childDir === skillsDir) {
+      warnings.push(
+        `Skipped ${skillFile} in "${packageName}": a skill must be at skills/<name>/SKILL.md`,
+      )
+      return []
+    }
     const skill = readSkillEntry(
       skillsDir,
       realPackageRoot,
@@ -314,7 +326,7 @@ function discoverSkills(
     )
     if (!skill) {
       warnings.push(
-        `Skipped unreadable or out-of-package skill metadata for "${packageName}".`,
+        `Skipped unreadable or out-of-package skill metadata for "${packageName}": ${skillFile}`,
       )
       return []
     }

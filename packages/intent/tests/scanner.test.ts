@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -10,11 +11,12 @@ import {
 import { createRequire } from 'node:module'
 import { join, sep } from 'node:path'
 import { tmpdir } from 'node:os'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   scanForIntents,
   scanIntentPackageAtRoot,
 } from '../src/discovery/scanner.js'
+import { detectGlobalNodeModules } from '../src/shared/node-modules.js'
 
 function createDir(...segments: Array<string>): string {
   const dir = join(...segments)
@@ -40,6 +42,8 @@ let root: string
 let globalRoot: string
 let previousGlobalNodeModules: string | undefined
 const requireFromTest = createRequire(import.meta.url)
+// chmod cannot take read access away on Windows or from the root user.
+const cannotDenyRead = process.platform === 'win32' || process.getuid?.() === 0
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'intent-test-')))
@@ -478,6 +482,130 @@ describe('scanForIntents', () => {
     expect(result.warnings).toHaveLength(1)
     expect(result.warnings[0]).toContain('wrong-ver')
   })
+
+  it.each([
+    'https://github.com/foo/bar.git',
+    'github:foo/bar',
+    { type: 'git', url: 'git+https://github.com/foo/bar.git' },
+    { type: 'git', url: 'git+ssh://git@github.com/foo/bar.git' },
+    { type: 'git', url: 'git@github.com:foo/bar.git' },
+    { type: 'git', url: 'git://github.com/foo/bar.git' },
+  ])('derives the repo "foo/bar" from repository %j', (repository) => {
+    const pkgDir = createDir(root, 'node_modules', 'derived-repo')
+    writeJson(join(pkgDir, 'package.json'), {
+      name: 'derived-repo',
+      version: '1.0.0',
+      repository,
+    })
+    writeSkillMd(createDir(pkgDir, 'skills', 'core'), {
+      name: 'core',
+      description: 'Core skill',
+    })
+
+    const result = scanForIntents(root)
+    expect(result.packages[0]!.intent.repo).toBe('foo/bar')
+  })
+
+  it.each([
+    'git+https://gitlab.com/foo/bar.git',
+    { type: 'git', url: 'git+https://gitlab.com/foo/bar.git' },
+  ])('keeps the URL of a repository on another host: %j', (repository) => {
+    const pkgDir = createDir(root, 'node_modules', 'derived-repo')
+    writeJson(join(pkgDir, 'package.json'), {
+      name: 'derived-repo',
+      version: '1.0.0',
+      repository,
+    })
+    writeSkillMd(createDir(pkgDir, 'skills', 'core'), {
+      name: 'core',
+      description: 'Core skill',
+    })
+
+    const result = scanForIntents(root)
+    expect(result.packages[0]!.intent.repo).toBe('https://gitlab.com/foo/bar')
+  })
+
+  it('warns about a SKILL.md placed directly in skills/, naming the file', () => {
+    const pkgDir = createDir(root, 'node_modules', 'flat-skill')
+    writeJson(join(pkgDir, 'package.json'), {
+      name: 'flat-skill',
+      version: '1.0.0',
+      intent: { version: 1, repo: 'test/flat-skill', docs: 'docs/' },
+    })
+    const skillsDir = createDir(pkgDir, 'skills')
+    writeSkillMd(skillsDir, { name: 'flat', description: 'Flat skill' })
+
+    const result = scanForIntents(root)
+    expect(result.packages[0]!.skills).toEqual([])
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]).toContain(join(skillsDir, 'SKILL.md'))
+  })
+
+  it.skipIf(cannotDenyRead)(
+    'warns with the path when node_modules cannot be read',
+    () => {
+      const nodeModulesDir = createDir(root, 'node_modules')
+      chmodSync(nodeModulesDir, 0o000)
+      try {
+        const result = scanForIntents(root)
+        expect(result.packages).toEqual([])
+        expect(result.warnings).toHaveLength(1)
+        expect(result.warnings[0]).toContain(nodeModulesDir)
+      } finally {
+        chmodSync(nodeModulesDir, 0o755)
+      }
+    },
+  )
+
+  it.skipIf(cannotDenyRead)(
+    'keeps the other packages and warns when a scope directory cannot be read',
+    () => {
+      const pkgDir = createDir(root, 'node_modules', 'readable-pkg')
+      writeJson(join(pkgDir, 'package.json'), {
+        name: 'readable-pkg',
+        version: '1.0.0',
+        intent: { version: 1, repo: 'test/readable-pkg', docs: 'docs/' },
+      })
+      writeSkillMd(createDir(pkgDir, 'skills', 'core'), {
+        name: 'core',
+        description: 'Core skill',
+      })
+      const scopeDir = createDir(root, 'node_modules', '@locked')
+      chmodSync(scopeDir, 0o000)
+      try {
+        const result = scanForIntents(root)
+        expect(result.packages.map((pkg) => pkg.name)).toEqual(['readable-pkg'])
+        expect(result.warnings).toHaveLength(1)
+        expect(result.warnings[0]).toContain(scopeDir)
+      } finally {
+        chmodSync(scopeDir, 0o755)
+      }
+    },
+  )
+
+  it.skipIf(cannotDenyRead)(
+    'warns with the path when a skill directory cannot be read',
+    () => {
+      const pkgDir = createDir(root, 'node_modules', 'locked-skill')
+      writeJson(join(pkgDir, 'package.json'), {
+        name: 'locked-skill',
+        version: '1.0.0',
+        intent: { version: 1, repo: 'test/locked-skill', docs: 'docs/' },
+      })
+      const skillDir = createDir(pkgDir, 'skills', 'core')
+      writeSkillMd(skillDir, { name: 'core', description: 'Core skill' })
+      chmodSync(skillDir, 0o000)
+      try {
+        const result = scanForIntents(root)
+        expect(result.packages[0]!.skills).toEqual([])
+        expect(result.warnings).toHaveLength(1)
+        expect(result.warnings[0]).toContain('locked-skill')
+        expect(result.warnings[0]).toContain(skillDir)
+      } finally {
+        chmodSync(skillDir, 0o755)
+      }
+    },
+  )
 
   it('sorts packages by dependency order (requires)', () => {
     const coreDir = createDir(root, 'node_modules', '@tanstack', 'db')
@@ -2198,3 +2326,47 @@ describe('package manager detection', () => {
     expect(() => scanForIntents(root)).toThrow('Deno without node_modules')
   })
 })
+
+describe.skipIf(process.platform === 'win32')(
+  'global node_modules detection',
+  () => {
+    function writeCommand(name: string, script: string): void {
+      writeFileSync(join(root, name), `#!/bin/sh\n${script}\n`, {
+        mode: 0o755,
+      })
+    }
+
+    // The package managers are stand-ins on PATH: detection runs whatever
+    // `npm` or `yarn` it finds, and the real ones answer for this machine.
+    beforeEach(() => {
+      vi.stubEnv('PATH', root)
+      writeCommand('npm', 'echo /npm-global/node_modules')
+    })
+
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    it('reports no global directory for bun instead of the one npm uses', () => {
+      expect(detectGlobalNodeModules('npm').path).toBe(
+        '/npm-global/node_modules',
+      )
+      expect(detectGlobalNodeModules('unknown').path).toBe(
+        '/npm-global/node_modules',
+      )
+      expect(detectGlobalNodeModules('bun')).toEqual({ path: null })
+    })
+
+    it('reports no global directory for a Yarn that has no global command', () => {
+      writeCommand('yarn', 'exit 1')
+      expect(detectGlobalNodeModules('yarn')).toEqual({ path: null })
+    })
+
+    it('reads the global directory Yarn classic reports', () => {
+      writeCommand('yarn', 'echo /yarn-global')
+      expect(detectGlobalNodeModules('yarn').path).toBe(
+        join('/yarn-global', 'node_modules'),
+      )
+    })
+  },
+)

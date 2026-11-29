@@ -38,12 +38,21 @@ export function getDeps(
   return [...deps]
 }
 
-function readPackageEntries(dir: string): Array<Dirent<string>> {
+type UnreadableDirHandler = (dir: string, error: unknown) => void
+
+function readPackageEntries(
+  dir: string,
+  onUnreadableDir?: UnreadableDirHandler,
+): Array<Dirent<string>> {
   try {
     return readdirSync(dir, { withFileTypes: true, encoding: 'utf8' }).filter(
       (entry) => entry.isDirectory() || entry.isSymbolicLink(),
     )
-  } catch {
+  } catch (error) {
+    // A missing directory holds no packages. Any other failure hides packages
+    // that are installed, so the caller is told.
+    const code = (error as NodeJS.ErrnoException).code
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') onUnreadableDir?.(dir, error)
     return []
   }
 }
@@ -51,11 +60,12 @@ function readPackageEntries(dir: string): Array<Dirent<string>> {
 function forEachPackageDir(
   nodeModulesDir: string,
   visit: (packageDir: string) => void,
+  onUnreadableDir?: UnreadableDirHandler,
 ): void {
-  for (const entry of readPackageEntries(nodeModulesDir)) {
+  for (const entry of readPackageEntries(nodeModulesDir, onUnreadableDir)) {
     const dirPath = join(nodeModulesDir, entry.name)
     if (entry.name.startsWith('@')) {
-      for (const scoped of readPackageEntries(dirPath)) {
+      for (const scoped of readPackageEntries(dirPath, onUnreadableDir)) {
         visit(join(dirPath, scoped.name))
       }
     } else if (!entry.name.startsWith('.')) {
@@ -66,9 +76,14 @@ function forEachPackageDir(
 
 export function listNodeModulesPackageDirs(
   nodeModulesDir: string,
+  onUnreadableDir: UnreadableDirHandler,
 ): Array<string> {
   const packageDirs: Array<string> = []
-  forEachPackageDir(nodeModulesDir, (dir) => packageDirs.push(dir))
+  forEachPackageDir(
+    nodeModulesDir,
+    (dir) => packageDirs.push(dir),
+    onUnreadableDir,
+  )
   return packageDirs
 }
 
@@ -125,7 +140,11 @@ export function detectGlobalNodeModules(packageManager: string): {
       transform: (output) => join(output, 'node_modules'),
     })
   }
-  commands.push({ command: 'npm', args: ['root', '-g'] })
+  // bun and a Yarn without `yarn global` have no global directory this can
+  // find. The directory npm uses is not theirs, so it is not reported for them.
+  if (packageManager !== 'yarn' && packageManager !== 'bun') {
+    commands.push({ command: 'npm', args: ['root', '-g'] })
+  }
 
   for (const candidate of commands) {
     try {

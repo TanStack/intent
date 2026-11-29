@@ -23,8 +23,12 @@ function collectSkillFiles(
   let entries: Array<Dirent<string>>
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true, encoding: 'utf8' })
-  } catch {
-    return
+  } catch (error) {
+    // A missing directory holds no skills. Any other failure hides skills that
+    // exist, so it goes to the caller instead of reading as "no skills".
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return
+    throw error
   }
 
   for (const entry of entries) {

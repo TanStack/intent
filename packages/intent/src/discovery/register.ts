@@ -1,5 +1,5 @@
 import { join, relative, sep } from 'node:path'
-import { isRecord, stringArray } from '../shared/guards.js'
+import { errorMessage, isRecord, stringArray } from '../shared/guards.js'
 import { rewriteSkillLoadPaths } from '../skills/paths.js'
 import { listNodeModulesPackageDirs } from '../shared/node-modules.js'
 import { compareVersions, normalizeVersion } from '../shared/version.js'
@@ -43,6 +43,18 @@ function validateIntentField(intent: unknown): IntentConfig | null {
   }
 }
 
+const GITHUB_REPOSITORY_PREFIX =
+  /^(?:github:|git@github\.com:|(?:https?|git|ssh):\/\/(?:git@)?github\.com\/)/
+
+// Every spelling of one GitHub repository gives the same `owner/name`, whether
+// `repository` is a string or an object. Another host keeps its URL.
+function normalizeRepository(repositoryUrl: string): string {
+  return repositoryUrl
+    .replace(/^git\+/, '')
+    .replace(/\.git$/, '')
+    .replace(GITHUB_REPOSITORY_PREFIX, '')
+}
+
 /**
  * Derive an IntentConfig from standard package.json fields when no explicit
  * `intent` field is present. A package with a `skills/` directory signals
@@ -53,15 +65,11 @@ function deriveIntentConfig(
   pkgJson: Record<string, unknown>,
 ): IntentConfig | null {
   const { repository } = pkgJson
-  let repo: string | null = null
-  if (typeof repository === 'string') {
-    repo = repository
-  } else if (isRecord(repository) && typeof repository.url === 'string') {
-    repo = repository.url
-      .replace(/^git\+/, '')
-      .replace(/\.git$/, '')
-      .replace(/^https?:\/\/github\.com\//, '')
-  }
+  const repositoryUrl = isRecord(repository) ? repository.url : repository
+  const repo =
+    typeof repositoryUrl === 'string'
+      ? normalizeRepository(repositoryUrl)
+      : null
 
   const docs =
     typeof pkgJson.homepage === 'string' ? pkgJson.homepage : undefined
@@ -134,6 +142,11 @@ export function createPackageRegistrar(opts: PackageRegistrarOptions) {
   const attemptedDirs = new Set<string>()
   const scannedNodeModulesDirs = new Set<string>()
 
+  function warnUnreadableDir(dir: string, error: unknown): void {
+    const reason = errorMessage(error)
+    opts.warnings.push(`Could not read directory ${dir}: ${reason}`)
+  }
+
   function scanNodeModulesDir(
     nodeModulesDir: string,
     source: IntentPackage['source'] = 'local',
@@ -142,7 +155,11 @@ export function createPackageRegistrar(opts: PackageRegistrarOptions) {
     if (scannedNodeModulesDirs.has(key)) return
     scannedNodeModulesDirs.add(key)
 
-    for (const dirPath of listNodeModulesPackageDirs(nodeModulesDir)) {
+    const packageDirs = listNodeModulesPackageDirs(
+      nodeModulesDir,
+      warnUnreadableDir,
+    )
+    for (const dirPath of packageDirs) {
       tryRegister(dirPath, null, source)
     }
   }
