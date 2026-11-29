@@ -6,6 +6,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -435,6 +436,100 @@ describe('cli commands', () => {
     )
   })
 
+  it('keeps tab indentation and untouched fields when adding an exclude', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-exclude-format-'))
+    tempDirs.push(root)
+    const packageJsonPath = join(root, 'package.json')
+    writeFileSync(
+      packageJsonPath,
+      '{\n\t"name": "app",\n\t"scripts": { "build": "tsc" }\n}\n',
+    )
+    process.chdir(root)
+
+    const exitCode = await main(['exclude', 'add', 'a#x'])
+
+    expect(exitCode).toBe(0)
+    expect(readFileSync(packageJsonPath, 'utf8')).toBe(
+      '{\n\t"name": "app",\n\t"scripts": { "build": "tsc" },\n\t"intent": {\n\t\t"exclude": [\n\t\t\t"a#x"\n\t\t]\n\t}\n}\n',
+    )
+  })
+
+  it('adds an exclude to a package.json with a comment and a trailing comma', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-exclude-jsonc-'))
+    tempDirs.push(root)
+    const packageJsonPath = join(root, 'package.json')
+    writeFileSync(packageJsonPath, '{\n  // tooling\n  "name": "app",\n}\n')
+    process.chdir(root)
+
+    const exitCode = await main(['exclude', 'add', 'a#x'])
+
+    expect(exitCode).toBe(0)
+    expect(readFileSync(packageJsonPath, 'utf8')).toBe(
+      '{\n  // tooling\n  "name": "app",\n  "intent": {\n    "exclude": [\n      "a#x"\n    ]\n  },\n}\n',
+    )
+  })
+
+  it('refuses to add an exclude when intent is not an object', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-exclude-intent-'))
+    tempDirs.push(root)
+    const packageJsonPath = join(root, 'package.json')
+    const source = '{"name":"app","intent":[]}\n'
+    writeFileSync(packageJsonPath, source)
+    process.chdir(root)
+
+    const exitCode = await main(['exclude', 'add', 'a#x'])
+
+    expect(exitCode).toBe(1)
+    expect(errorSpy.mock.calls.flat().join('\n')).toContain(
+      'intent must contain an object',
+    )
+    expect(logSpy).not.toHaveBeenCalled()
+    expect(readFileSync(packageJsonPath, 'utf8')).toBe(source)
+  })
+
+  it.each(['null', '[]'])(
+    'refuses to add an exclude when package.json holds %s',
+    async (source) => {
+      const root = mkdtempSync(join(realTmpdir, 'intent-cli-exclude-shape-'))
+      tempDirs.push(root)
+      const packageJsonPath = join(root, 'package.json')
+      writeFileSync(packageJsonPath, source)
+      process.chdir(root)
+
+      const exitCode = await main(['exclude', 'add', 'a#x'])
+
+      expect(exitCode).toBe(1)
+      expect(errorSpy.mock.calls.flat().join('\n')).toContain(
+        'package.json must contain an object',
+      )
+      expect(logSpy).not.toHaveBeenCalled()
+      expect(readFileSync(packageJsonPath, 'utf8')).toBe(source)
+    },
+  )
+
+  it('lists the excludes a workspace package inherits from the root', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-exclude-inherit-'))
+    tempDirs.push(root)
+    const appDir = join(root, 'packages', 'app')
+    writeJson(join(root, 'package.json'), {
+      name: 'workspace',
+      private: true,
+      workspaces: ['packages/*'],
+      intent: { exclude: ['lib#core'] },
+    })
+    writeJson(join(appDir, 'package.json'), { name: 'app' })
+    process.chdir(appDir)
+
+    const exitCode = await main(['exclude', 'list'])
+
+    expect(exitCode).toBe(0)
+    expect(logSpy.mock.calls.flat()).toEqual([
+      'No excludes configured in this package.json.',
+      'Inherited from a parent package.json (also applied here):',
+      '- lib#core',
+    ])
+  })
+
   it('writes skill loading guidance by default and is idempotent', async () => {
     const root = mkdtempSync(join(realTmpdir, 'intent-cli-install-'))
     const isolatedGlobalRoot = mkdtempSync(
@@ -546,6 +641,40 @@ describe('cli commands', () => {
       expect(errorSpy.mock.calls.flat().join('\n')).toContain(
         '--review cannot be combined',
       )
+    },
+  )
+
+  it.each(['--global', '--global-only'])(
+    'rejects %s on install without --map before any writes',
+    async (flag) => {
+      const root = mkdtempSync(join(realTmpdir, 'intent-cli-install-scope-'))
+      tempDirs.push(root)
+      writeJson(join(root, 'package.json'), {
+        name: 'app',
+        intent: { skills: [] },
+      })
+      process.chdir(root)
+
+      const exitCode = await main(['install', flag])
+
+      expect(exitCode).toBe(1)
+      expect(errorSpy).toHaveBeenCalledWith(
+        '--global and --global-only cannot be used without --map.',
+      )
+      expect(existsSync(join(root, 'AGENTS.md'))).toBe(false)
+    },
+  )
+
+  it.each(['--map', '--dry-run', '--global', '--global-only'])(
+    'rejects --print-prompt with %s without printing the prompt',
+    async (flag) => {
+      const exitCode = await main(['install', '--print-prompt', flag])
+
+      expect(exitCode).toBe(1)
+      expect(errorSpy).toHaveBeenCalledWith(
+        '--print-prompt cannot be combined with --map, --dry-run, --global, or --global-only.',
+      )
+      expect(logSpy).not.toHaveBeenCalled()
     },
   )
 
@@ -766,9 +895,14 @@ describe('cli commands', () => {
     })
     const agentsPath = join(root, 'AGENTS.md')
     const guidance = '<!-- intent-skills:start -->\ninvalid\n'
-    writeFileSync(agentsPath, guidance)
     process.chdir(root)
     const prompts = permissionPrompts({ selection: ['@tanstack/query'] })
+    // The target is checked before the prompts, so only a file that changes
+    // while the user answers can fail after the permissions are saved.
+    vi.mocked(prompts.confirmWrite).mockImplementation(() => {
+      writeFileSync(agentsPath, guidance)
+      return Promise.resolve(true)
+    })
 
     const exitCode = await main(['install'], {
       isTTY: true,
@@ -787,6 +921,40 @@ describe('cli commands', () => {
     expect(output).toContain('Permissions: updated package.json.')
     expect(errors).toContain('Guidance: failed:')
     expect(errors).toContain('Invalid intent-skills block in')
+    expect(readFileSync(agentsPath, 'utf8')).toBe(guidance)
+  })
+
+  it('fails on an invalid guidance target before permissions are saved', async () => {
+    const root = mkdtempSync(
+      join(realTmpdir, 'intent-cli-install-guidance-first-'),
+    )
+    tempDirs.push(root)
+    const packageJsonPath = join(root, 'package.json')
+    const packageJson = '{\n  "name": "app"\n}\n'
+    writeFileSync(packageJsonPath, packageJson)
+    writeInstalledIntentPackage(root, {
+      name: '@tanstack/query',
+      version: '5.0.0',
+      skillName: 'fetching',
+      description: 'Query data fetching patterns',
+    })
+    const agentsPath = join(root, 'AGENTS.md')
+    const guidance = '<!-- intent-skills:start -->\ninvalid\n'
+    writeFileSync(agentsPath, guidance)
+    process.chdir(root)
+    const prompts = permissionPrompts({ selection: ['@tanstack/query'] })
+
+    const exitCode = await main(['install'], {
+      isTTY: true,
+      permissionPrompts: prompts,
+    })
+    const errors = errorSpy.mock.calls.flat().join('\n')
+
+    expect(exitCode).toBe(1)
+    expect(errors).toContain('Guidance: failed:')
+    expect(errors).toContain('Invalid intent-skills block in')
+    expect(prompts.selectPermissions).not.toHaveBeenCalled()
+    expect(readFileSync(packageJsonPath, 'utf8')).toBe(packageJson)
     expect(readFileSync(agentsPath, 'utf8')).toBe(guidance)
   })
 
@@ -1307,6 +1475,53 @@ describe('cli commands', () => {
       'CLAUDE.md also contains an intent-maintainer block. Only AGENTS.md was updated.',
     )
     expect(readFileSync(join(root, 'CLAUDE.md'), 'utf8')).toBe(staleBlock)
+  })
+
+  it('warns when a second agent config file also holds a guidance block', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-install-two-'))
+    tempDirs.push(root)
+    writeJson(join(root, 'package.json'), {
+      name: 'app',
+      intent: { skills: [] },
+    })
+    const staleBlock =
+      '<!-- intent-skills:start -->\nold\n<!-- intent-skills:end -->\n'
+    writeFileSync(join(root, 'AGENTS.md'), staleBlock)
+    writeFileSync(join(root, 'CLAUDE.md'), staleBlock)
+    process.chdir(root)
+
+    const exitCode = await main(['install'])
+    const output = logSpy.mock.calls.flat().join('\n')
+
+    expect(exitCode).toBe(0)
+    expect(output).toContain('Updated AGENTS.md with skill loading guidance.')
+    expect(output).toContain(
+      'CLAUDE.md also contains an intent-skills block. Only AGENTS.md was updated.',
+    )
+    expect(readFileSync(join(root, 'CLAUDE.md'), 'utf8')).toBe(staleBlock)
+  })
+
+  it('writes AGENTS.md when other agent config files link outside the repository or dangle', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-install-links-'))
+    const outside = mkdtempSync(join(realTmpdir, 'intent-cli-install-out-'))
+    tempDirs.push(root, outside)
+    writeJson(join(root, 'package.json'), {
+      name: 'app',
+      intent: { skills: [] },
+    })
+    const sharedRulesPath = join(outside, 'rules.md')
+    writeFileSync(sharedRulesPath, 'Shared rules\n')
+    symlinkSync(sharedRulesPath, join(root, 'CLAUDE.md'))
+    symlinkSync(join(outside, 'missing.md'), join(root, '.cursorrules'))
+    process.chdir(root)
+
+    const exitCode = await main(['install'])
+
+    expect(exitCode).toBe(0)
+    expect(readFileSync(join(root, 'AGENTS.md'), 'utf8')).toContain(
+      '## Skill Loading',
+    )
+    expect(readFileSync(sharedRulesPath, 'utf8')).toBe('Shared rules\n')
   })
 
   it('removes scaffold in favor of the maintainer workflow', async () => {

@@ -1,22 +1,24 @@
 import {
   existsSync,
+  lstatSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parse } from 'jsonc-parser'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import { parseIntentInvocation } from '../src/hooks/policy.js'
 import {
   buildIntentSkillGuidanceBlock,
   buildIntentSkillsBlock,
   resolveIntentSkillsBlockTargetPath,
-  verifyIntentSkillsBlockFile,
   writeIntentSkillsBlock,
 } from '../src/commands/install/guidance.js'
 import {
@@ -139,6 +141,37 @@ tanstackIntent:
     for: "Routing patterns"
 <!-- intent-skills:end -->
 `)
+  })
+
+  it('orders packages the same way when the machine locale is Czech', () => {
+    // Czech collation sorts "ch" after "h". A call without a locale stands
+    // for a machine whose default locale is Czech.
+    const localeCompare = vi
+      .spyOn(String.prototype, 'localeCompare')
+      .mockImplementation(function (this: string, that, locales, options) {
+        const collator = new Intl.Collator(locales ?? 'cs', options)
+        return collator.compare(this, that)
+      })
+    const result = scanResult([
+      pkg({
+        name: '@acme/hooks',
+        skills: [skill({ name: 'core', description: 'Hooks' })],
+      }),
+      pkg({
+        name: '@acme/chart',
+        skills: [skill({ name: 'core', description: 'Charts' })],
+      }),
+    ])
+
+    try {
+      const generated = buildIntentSkillsBlock(result)
+
+      expect(generated.block.indexOf('@acme/chart#core')).toBeLessThan(
+        generated.block.indexOf('@acme/hooks#core'),
+      )
+    } finally {
+      localeCompare.mockRestore()
+    }
   })
 
   it('does not emit paths for unsafe skill paths', () => {
@@ -542,92 +575,8 @@ After
     ).toThrow('Missing intent-skills start marker.')
     expect(readFileSync(agentsPath, 'utf8')).toBe('Existing guidance\n')
   })
-})
 
-describe('install writer verification', () => {
-  it('accepts a written guidance block', () => {
-    const root = tempRoot()
-    const agentsPath = join(root, 'AGENTS.md')
-    const generated = buildIntentSkillGuidanceBlock()
-    writeFileSync(agentsPath, generated.block)
-
-    expect(
-      verifyIntentSkillsBlockFile({
-        expectedBlock: generated.block,
-        targetPath: agentsPath,
-      }),
-    ).toEqual({ errors: [], ok: true })
-  })
-
-  it('accepts a written compact block', () => {
-    const root = tempRoot()
-    const agentsPath = join(root, 'AGENTS.md')
-    const block = `<!-- intent-skills:start -->
-# TanStack Intent - before editing files, run the matching guidance command.
-tanstackIntent:
-  - id: "@tanstack/query#fetching"
-    run: "npx @tanstack/intent@latest load @tanstack/query#fetching"
-    for: "Query data fetching"
-<!-- intent-skills:end -->
-`
-    writeFileSync(agentsPath, block)
-
-    expect(
-      verifyIntentSkillsBlockFile({
-        expectedBlock: block,
-        targetPath: agentsPath,
-      }),
-    ).toEqual({ errors: [], ok: true })
-  })
-
-  it('rejects when target file does not exist', () => {
-    const root = tempRoot()
-    const missingPath = join(root, 'AGENTS.md')
-
-    const result = verifyIntentSkillsBlockFile({
-      expectedBlock: exampleBlock,
-      targetPath: missingPath,
-    })
-
-    expect(result.ok).toBe(false)
-    expect(result.errors[0]).toContain('Agent config file was not created')
-  })
-
-  it('rejects missing managed block markers', () => {
-    const root = tempRoot()
-    const agentsPath = join(root, 'AGENTS.md')
-    writeFileSync(agentsPath, 'tanstackIntent: []\n')
-
-    const result = verifyIntentSkillsBlockFile({
-      expectedBlock: exampleBlock,
-      targetPath: agentsPath,
-    })
-
-    expect(result.ok).toBe(false)
-    expect(result.errors).toContain('Missing intent-skills start marker.')
-    expect(result.errors).toContain('Missing intent-skills end marker.')
-  })
-
-  it('rejects stale managed blocks', () => {
-    const root = tempRoot()
-    const agentsPath = join(root, 'AGENTS.md')
-    writeFileSync(
-      agentsPath,
-      exampleBlock.replace('Query data fetching', 'Query cache management'),
-    )
-
-    const result = verifyIntentSkillsBlockFile({
-      expectedBlock: exampleBlock,
-      targetPath: agentsPath,
-    })
-
-    expect(result.ok).toBe(false)
-    expect(result.errors).toContain(
-      'Managed block does not match generated mappings.',
-    )
-  })
-
-  it('verifies a written block whose description names a local path', () => {
+  it('writes a block whose description names a local path', () => {
     const root = tempRoot()
     const result = scanResult([
       pkg({
@@ -648,12 +597,6 @@ tanstackIntent:
     expect(readFileSync(agentsPath, 'utf8')).toContain(
       'for: "Use when configuring widgets in ./src/widgets"',
     )
-    expect(
-      verifyIntentSkillsBlockFile({
-        expectedBlock: generated.block,
-        targetPath: agentsPath,
-      }),
-    ).toEqual({ errors: [], ok: true })
   })
 })
 
@@ -675,14 +618,62 @@ describe('package.json permission writer', () => {
 
     expect(status).toBe('updated')
     expect(content).toContain('\r\n\t// retained\r\n')
-    expect(content).toContain(
-      '\t\t"exclude": [\r\n\t\t\t"@scope/private"\r\n\t\t]',
-    )
+    expect(content).toContain('\t\t"exclude": ["@scope/private"],\r\n')
     expect(content).toContain('\t"custom": { "kept": true }')
     expect(content).toContain(
       '\t\t"skills": [\r\n\t\t\t"@scope/npm#core",\r\n\t\t\t"workspace:@scope/local"\r\n\t\t]',
     )
     expect(content.replace(/\r\n/g, '')).not.toContain('\n')
+  })
+
+  it('keeps a single-line package.json on one line', () => {
+    const root = tempRoot()
+    const targetPath = join(root, 'package.json')
+    writeFileSync(targetPath, '{"name":"app"}')
+
+    const update = preparePackageSkillsUpdate(targetPath, ['*'])
+    writePreparedPackageSkillsUpdate(update)
+    const content = readFileSync(targetPath, 'utf8')
+
+    expect(content).not.toContain('\n')
+    expect(parse(content)).toEqual({ name: 'app', intent: { skills: ['*'] } })
+  })
+
+  it('reports a second identical update as unchanged', () => {
+    const root = tempRoot()
+    const targetPath = join(root, 'package.json')
+    writeFileSync(targetPath, '{"intent":{"skills":[]}}')
+    const firstUpdate = preparePackageSkillsUpdate(targetPath, ['*'])
+    writePreparedPackageSkillsUpdate(firstUpdate)
+    const firstContent = readFileSync(targetPath, 'utf8')
+
+    const secondUpdate = preparePackageSkillsUpdate(targetPath, ['*'])
+    const secondStatus = writePreparedPackageSkillsUpdate(secondUpdate)
+
+    expect(secondStatus).toBe('unchanged')
+    expect(readFileSync(targetPath, 'utf8')).toBe(firstContent)
+  })
+
+  it('updates the file a package.json link points to and keeps the link', () => {
+    const root = tempRoot()
+    const sharedDir = join(root, 'shared')
+    const appDir = join(root, 'app')
+    mkdirSync(sharedDir)
+    mkdirSync(appDir)
+    const realPath = join(sharedDir, 'package.json')
+    const linkPath = join(appDir, 'package.json')
+    writeFileSync(realPath, '{\n  "name": "app"\n}\n')
+    symlinkSync(realPath, linkPath)
+
+    const update = preparePackageSkillsUpdate(linkPath, ['@scope/npm'])
+    writePreparedPackageSkillsUpdate(update)
+
+    expect(lstatSync(linkPath).isSymbolicLink()).toBe(true)
+    expect(parse(readFileSync(realPath, 'utf8')).intent).toEqual({
+      skills: ['@scope/npm'],
+    })
+    expect(readdirSync(appDir)).toEqual(['package.json'])
+    expect(readdirSync(sharedDir)).toEqual(['package.json'])
   })
 
   it('atomically appends skill exclusions while preserving existing rules and JSONC', () => {

@@ -66,12 +66,6 @@ interface IntentSkillsVerificationResult {
   ok: boolean
 }
 
-interface VerifyIntentSkillsBlockFileOptions {
-  expectedBlock: string
-  targetPath: string
-  namespace?: GuidanceNamespace
-}
-
 interface IntentSkillsBlockPlan {
   result: WriteIntentSkillsBlockResult
   change?: FileChange
@@ -148,22 +142,6 @@ function verifyManagedBlock(
   return { errors: [], ok: true }
 }
 
-export function verifyIntentSkillsBlockFile({
-  expectedBlock,
-  targetPath,
-  namespace = 'intent-skills',
-}: VerifyIntentSkillsBlockFileOptions): IntentSkillsVerificationResult {
-  if (!existsSync(targetPath)) {
-    return {
-      errors: [`Agent config file was not created: ${targetPath}`],
-      ok: false,
-    }
-  }
-
-  const content = readFileSync(targetPath, 'utf8')
-  return verifyManagedBlock(content, expectedBlock, namespace)
-}
-
 export function resolveIntentSkillsBlockTargetPath(
   root: string,
   namespace: GuidanceNamespace = 'intent-skills',
@@ -178,8 +156,10 @@ export function resolveIntentSkillsBlockTargetPath(
   )
 }
 
+// The locale is fixed so that the block has the same order on every machine:
+// without one, the order follows the locale of the machine that runs install.
 function compareNames(a: { name: string }, b: { name: string }): number {
-  return a.name.localeCompare(b.name)
+  return a.name.localeCompare(b.name, 'en')
 }
 
 function quoteYamlString(value: string): string {
@@ -356,7 +336,15 @@ function findExistingConfigWithManagedBlock(
   managedBlock: ManagedBlock
 } | null {
   for (const file of SUPPORTED_AGENT_CONFIG_FILES) {
-    const filePath = repositoryWritePath(root, join(root, file))
+    let filePath: string
+    try {
+      filePath = repositoryWritePath(root, join(root, file))
+    } catch {
+      // A link that leaves the repository or dangles cannot be the write
+      // target, so it is not a candidate. The target that is chosen still
+      // passes the same check.
+      continue
+    }
     if (!existsSync(filePath)) continue
 
     const content = readFileSync(filePath, 'utf8')

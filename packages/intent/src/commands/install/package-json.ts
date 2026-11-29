@@ -5,15 +5,25 @@ import {
   fsyncSync,
   openSync,
   readFileSync,
+  realpathSync,
   renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { applyEdits, modify, parse, printParseErrorCode } from 'jsonc-parser'
+import {
+  applyEdits,
+  findNodeAtLocation,
+  format,
+  getNodeValue,
+  modify,
+  parse,
+  parseTree,
+  printParseErrorCode,
+} from 'jsonc-parser'
 import { isRecord } from '../../shared/guards.js'
-import type { ParseError } from 'jsonc-parser'
+import type { FormattingOptions, ParseError } from 'jsonc-parser'
 
 export interface PreparedPackageSkillsUpdate {
   content: string
@@ -25,6 +35,8 @@ export interface PackageSkillsWriterRuntime {
   beforeReplace?: () => void
   rename?: (oldPath: string, newPath: string) => void
 }
+
+type IntentArrayKey = 'exclude' | 'skills'
 
 function parsePackageJson(
   content: string,
@@ -38,34 +50,113 @@ function parsePackageJson(
 
   if (errors.length > 0) {
     throw new Error(
-      `Cannot update ${packageJsonPath}: invalid JSONC (${printParseErrorCode(errors[0]!.error)} at offset ${errors[0]!.offset}).`,
+      `Cannot read ${packageJsonPath}: invalid JSONC (${printParseErrorCode(errors[0]!.error)} at offset ${errors[0]!.offset}).`,
     )
   }
   if (!isRecord(value)) {
     throw new Error(
-      `Cannot update ${packageJsonPath}: package.json must contain an object.`,
+      `Cannot read ${packageJsonPath}: package.json must contain an object.`,
     )
   }
 
   if (value.intent !== undefined && !isRecord(value.intent)) {
     throw new Error(
-      `Cannot update ${packageJsonPath}: intent must contain an object.`,
+      `Cannot read ${packageJsonPath}: intent must contain an object.`,
     )
   }
   return value
 }
 
-function formattingOptions(content: string): {
-  eol: string
-  insertSpaces: boolean
-  tabSize: number
-} {
+function intentExclude(
+  pkg: Record<string, unknown>,
+  packageJsonPath: string,
+): Array<string> {
+  const exclude = isRecord(pkg.intent) ? (pkg.intent.exclude ?? []) : []
+  if (
+    !Array.isArray(exclude) ||
+    exclude.some((value) => typeof value !== 'string')
+  ) {
+    throw new Error(
+      `Cannot read ${packageJsonPath}: intent.exclude must contain an array of strings.`,
+    )
+  }
+  return exclude
+}
+
+function formattingOptions(content: string): FormattingOptions {
   const indentation = content.match(/(?:^|\r?\n)([ \t]+)"/)?.[1] ?? '  '
   return {
     eol: content.includes('\r\n') ? '\r\n' : '\n',
     insertSpaces: !indentation.includes('\t'),
     tabSize: indentation.includes('\t') ? 1 : indentation.length,
   }
+}
+
+// The formatting option of jsonc-parser reformats the whole line that holds
+// an edit, which rewrites untouched siblings on that line. Only the written
+// text is formatted here, and only when its parent object spans lines, so a
+// parent on one line stays on one line. An equal value is not written again.
+// The callers read the result back, so an edit that was not applied fails there.
+function setIntentArray(
+  content: string,
+  key: IntentArrayKey,
+  value: Array<string>,
+  formatting: FormattingOptions,
+): string {
+  const root = parseTree(content)
+  if (!root) return content
+
+  const current = findNodeAtLocation(root, ['intent', key])
+  if (current) {
+    const currentValue: unknown = getNodeValue(current)
+    if (JSON.stringify(currentValue) === JSON.stringify(value)) return content
+  }
+
+  const [edit] = modify(content, ['intent', key], value, {})
+  if (!edit) return content
+  const edited = applyEdits(content, [edit])
+
+  const parent = findNodeAtLocation(root, ['intent']) ?? root
+  const parentText = content.slice(parent.offset, parent.offset + parent.length)
+  if (!parentText.includes('\n')) return edited
+
+  const writtenRange = { offset: edit.offset, length: edit.content.length }
+  const formatEdits = format(edited, writtenRange, formatting)
+  return applyEdits(edited, formatEdits)
+}
+
+function assertIntentArray(
+  content: string,
+  key: IntentArrayKey,
+  expected: Array<string>,
+  packageJsonPath: string,
+): void {
+  const intent = parsePackageJson(content, packageJsonPath).intent
+  const written = isRecord(intent) ? intent[key] : undefined
+  if (JSON.stringify(written) !== JSON.stringify(expected)) {
+    throw new Error(
+      `Cannot update ${packageJsonPath}: intent.${key} validation failed.`,
+    )
+  }
+}
+
+export function readPackageExcludes(packageJsonPath: string): Array<string> {
+  const source = readFileSync(packageJsonPath, 'utf8')
+  const pkg = parsePackageJson(source, packageJsonPath)
+  return intentExclude(pkg, packageJsonPath)
+}
+
+export function preparePackageExcludeUpdate(
+  packageJsonPath: string,
+  exclude: Array<string>,
+): PreparedPackageSkillsUpdate {
+  const source = readFileSync(packageJsonPath, 'utf8')
+  parsePackageJson(source, packageJsonPath)
+  const formatting = formattingOptions(source)
+  const content = setIntentArray(source, 'exclude', exclude, formatting)
+  assertIntentArray(content, 'exclude', exclude, packageJsonPath)
+
+  return { content, packageJsonPath, source }
 }
 
 export function preparePackageSkillsUpdate(
@@ -75,47 +166,15 @@ export function preparePackageSkillsUpdate(
 ): PreparedPackageSkillsUpdate {
   const source = readFileSync(packageJsonPath, 'utf8')
   const original = parsePackageJson(source, packageJsonPath)
-  let content = applyEdits(
-    source,
-    modify(source, ['intent', 'skills'], skills, {
-      formattingOptions: formattingOptions(source),
-    }),
-  )
+  const formatting = formattingOptions(source)
+  let content = setIntentArray(source, 'skills', skills, formatting)
   if (additionalExcludes.length > 0) {
-    const intent = original.intent as Record<string, unknown> | undefined
-    const existing = intent?.exclude ?? []
-    if (
-      !Array.isArray(existing) ||
-      existing.some((value) => typeof value !== 'string')
-    ) {
-      throw new Error(
-        `Cannot update ${packageJsonPath}: intent.exclude must contain an array of strings.`,
-      )
-    }
+    const existing = intentExclude(original, packageJsonPath)
     const exclude = [...new Set([...existing, ...additionalExcludes])]
-    content = applyEdits(
-      content,
-      modify(content, ['intent', 'exclude'], exclude, {
-        formattingOptions: formattingOptions(source),
-      }),
-    )
-    const updated = parsePackageJson(content, packageJsonPath).intent as Record<
-      string,
-      unknown
-    >
-    if (JSON.stringify(updated.exclude) !== JSON.stringify(exclude)) {
-      throw new Error(
-        `Cannot update ${packageJsonPath}: intent.exclude validation failed.`,
-      )
-    }
+    content = setIntentArray(content, 'exclude', exclude, formatting)
+    assertIntentArray(content, 'exclude', exclude, packageJsonPath)
   }
-  const updated = parsePackageJson(content, packageJsonPath)
-  const updatedIntent = updated.intent as Record<string, unknown>
-  if (JSON.stringify(updatedIntent.skills) !== JSON.stringify(skills)) {
-    throw new Error(
-      `Cannot update ${packageJsonPath}: intent.skills validation failed.`,
-    )
-  }
+  assertIntentArray(content, 'skills', skills, packageJsonPath)
 
   return { content, packageJsonPath, source }
 }
@@ -126,12 +185,14 @@ export function writePreparedPackageSkillsUpdate(
 ): 'unchanged' | 'updated' {
   if (update.content === update.source) return 'unchanged'
 
-  const targetDir = dirname(update.packageJsonPath)
-  const temporaryPath = join(
-    targetDir,
-    `.${basename(update.packageJsonPath)}.${process.pid}.${randomUUID()}.tmp`,
-  )
-  const mode = statSync(update.packageJsonPath).mode
+  // A rename onto a symbolic link replaces the link and leaves the real file
+  // as it was, so the temporary file is made beside the real file and renamed
+  // onto it.
+  const targetPath = realpathSync(update.packageJsonPath)
+  const targetDir = dirname(targetPath)
+  const temporaryName = `.${basename(targetPath)}.${process.pid}.${randomUUID()}.tmp`
+  const temporaryPath = join(targetDir, temporaryName)
+  const mode = statSync(targetPath).mode
   let descriptor: number | null = null
 
   try {
@@ -143,13 +204,14 @@ export function writePreparedPackageSkillsUpdate(
     descriptor = null
 
     runtime.beforeReplace?.()
-    if (readFileSync(update.packageJsonPath, 'utf8') !== update.source) {
+    const currentSource = readFileSync(targetPath, 'utf8')
+    if (currentSource !== update.source) {
       throw new Error(
         `Cannot update ${update.packageJsonPath}: package.json changed after permission review. Run intent install again.`,
       )
     }
 
-    ;(runtime.rename ?? renameSync)(temporaryPath, update.packageJsonPath)
+    ;(runtime.rename ?? renameSync)(temporaryPath, targetPath)
     return 'updated'
   } finally {
     if (descriptor !== null) closeSync(descriptor)

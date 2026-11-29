@@ -1,5 +1,4 @@
 import { stdin, stdout } from 'node:process'
-import { stripVTControlCharacters } from 'node:util'
 import {
   autocomplete,
   autocompleteMultiselect,
@@ -39,7 +38,7 @@ function ruleCoversSkill(
 }
 
 function descriptionHint(description: string): string {
-  const text = stripVTControlCharacters(description).replace(/\s+/g, ' ').trim()
+  const text = description.replace(/\s+/g, ' ').trim()
   return text.length > 120 ? `${text.slice(0, 117)}...` : text
 }
 
@@ -184,7 +183,7 @@ export function createPermissionPrompts(
           console.log(
             `\n${skill.id}${skill.excluded ? ' — excluded by intent.exclude' : ''}`,
           )
-          console.log(stripVTControlCharacters(skill.description))
+          console.log(skill.description)
         }
       }
     },
@@ -348,7 +347,7 @@ export function createPermissionPrompts(
             if (canceled(skill)) return null
             if (skill === 'back') break
             console.log(`${skill.id} — ${reasons.get(skill.id)}`)
-            console.log(stripVTControlCharacters(skill.description))
+            console.log(skill.description)
           }
         }
       }

@@ -14,9 +14,9 @@ import {
   buildIntentSkillsBlock,
   buildMaintainerGuidanceBlock,
   findOtherManagedBlockFiles,
+  planIntentSkillsBlock,
   resolveIntentSkillsBlockTargetPath,
   skipUnmappableSkills,
-  verifyIntentSkillsBlockFile,
   writeIntentSkillsBlock,
 } from './guidance.js'
 import { setupInitialPermissions } from './permissions.js'
@@ -279,6 +279,11 @@ export async function runInstallCommand(
     )
   }
   if (options.printPrompt) {
+    if (options.map || options.dryRun || options.global || options.globalOnly) {
+      fail(
+        '--print-prompt cannot be combined with --map, --dry-run, --global, or --global-only.',
+      )
+    }
     console.log(INSTALL_PROMPT)
     return
   }
@@ -287,7 +292,17 @@ export async function runInstallCommand(
   const noticeOptions = noticeOptionsFromGlobalFlags(options)
 
   if (!options.map) {
+    if (options.global || options.globalOnly) {
+      fail('--global and --global-only cannot be used without --map.')
+    }
     const policy = readSkillSourcesConfig(process.cwd())
+    const packageManager = detectPackageManager()
+    const generated = buildIntentSkillGuidanceBlock(packageManager)
+    const guidanceOptions = {
+      ...generated,
+      root: process.cwd(),
+      skipWhenEmpty: false,
+    }
     let permissions: PermissionSetupResult | null = null
 
     if (policy.mode === 'absent' || options.review) {
@@ -295,6 +310,15 @@ export async function runInstallCommand(
         fail(
           'Permissions: failed: intent.skills is not configured. Run `intent install` in an interactive terminal to review and confirm permissions.',
         )
+      }
+
+      // A guidance target that cannot be written must fail before the
+      // permissions are saved: a later run skips the permission step. The
+      // block is planned again at the write, after the prompts.
+      try {
+        planIntentSkillsBlock(guidanceOptions)
+      } catch (error) {
+        fail(`Guidance: failed: ${thrownMessage(error)}`)
       }
 
       try {
@@ -325,9 +349,6 @@ export async function runInstallCommand(
       )
     }
 
-    const packageManager = detectPackageManager()
-    const generated = buildIntentSkillGuidanceBlock(packageManager)
-
     if (options.dryRun) {
       const targetPath = resolveIntentSkillsBlockTargetPath(process.cwd())
       console.log(
@@ -340,31 +361,13 @@ export async function runInstallCommand(
     const available =
       permissions && !permissions.available ? await scanIntentsOrFail() : null
     try {
-      const result = writeIntentSkillsBlock({
-        ...generated,
-        root: process.cwd(),
-        skipWhenEmpty: false,
-      })
+      const result = writeIntentSkillsBlock(guidanceOptions)
 
       if (!result.targetPath) {
         fail('Install guidance target was not created.')
       }
 
-      const verification = verifyIntentSkillsBlockFile({
-        expectedBlock: generated.block,
-        targetPath: result.targetPath,
-      })
-
       const target = formatTargetPath(result.targetPath)
-      if (!verification.ok) {
-        fail(
-          [
-            `Install verification failed for ${target}:`,
-            ...verification.errors.map((error) => `- ${error}`),
-          ].join('\n'),
-        )
-      }
-
       if (permissions) {
         console.log(`Guidance: ${result.status} ${target}.`)
       } else {
@@ -388,6 +391,11 @@ export async function runInstallCommand(
           console.log('To change permissions, run intent install --review.')
         }
       }
+      const staleBlockWarnings = otherBlockWarnings(
+        result.targetPath,
+        'intent-skills',
+      )
+      printWarnings(staleBlockWarnings)
       return
     } catch (error) {
       if (permissions) fail(`Guidance: failed: ${thrownMessage(error)}`)

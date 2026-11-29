@@ -157,6 +157,73 @@ describe('interactive permission selection', () => {
     }
   })
 
+  it('passes names, versions, and descriptions to the picker without terminal control characters', async () => {
+    const hostile = packageCandidate('pkg\u0007', 'npm', ['\u001b[2Jcore'])
+    hostile.version = '1.0.0\u001b[1A'
+    for (const skill of hostile.skills) {
+      // Removing only complete sequences leaves the second ESC in place.
+      skill.description = 'Fetch \u001b\u001b[31m[31mred\u001b[0m data\rnow'
+    }
+    const permissionPrompts = prompts({ selection: null })
+
+    await configure({ packages: [hostile], permissionPrompts })
+
+    expect(permissionPrompts.groups).toEqual([
+      {
+        id: 'pkg',
+        version: '1.0.0',
+        skills: [
+          {
+            id: 'pkg#core',
+            name: 'core',
+            description: 'Fetch [31mred data now',
+            excluded: false,
+          },
+        ],
+      },
+    ])
+  })
+
+  it('orders packages, skills, and saved rules the same way when the machine locale is Czech', async () => {
+    // Czech collation sorts "ch" after "h". A call without a locale stands
+    // for a machine whose default locale is Czech.
+    const localeCompare = vi
+      .spyOn(String.prototype, 'localeCompare')
+      .mockImplementation(function (this: string, that, locales, options) {
+        const collator = new Intl.Collator(locales ?? 'cs', options)
+        return collator.compare(this, that)
+      })
+    const permissionPrompts = prompts({
+      selection: ['@acme/hooks', '@acme/chart'],
+    })
+
+    try {
+      const { packageJsonPath } = await configure({
+        packages: [
+          packageCandidate('@acme/hooks', 'npm', ['hooks', 'chart']),
+          packageCandidate('@acme/chart', 'npm', ['core']),
+        ],
+        permissionPrompts,
+      })
+
+      expect(permissionPrompts.groups.map((group) => group.id)).toEqual([
+        '@acme/chart',
+        '@acme/hooks',
+      ])
+      expect(
+        permissionPrompts.groups.flatMap((group) =>
+          group.skills.map((skill) => skill.id),
+        ),
+      ).toEqual(['@acme/chart#core', '@acme/hooks#chart', '@acme/hooks#hooks'])
+      expect(configuredSkills(packageJsonPath)).toEqual([
+        '@acme/chart',
+        '@acme/hooks',
+      ])
+    } finally {
+      localeCompare.mockRestore()
+    }
+  })
+
   it('saves enable-all as a compact rule covering later packages and skills', async () => {
     const select = vi
       .fn()
@@ -299,7 +366,7 @@ describe('interactive permission selection', () => {
     ).toEqual({ skills: ['*'], exclude: ['@scope/npm#core'] })
   })
 
-  it('counts effective skills under a scope rule and keeps large previews bounded', async () => {
+  it('counts effective skills under a scope rule and prints every selected rule', async () => {
     const output = vi.spyOn(console, 'log').mockImplementation(() => {})
     try {
       await configure({
@@ -321,8 +388,9 @@ describe('interactive permission selection', () => {
       expect(text).toContain(
         'Selected: 82 skills from 1 package currently available.',
       )
-      expect(text).toContain('(+76 more)')
-      expect(text.length).toBeLessThan(1000)
+      expect(text).toContain('"pkg#skill-81"')
+      expect(text).toContain('"pkg#skill-9"]')
+      expect(text).not.toContain('more)')
     } finally {
       output.mockRestore()
     }
@@ -488,18 +556,37 @@ describe('interactive permission selection', () => {
   })
 
   it.each([
-    ['package selection', prompts({ selection: null })],
-    ['write confirmation', prompts({ selection: [], confirmWrite: null })],
-    ['declined write', prompts({ selection: [], confirmWrite: false })],
-  ])(
-    'cancels once without writing at the %s',
-    async (_label, permissionPrompts) => {
+    ['package selection', [Symbol('cancel')]],
+    ['write confirmation', ['all', Symbol('cancel')]],
+    ['declined write', ['all', 'cancel']],
+  ])('cancels once without writing at the %s', async (_label, answers) => {
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const notices = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const cancel = vi.fn()
+    const select = vi.fn()
+    for (const answer of answers) select.mockResolvedValueOnce(answer)
+    const permissionPrompts = createPermissionPrompts({
+      ...clack,
+      cancel,
+      isCancel: (value: unknown): value is symbol => typeof value === 'symbol',
+      select,
+    })
+
+    try {
       const { packageJsonPath, result } = await configure({ permissionPrompts })
+      const messages = [...cancel.mock.calls, ...output.mock.calls].flat()
+      const cancelMessages = messages.filter(
+        (message) => message === 'Permissions: canceled.',
+      )
 
       expect(result).toEqual({ status: 'canceled' })
       expect(configuredSkills(packageJsonPath)).toBeUndefined()
-    },
-  )
+      expect(cancelMessages).toHaveLength(1)
+    } finally {
+      output.mockRestore()
+      notices.mockRestore()
+    }
+  })
 
   it('does not ask for final confirmation or write during dry-run', async () => {
     const permissionPrompts = prompts({ selection: ['@scope/npm#core'] })
