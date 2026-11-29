@@ -251,36 +251,28 @@ it('reports stale exports and removes its selected paths on opt-out while retain
 }, 30_000)
 
 it('requires prerequisites to be selected and refuses foreign plugin ownership before any sync writes', async () => {
+  const selectQuery = [
+    'maintainer',
+    'setup',
+    '--distribution',
+    'repo',
+    '--skill',
+    'query',
+  ]
+  expect(await main(selectQuery)).toBe(0)
   write(
     'packages/client/skills/query/SKILL.md',
     '---\nname: query\ndescription: Query\nsources: [package.json]\nrequires: [internal]\n---\nRead internal before querying.\n',
   )
-  expect(
-    await main([
-      'maintainer',
-      'setup',
-      '--distribution',
-      'repo',
-      '--skill',
-      'query',
-    ]),
-  ).toBe(0)
   const manifest = read('packages/client/package.json')
   expect(await main(['maintainer', 'sync'])).toBe(1)
   expect(read('packages/client/package.json')).toBe(manifest)
   expect(existsSync(join(root, '.claude-plugin'))).toBe(false)
-  expect(
-    await main([
-      'maintainer',
-      'setup',
-      '--distribution',
-      'repo',
-      '--skill',
-      'query',
-      '--skill',
-      'internal',
-    ]),
-  ).toBe(0)
+  expect(await main(selectQuery)).toBe(1)
+  expect(vi.mocked(console.error).mock.calls.flat().map(String).at(-1)).toBe(
+    'Select prerequisite internal explicitly alongside query.',
+  )
+  expect(await main([...selectQuery, '--skill', 'internal'])).toBe(0)
   write('.cursor-plugin/plugin.json', '{"name":"another-plugin","skills":[]}\n')
   expect(await main(['maintainer', 'sync'])).toBe(1)
   expect(read('packages/client/package.json')).toBe(manifest)
@@ -381,3 +373,40 @@ it.each(['.claude-plugin', '.cursor-plugin'])(
   },
   30_000,
 )
+
+it.each(['github:acme/Lib', 'git+ssh://git@github.com/acme/Lib.git'])(
+  'infers the distribution repository from %s',
+  async (repository) => {
+    write('package.json', JSON.stringify({ name: 'library', repository }))
+    expect(
+      await main([
+        'maintainer',
+        'setup',
+        '--distribution',
+        'repo',
+        '--skill',
+        'query',
+      ]),
+    ).toBe(0)
+    expect(
+      parse(read('_artifacts/skill_tree.yaml')).distribution.repository,
+    ).toBe('acme/Lib')
+  },
+)
+
+it('names the plugin manifest that is not valid JSON', async () => {
+  write('.claude-plugin/plugin.json', '{\n  "name": "acme-library",\n}\n')
+  expect(
+    await main([
+      'maintainer',
+      'setup',
+      '--distribution',
+      'repo',
+      '--skill',
+      'query',
+    ]),
+  ).toBe(1)
+  const message = vi.mocked(console.error).mock.calls.flat().map(String).at(-1)
+  expect(message).toContain('Invalid JSON in ')
+  expect(message).toContain(join('.claude-plugin', 'plugin.json'))
+})

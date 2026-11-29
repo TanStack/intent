@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -12,8 +13,9 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { parse } from 'yaml'
+import { parse, stringify } from 'yaml'
 import { main } from '../src/cli.js'
+import { withMaintainerLock } from '../src/maintainer/files.js'
 import { createReview } from '../src/review/review.js'
 
 // These tests run maintainer commands against real Git repositories.
@@ -1163,24 +1165,68 @@ it('scopes skill identity and prerequisites to the owning package', async () => 
   ).toEqual(['retired', undefined, undefined, undefined])
 })
 
-it('matches a shared slug to the domain map entry in the same domain', async () => {
+it('records a domain map entry for each package that registers a shared slug', async () => {
   write('pnpm-workspace.yaml', 'packages:\n  - packages/*\n')
   write('packages/core/package.json', '{"name":"@library/core"}\n')
   write('packages/react/package.json', '{"name":"@library/react"}\n')
   expect(await main(['maintainer', 'setup', '--distribution', 'none'])).toBe(0)
   expect(await addPackageSkill('packages/core', 'table-state')).toBe(0)
   expect(
-    await addPackageSkill('packages/react', 'table-state', [], 'adapters'),
+    await main([
+      'maintainer',
+      'add',
+      'table-state',
+      '--package',
+      'packages/react',
+      '--domain',
+      'adapters',
+      '--description',
+      'Use table-state in packages/react.',
+      '--source',
+      'package.json',
+      '--task',
+      'Read state',
+    ]),
   ).toBe(0)
-  write(
-    '_artifacts/domain_map.yaml',
-    'skills:\n  - slug: table-state\n    domain: state\n    tasks: [Own state]\n  - slug: table-state\n    domain: adapters\n    tasks: [Read state]\n',
-  )
+  expect(parse(read('_artifacts/domain_map.yaml')).skills).toEqual([
+    expect.objectContaining({
+      slug: 'table-state',
+      domain: 'state',
+      packages: ['@library/core'],
+      tasks: [],
+    }),
+    expect.objectContaining({
+      slug: 'table-state',
+      domain: 'adapters',
+      packages: ['@library/react'],
+      tasks: ['Read state'],
+    }),
+  ])
   vi.mocked(console.log).mockClear()
   expect(await main(['maintainer', 'status'])).toBe(0)
   const status = vi.mocked(console.log).mock.calls.flat().join('\n')
   expect(status).toContain('2 skill(s)')
   expect(status).not.toContain('table-state: reconcile')
+})
+
+it('does not accept the domain map tasks of another package for a shared slug', async () => {
+  write('pnpm-workspace.yaml', 'packages:\n  - packages/*\n')
+  write('packages/core/package.json', '{"name":"@library/core"}\n')
+  write('packages/react/package.json', '{"name":"@library/react"}\n')
+  expect(await main(['maintainer', 'setup', '--distribution', 'none'])).toBe(0)
+  expect(await addPackageSkill('packages/core', 'table-state')).toBe(0)
+  expect(await addPackageSkill('packages/react', 'table-state')).toBe(0)
+  write(
+    '_artifacts/domain_map.yaml',
+    'skills:\n  - slug: table-state\n    domain: state\n    packages: ["@library/core"]\n    tasks: [Own state]\n',
+  )
+  vi.mocked(console.log).mockClear()
+  expect(await main(['maintainer', 'status'])).toBe(0)
+  const status = vi.mocked(console.log).mock.calls.flat().join('\n')
+  expect(status).toContain(
+    'packages/react:table-state: record the assessed developer tasks in domain_map.yaml.',
+  )
+  expect(status).not.toContain('packages/core:table-state: record')
 })
 
 it('rejects a repeated skill identity or path within one package', async () => {
@@ -1232,6 +1278,10 @@ it('rejects a repository distribution skill name that more than one package regi
     'Distribution skill table-state is registered in more than one package: packages/core, packages/react. Repository distribution installs skills by name, so the name must belong to one package.',
   )
   expect(read('_artifacts/skill_tree.yaml')).toBe(tree)
+  write(
+    'packages/react/skills/adapter/SKILL.md',
+    '---\nname: adapter\ndescription: Use adapter in packages/react.\nsources: [package.json]\n---\nAuthored guidance.\n',
+  )
   expect(
     await main([
       'maintainer',
@@ -1279,4 +1329,284 @@ it('rewrites a tree path that repeats the package directory', async () => {
     'skills/table-state/SKILL.md',
     'packages/core/skills/gone/SKILL.md',
   ])
+})
+
+function addRootSkill(name: string, extra: Array<string> = []) {
+  return main([
+    'maintainer',
+    'add',
+    name,
+    '--domain',
+    'state',
+    '--description',
+    `Use ${name}.`,
+    '--source',
+    'package.json',
+    ...extra,
+  ])
+}
+
+const lastError = () =>
+  vi.mocked(console.error).mock.calls.flat().map(String).at(-1)
+
+it.each(['skills/**/*', './skills', 'skills/*'])(
+  'leaves a files allowlist alone when %s already ships every skill',
+  async (pattern) => {
+    const manifest = `{\n  "name": "library",\n  "keywords": ["tanstack-intent"],\n  "files": ["dist", "${pattern}"]\n}\n`
+    write('package.json', manifest)
+    expect(await main(['maintainer', 'setup'])).toBe(0)
+    expect(await addRootSkill('alpha')).toBe(0)
+    expect(await addRootSkill('beta')).toBe(0)
+    expect(await main(['maintainer', 'sync'])).toBe(0)
+    expect(read('package.json')).toBe(manifest)
+  },
+)
+
+it('adds no empty files entry for a skill at the package root', async () => {
+  write('pnpm-workspace.yaml', 'packages:\n  - packages/*\n')
+  write(
+    'packages/client/package.json',
+    '{\n  "name": "@library/client",\n  "files": ["skills/"]\n}\n',
+  )
+  expect(await main(['maintainer', 'setup'])).toBe(0)
+  expect(
+    await main([
+      'maintainer',
+      'add',
+      'client',
+      '--package',
+      'packages/client',
+      '--path',
+      'SKILL.md',
+      '--domain',
+      'state',
+      '--description',
+      'Use the client.',
+      '--source',
+      'package.json',
+    ]),
+  ).toBe(0)
+  expect(await main(['maintainer', 'sync'])).toBe(0)
+  expect(JSON.parse(read('packages/client/package.json')).files).toEqual([
+    'skills/',
+  ])
+})
+
+it('registers a skill when the domain map holds an empty list item', async () => {
+  expect(await main(['maintainer', 'setup'])).toBe(0)
+  write('skills/_artifacts/domain_map.yaml', 'skills:\n  -\n')
+  expect(await addRootSkill('alpha')).toBe(0)
+  expect(parse(read('skills/_artifacts/domain_map.yaml')).skills).toEqual([
+    null,
+    expect.objectContaining({ slug: 'alpha' }),
+  ])
+})
+
+it('names the manual step when the added name belongs to a retired entry', async () => {
+  expect(await main(['maintainer', 'setup'])).toBe(0)
+  expect(await addRootSkill('gamma')).toBe(0)
+  expect(await main(['maintainer', 'remove', 'gamma'])).toBe(0)
+  rmSync(join(root, 'skills/gamma'), { recursive: true })
+  expect(await addRootSkill('gamma')).toBe(1)
+  expect(lastError()).toBe(
+    'Skill gamma is registered with status retired. To make it active, delete that status from its entry in skills/_artifacts/skill_tree.yaml, then run intent maintainer sync.',
+  )
+})
+
+it.each([
+  ['domain', 'state'],
+  ['description', 'Use alpha.'],
+  ['path', 'skills/alpha/SKILL.md'],
+  ['package', '.'],
+])(
+  'rejects a repeated --%s with a message that names it',
+  async (flag, value) => {
+    expect(await main(['maintainer', 'setup'])).toBe(0)
+    const repeated = [`--${flag}`, value, `--${flag}`, value]
+    expect(await addRootSkill('alpha', repeated)).toBe(1)
+    expect(lastError()).toBe(
+      `--${flag} takes one value, but it was given more than once.`,
+    )
+    expect(existsSync(join(root, 'skills/alpha'))).toBe(false)
+  },
+)
+
+it('reads a leading ./ and a trailing slash in --package and --artifacts as the same directory', async () => {
+  write('pnpm-workspace.yaml', 'packages:\n  - packages/*\n')
+  write('packages/b/package.json', '{"name":"@library/b"}\n')
+  expect(
+    await main([
+      'maintainer',
+      'setup',
+      '--artifacts',
+      './planning/',
+      '--distribution',
+      'none',
+    ]),
+  ).toBe(0)
+  expect(existsSync(join(root, 'planning/skill_tree.yaml'))).toBe(true)
+  expect(await addPackageSkill('packages/b/', 'first')).toBe(0)
+  expect(await addPackageSkill('./packages/b', 'second')).toBe(0)
+  expect(
+    parse(read('planning/skill_tree.yaml')).skills.map(
+      (skill: { package: string; name: string }) =>
+        `${skill.package}:${skill.name}`,
+    ),
+  ).toEqual(['packages/b:first', 'packages/b:second'])
+  expect(
+    await main(['maintainer', 'remove', 'first', '--package', 'packages/b/']),
+  ).toBe(0)
+})
+
+it('refuses a workspace package without a name before writing a skill', async () => {
+  write('pnpm-workspace.yaml', 'packages:\n  - packages/*\n')
+  write('packages/b/package.json', '{"version":"1.0.0"}\n')
+  expect(await main(['maintainer', 'setup', '--distribution', 'none'])).toBe(0)
+  const map = read('_artifacts/domain_map.yaml')
+  expect(await addPackageSkill('packages/b', 'alpha')).toBe(1)
+  expect(lastError()).toBe(
+    'packages/b/package.json needs a "name" before a skill can be registered for that package.',
+  )
+  expect(existsSync(join(root, 'packages/b/skills'))).toBe(false)
+  expect(read('_artifacts/domain_map.yaml')).toBe(map)
+})
+
+it('writes registered skills as a block list in both YAML records', async () => {
+  expect(await main(['maintainer', 'setup'])).toBe(0)
+  expect(await addRootSkill('alpha')).toBe(0)
+  expect(await addRootSkill('beta')).toBe(0)
+  for (const record of ['skill_tree.yaml', 'domain_map.yaml']) {
+    const content = read(`skills/_artifacts/${record}`)
+    expect(content).toContain('\nskills:\n  - name: alpha\n')
+    expect(content).toContain('\n  - name: beta\n')
+  }
+})
+
+it('refuses to select an unfinished skill for repository distribution', async () => {
+  expect(await main(['maintainer', 'setup'])).toBe(0)
+  expect(await addRootSkill('alpha')).toBe(0)
+  expect(
+    await main([
+      'maintainer',
+      'setup',
+      '--distribution',
+      'repo',
+      '--skill',
+      'alpha',
+      '--repository',
+      'owner/library',
+    ]),
+  ).toBe(1)
+  expect(lastError()).toBe(
+    'Finish authoring alpha before generating distribution files.',
+  )
+  expect(await main(['maintainer', 'status'])).toBe(0)
+})
+
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'writes no skill file when a planning record cannot be written',
+  async () => {
+    expect(await main(['maintainer', 'setup'])).toBe(0)
+    chmodSync(join(root, 'skills/_artifacts'), 0o555)
+    try {
+      expect(await addRootSkill('alpha')).toBe(1)
+    } finally {
+      chmodSync(join(root, 'skills/_artifacts'), 0o755)
+    }
+    expect(existsSync(join(root, 'skills/alpha/SKILL.md'))).toBe(false)
+    expect(await addRootSkill('alpha')).toBe(0)
+  },
+)
+
+it('reports the process and start time of the command that holds the lock', async () => {
+  expect(await main(['maintainer', 'setup'])).toBe(0)
+  let blocked: number | undefined
+  await withMaintainerLock(root, async () => {
+    blocked = await main(['maintainer', 'sync'])
+  })
+  expect(blocked).toBe(1)
+  expect(lastError()).toMatch(
+    new RegExp(
+      `^Another maintainer command holds \\.intent/maintainer\\.lock \\(pid ${process.pid}, started \\d{4}-\\d{2}-\\d{2}T[\\d:.]+Z\\)\\.`,
+    ),
+  )
+})
+
+it('refuses to retire a skill that an unsynced SKILL.md requires', async () => {
+  expect(await main(['maintainer', 'setup'])).toBe(0)
+  expect(await addRootSkill('guide')).toBe(0)
+  expect(await addRootSkill('other')).toBe(0)
+  write(
+    'skills/other/SKILL.md',
+    '---\nname: other\ndescription: Use other.\nsources: [package.json]\nrequires: [guide]\n---\nRead guide first.\n',
+  )
+  expect(await main(['maintainer', 'remove', 'guide'])).toBe(1)
+  expect(lastError()).toContain('Skill guide is required by other.')
+  expect(
+    parse(read('skills/_artifacts/skill_tree.yaml')).skills[0].status,
+  ).toBeUndefined()
+})
+
+it('reports a defective skill as a problem and still reports the others', async () => {
+  write('nested/package.json', '{"name":"nested"}\n')
+  expect(await main(['maintainer', 'setup'])).toBe(0)
+  for (const name of ['alpha', 'beta', 'gamma'])
+    expect(await addRootSkill(name)).toBe(0)
+  write('skills/alpha/SKILL.md', '---\nname: alpha\n---\nGuidance.\n')
+  write(
+    'skills/gamma/SKILL.md',
+    '---\nname: gamma\ndescription: Use gamma.\nsources: 5\n---\nGuidance.\n',
+  )
+  write(
+    'nested/skills/delta/SKILL.md',
+    '---\nname: delta\ndescription: Use delta.\n---\nGuidance.\n',
+  )
+  const tree = parse(read('skills/_artifacts/skill_tree.yaml'))
+  tree.skills.push({
+    name: 'delta',
+    slug: 'delta',
+    domain: 'state',
+    path: 'nested/skills/delta/SKILL.md',
+  })
+  write('skills/_artifacts/skill_tree.yaml', stringify(tree))
+  vi.mocked(console.log).mockClear()
+  expect(await main(['maintainer', 'status', '--json'])).toBe(0)
+  const status = JSON.parse(String(vi.mocked(console.log).mock.calls[0]![0]))
+  expect(status.problems).toEqual(
+    expect.arrayContaining([
+      'Invalid skill frontmatter: skills/alpha/SKILL.md',
+      'gamma sources must be an array of non-empty strings.',
+      'Skill ownership differs from its tree entry: nested/skills/delta/SKILL.md',
+      'beta: skill still needs authoring.',
+    ]),
+  )
+  expect(status.skills).toContain('skills/beta/SKILL.md')
+})
+
+it('asks for setup when skill_spec.md is missing', async () => {
+  expect(await main(['maintainer', 'setup'])).toBe(0)
+  rmSync(join(root, 'skills/_artifacts/skill_spec.md'))
+  for (const action of ['sync', 'status']) {
+    expect(await main(['maintainer', action])).toBe(1)
+    expect(lastError()).toBe(
+      'Missing skill_spec.md. Run intent maintainer setup.',
+    )
+  }
+})
+
+it('names the owning package in a problem line', async () => {
+  write('pnpm-workspace.yaml', 'packages:\n  - packages/*\n')
+  write('packages/core/package.json', '{"name":"@library/core"}\n')
+  write('packages/react/package.json', '{"name":"@library/react"}\n')
+  expect(await main(['maintainer', 'setup', '--distribution', 'none'])).toBe(0)
+  expect(await addPackageSkill('packages/core', 'setup')).toBe(0)
+  expect(await addPackageSkill('packages/react', 'setup')).toBe(0)
+  rmSync(join(root, 'packages/react/skills/setup'), { recursive: true })
+  vi.mocked(console.log).mockClear()
+  expect(await main(['maintainer', 'status'])).toBe(0)
+  const status = vi.mocked(console.log).mock.calls.flat().join('\n')
+  expect(status).toContain('packages/core:setup: skill still needs authoring.')
+  expect(status).toContain(
+    'Missing skill: skills/setup/SKILL.md in packages/react',
+  )
 })

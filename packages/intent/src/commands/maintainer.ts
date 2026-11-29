@@ -215,6 +215,20 @@ export interface MaintainerCommandOptions extends DistributionOptions {
   githubSummary?: boolean
 }
 
+const repeatableOptions: ReadonlyArray<string> = [
+  'source',
+  'requires',
+  'task',
+  'skill',
+]
+
+// Shell completion appends a slash and people type `./`; both spellings name
+// the same repository-relative directory. Only one of each is removed, so
+// `packages/b//` stays an unsafe path.
+function directoryOption(value: string): string {
+  return value.replace(/(.)\/$/, '$1').replace(/^\.\/(?=.)/, '')
+}
+
 // An explicit --package is repository-relative. Without one, a command run from
 // inside a workspace member registers the skill with that member instead of
 // silently placing it at the repository root.
@@ -304,7 +318,20 @@ export async function runMaintainerCommand(
     runReviewCommand(undefined, options)
     return
   }
-  const project = resolveMaintainerProject(process.cwd(), options.artifacts)
+  // The parser collects a repeated flag into an array, which the code below
+  // would read as one string.
+  for (const [key, value] of Object.entries(options)) {
+    if (key === '--' || repeatableOptions.includes(key)) continue
+    if (Array.isArray(value))
+      fail(`--${kebab(key)} takes one value, but it was given more than once.`)
+  }
+  const artifacts =
+    options.artifacts === undefined
+      ? undefined
+      : directoryOption(options.artifacts)
+  const explicitPackage =
+    options.package === undefined ? undefined : directoryOption(options.package)
+  const project = resolveMaintainerProject(process.cwd(), artifacts)
   if (['setup', 'add', 'remove', 'sync'].includes(action)) {
     await withMaintainerLock(project.root, () => {
       if (action === 'setup') {
@@ -389,7 +416,7 @@ export async function runMaintainerCommand(
             : 'Repository distribution: none (default). To also offer selected skills from the repository, run maintainer setup --distribution repo --skill <name> after authoring.',
         )
       } else if (action === 'add') {
-        const owner = inferOwningPackage(project.root, options.package)
+        const owner = inferOwningPackage(project.root, explicitPackage)
         const added = addSkill(project, name, { ...options, package: owner })
         console.log(`Registered ${added.path}.`)
         console.log(`Updated: ${added.files.join(', ')}`)
@@ -397,7 +424,7 @@ export async function runMaintainerCommand(
           `Next: author the guidance with intent meta generate-skill, record its developer tasks in ${project.artifacts}/domain_map.yaml, then run intent maintainer sync, intent maintainer review, and intent maintainer check.`,
         )
       } else if (action === 'remove') {
-        const retired = retireSkill(project, name, options.package)
+        const retired = retireSkill(project, name, explicitPackage)
         console.log(`Retired ${name}.`)
         console.log(`Updated: ${retired.files.join(', ')}`)
         console.log(
