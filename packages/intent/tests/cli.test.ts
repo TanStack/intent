@@ -3861,6 +3861,21 @@ describe('cli commands', () => {
     )
   })
 
+  it('fails cleanly for deno.jsonc projects without node_modules', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-deno-jsonc-'))
+    tempDirs.push(root)
+    writeJson(join(root, 'package.json'), { name: 'app', private: true })
+    writeFileSync(join(root, 'deno.jsonc'), '{"nodeModulesDir":"none"}\n')
+    process.chdir(root)
+
+    const exitCode = await main(['list'])
+
+    expect(exitCode).toBe(1)
+    expect(errorSpy).toHaveBeenCalledWith(
+      'Deno without node_modules is not yet supported. Add `"nodeModulesDir": "auto"` to your deno.jsonc to use intent.',
+    )
+  })
+
   it('checks workspace packages for staleness from the monorepo root', async () => {
     const root = mkdtempSync(join(realTmpdir, 'intent-cli-stale-mono-'))
     tempDirs.push(root)

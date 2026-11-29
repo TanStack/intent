@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
 import { detectIntentAudience } from '../shared/environment.js'
+import { resolveRealRoot } from '../shared/fs-identity.js'
 import { errorMessage } from '../shared/guards.js'
 import { isWithinOrEqual } from '../shared/paths.js'
 import { ResolveSkillUseError, resolveSkillUse } from '../skills/resolver.js'
@@ -76,7 +77,8 @@ function toScanScope(options: IntentCoreOptions): ScanScope {
 }
 
 function resolveCoreCwd(options: IntentCoreOptions): string {
-  return resolve(process.cwd(), options.cwd ?? process.cwd())
+  const requestedCwd = resolve(process.cwd(), options.cwd ?? process.cwd())
+  return resolveRealRoot(requestedCwd)
 }
 
 export function listIntentSkills(
