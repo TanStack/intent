@@ -1,7 +1,8 @@
 import { basename, dirname } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { parseDocument } from 'yaml'
+import { isMap, isNode, isScalar, parseDocument } from 'yaml'
 import { errorMessage, isRecord } from '../shared/guards.js'
+import type { Pair } from 'yaml'
 import type { FileChange } from '../maintainer/files.js'
 
 export const agentSkillNamePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -11,6 +12,36 @@ const metadataKeys = [
   'library_version',
   'framework',
 ] as const
+
+function fieldPair(map: unknown, key: string): Pair | undefined {
+  if (!isMap(map)) return undefined
+  return map.items.find((pair) => isScalar(pair.key) && pair.key.value === key)
+}
+
+function joinComments(
+  kept: string | null | undefined,
+  removed: string | null | undefined,
+): string | null | undefined {
+  return kept && removed ? `${kept}\n${removed}` : (kept ?? removed)
+}
+
+// A comment line above a field belongs to its key node; a comment between the
+// key and the value, or at the end of the line, belongs to its value node.
+// All of them stay with the field that remains.
+function keepComments(kept: Pair, removed: Pair): void {
+  if (isNode(kept.key) && isNode(removed.key))
+    kept.key.commentBefore = joinComments(
+      kept.key.commentBefore,
+      removed.key.commentBefore,
+    )
+  if (isNode(kept.value) && isNode(removed.value)) {
+    kept.value.commentBefore = joinComments(
+      kept.value.commentBefore,
+      removed.value.commentBefore,
+    )
+    kept.value.comment = joinComments(kept.value.comment, removed.value.comment)
+  }
+}
 
 export function planFrontmatterRepair(path: string, source: string) {
   const changes: Array<string> = []
@@ -76,15 +107,25 @@ export function planFrontmatterRepair(path: string, source: string) {
       const expectedMetadata = { ...metadata }
       for (const key of metadataKeys) {
         if (typeof fm[key] !== 'string') continue
-        if (document.hasIn(['metadata', key])) {
+        const field = fieldPair(document.contents, key)
+        if (!field) throw new Error(`Cannot locate top-level "${key}"`)
+        document.delete(key)
+        const duplicate = fieldPair(document.get('metadata', true), key)
+        if (duplicate) {
+          keepComments(duplicate, field)
           changes.push(
             `remove duplicate top-level "${key}"; metadata.${key} has the same value`,
           )
         } else {
-          document.setIn(['metadata', key], document.get(key, true))
+          // The whole entry moves, so its key and value nodes take the
+          // comments that describe the field with them.
+          if (!document.has('metadata')) {
+            const emptyMetadata = document.createNode({})
+            document.set('metadata', emptyMetadata)
+          }
+          document.addIn(['metadata'], field)
           changes.push(`move top-level "${key}" under metadata.${key}`)
         }
-        document.delete(key)
         expectedMetadata[key] = fm[key]
         expected.metadata = expectedMetadata
         delete expected[key]
@@ -95,7 +136,14 @@ export function planFrontmatterRepair(path: string, source: string) {
     const parsed = parseDocument(next)
     if (parsed.errors.length || !isDeepStrictEqual(parsed.toJS(), expected))
       throw new Error('Unexpected frontmatter change')
-  } catch {
+  } catch (error) {
+    // The yaml package signals an edit it cannot make, such as one through an
+    // alias, with a plain Error or a ReferenceError. Any other error is a
+    // defect in this code and must not read as a repair problem.
+    const cannotPreserve =
+      error instanceof ReferenceError ||
+      (error instanceof Error && error.constructor === Error)
+    if (!cannotPreserve) throw error
     return {
       fields: fm,
       changes: [],

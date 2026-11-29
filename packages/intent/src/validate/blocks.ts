@@ -144,22 +144,38 @@ type NativeDiagnostic = Awaited<
 function loadTypeScript(root: string): typeof TS | null {
   for (const from of [join(root, 'package.json'), import.meta.url]) {
     const load = createRequire(from)
-    let ts: typeof TS
-    try {
-      ts = load('typescript') as typeof TS
-    } catch {
-      continue
-    }
+    const ts = loadInstalled(load, 'typescript')
+    if (!ts) continue
     if (hasCompilerApi(ts)) return ts
     // TypeScript 7 exports no compiler API. Its documented side-by-side
     // package keeps the TypeScript 6 API installed next to it.
-    try {
-      return load('@typescript/typescript6') as typeof TS
-    } catch {
-      return ts
-    }
+    return loadInstalled(load, '@typescript/typescript6') ?? ts
   }
   return null
+}
+
+// Null when the package cannot be resolved from here. A package that resolves
+// and then fails to load is a broken install, which must not read as absent.
+function loadInstalled(load: NodeJS.Require, name: string): typeof TS | null {
+  let entry: string
+  try {
+    entry = load.resolve(name)
+  } catch (error) {
+    const notInstalled =
+      error instanceof Error &&
+      'code' in error &&
+      error.code === 'MODULE_NOT_FOUND'
+    if (notInstalled) return null
+    throw error
+  }
+  try {
+    return load(entry) as typeof TS
+  } catch (error) {
+    throw new Error(
+      `Cannot load ${name} from ${entry}: ${errorMessage(error)}`,
+      { cause: error },
+    )
+  }
 }
 
 // A version check is not enough: TypeScript 7 passes the 5.0 minimum but its
@@ -538,7 +554,8 @@ function declaredEntry(manifest: Record<string, unknown>): string | undefined {
 
 // The file that declares the library's public types. A declared entry that
 // Git tracks is hand-written and used as-is; a missing or ignored one is
-// build output, so the matching source file stands in for it.
+// build output, so the matching source file stands in for it. When Git cannot
+// answer, a declared entry that exists is used as-is.
 function libraryEntry(
   packageDir: string,
   manifest: Record<string, unknown>,
@@ -547,7 +564,7 @@ function libraryEntry(
   const candidates: Array<string> = []
   if (declared) {
     const path = resolve(packageDir, declared)
-    if (existsSync(path) && isTracked(packageDir, path)) return path
+    if (existsSync(path) && !isUntracked(packageDir, path)) return path
     const name = declared
       .split('/')
       .at(-1)!
@@ -588,13 +605,14 @@ function libraryEntry(
 
 // Every workspace package mapped to its own entry, so an example that imports
 // a sibling package (an adapter, a framework binding) is checked against it
-// instead of silently resolving to nothing.
+// instead of silently resolving to nothing. The workspace is the one that
+// owns the package, whatever directory the command runs from.
 function workspacePaths(
-  root: string,
+  packageDir: string,
   fsCache: IntentFsCache,
 ): Record<string, Array<string>> {
-  const context = resolveProjectContext({ cwd: root })
-  const workspaceRoot = context.workspaceRoot ?? root
+  const context = resolveProjectContext({ cwd: packageDir })
+  const workspaceRoot = context.workspaceRoot ?? packageDir
   const paths: Record<string, Array<string>> = {}
   for (const dir of resolveWorkspacePackages(
     workspaceRoot,
@@ -614,16 +632,20 @@ function workspacePaths(
   return paths
 }
 
-function isTracked(packageDir: string, path: string): boolean {
+// True only when Git answers that it does not track the path. Without Git, or
+// outside a checkout, there is no answer: that failure must not turn a
+// hand-written entry into build output.
+function isUntracked(packageDir: string, path: string): boolean {
   try {
     execFileSync(
       'git',
       ['-c', 'core.fsmonitor=false', 'ls-files', '--error-unmatch', '--', path],
       { cwd: packageDir, stdio: 'ignore' },
     )
-    return true
-  } catch {
     return false
+  } catch (error) {
+    // `git ls-files --error-unmatch` exits with 1 for a path it does not track.
+    return error instanceof Error && 'status' in error && error.status === 1
   }
 }
 
@@ -636,16 +658,19 @@ export interface SkillBlockCache {
   sourceFiles?: Map<string, TS.SourceFile>
 }
 
+interface SkillBlockCheckOptions {
+  root: string
+  packageDir: string
+  // Without a library name only the links are checked.
+  library?: string
+  skills: Array<{ file: string; content: string }>
+  references?: Array<{ file: string; content: string }>
+  cache?: SkillBlockCache
+  fsCache?: IntentFsCache
+}
+
 export async function checkSkillBlocks(
-  options: {
-    root: string
-    packageDir: string
-    library: string
-    skills: Array<{ file: string; content: string }>
-    references?: Array<{ file: string; content: string }>
-    cache?: SkillBlockCache
-    fsCache?: IntentFsCache
-  },
+  options: SkillBlockCheckOptions,
   ts?: typeof TS | null,
 ): Promise<SkillBlockCheck> {
   const {
@@ -674,15 +699,23 @@ export async function checkSkillBlocks(
     skipped,
   })
   if (blocks.length === 0) return result()
-  // Prose and link validation do not need the TypeScript runtime.
-  if (ts === undefined) ts = loadTypeScript(root)
+  if (!library)
+    return result(
+      'no library name is known: set "name" in package.json or metadata.library in the skill',
+    )
+  // Prose and link validation do not need the TypeScript runtime. TypeScript
+  // and sibling packages resolve from the package that owns the skills, so the
+  // result does not depend on the directory the command runs from.
+  if (ts === undefined) ts = loadTypeScript(packageDir)
   if (!ts) return result('TypeScript is not installed in this repository')
   if (Number(ts.versionMajorMinor.split('.')[0]) < 5)
     return result(
       `TypeScript ${ts.version} is installed; 5.0 or newer is required`,
     )
   // TypeScript 7 without @typescript/typescript6 beside it.
-  const native = hasCompilerApi(ts) ? null : await loadNativeTypeScript(root)
+  const native = hasCompilerApi(ts)
+    ? null
+    : await loadNativeTypeScript(packageDir)
   if (!hasCompilerApi(ts) && !native)
     return result(
       `TypeScript ${ts.version} has no compiler API that Intent can use; install @typescript/typescript6 beside it`,
@@ -703,7 +736,7 @@ export async function checkSkillBlocks(
   const compilerOptions = {
     ...exampleCompilerOptions,
     paths: {
-      ...(cache.workspacePaths ??= workspacePaths(root, fsCache)),
+      ...(cache.workspacePaths ??= workspacePaths(packageDir, fsCache)),
       // A skill documenting another package (metadata.library) resolves that
       // package through the workspace or node_modules, not this package's entry.
       ...(ownsLibrary

@@ -2503,7 +2503,7 @@ describe('cli commands', () => {
 
     expect(exitCode).toBe(0)
     expect(logSpy).toHaveBeenCalledWith(
-      '✅ Validated 1 skill files — all passed',
+      '✅ Validated 1 skill file — all passed',
     )
   })
 
@@ -2522,7 +2522,7 @@ describe('cli commands', () => {
     const output = logSpy.mock.calls.flat().join('\n')
 
     expect(exitCode).toBe(0)
-    expect(output).toContain('✅ Validated 1 skill files — all passed')
+    expect(output).toContain('✅ Validated 1 skill file — all passed')
     expect(output).not.toContain('Agent Skills spec warning')
   })
 
@@ -2592,7 +2592,7 @@ describe('cli commands', () => {
     const output = logSpy.mock.calls.flat().join('\n')
 
     expect(exitCode).toBe(0)
-    expect(output).toContain('✅ Validated 1 skill files — all passed')
+    expect(output).toContain('✅ Validated 1 skill file — all passed')
   })
 
   it('fixes mechanical frontmatter migrations and validates the result', async () => {
@@ -2623,8 +2623,8 @@ describe('cli commands', () => {
     const fixed = readFileSync(skillPath, 'utf8')
 
     expect(exitCode).toBe(0)
-    expect(output).toContain('✅ Fixed 1 skill files')
-    expect(output).toContain('✅ Validated 1 skill files — all passed')
+    expect(output).toContain('✅ Fixed 1 skill file')
+    expect(output).toContain('✅ Validated 1 skill file — all passed')
     expect(fixed).toContain('name: setup')
     expect(fixed).toContain('metadata:\n  type: core\n  library: core')
     expect(fixed).not.toContain('\ntype: core')
@@ -2859,9 +2859,9 @@ describe('cli commands', () => {
 
     expect(exitCode).toBe(0)
     expect(output).toContain(
-      '✅ Set library_version to "2.5.0" on 1 skill files',
+      '✅ Set library_version to "2.5.0" on 1 skill file',
     )
-    expect(output).toContain('✅ Validated 1 skill files — all passed')
+    expect(output).toContain('✅ Validated 1 skill file — all passed')
     expect(fixed).toContain('library_version: 2.5.0')
     expect(fixed).not.toContain('library_version: 1.0.0')
     expect(fixed).toContain('\nSkill content here.\n')
@@ -3140,7 +3140,7 @@ describe('cli commands', () => {
     const output = logSpy.mock.calls.flat().join('\n')
 
     expect(exitCode).toBe(0)
-    expect(output).toContain('✅ Validated 1 skill files — all passed')
+    expect(output).toContain('✅ Validated 1 skill file — all passed')
     expect(output).not.toContain('non-spec top-level key')
   })
 
@@ -3298,7 +3298,7 @@ describe('cli commands', () => {
     const output = logSpy.mock.calls.flat().join('\n')
 
     expect(exitCode).toBe(0)
-    expect(output).toContain('✅ Validated 1 skill files — all passed')
+    expect(output).toContain('✅ Validated 1 skill file — all passed')
     expect(output).not.toContain('@tanstack/intent is not in devDependencies')
   })
 
@@ -3363,7 +3363,7 @@ describe('cli commands', () => {
     await runValidateCommand(undefined, {}, ['guidance', 'guidance/guides'])
 
     const lines: Array<string> = logSpy.mock.calls.flat().map(String)
-    expect(lines).toContain('✅ Validated 1 skill files — all passed')
+    expect(lines).toContain('✅ Validated 1 skill file — all passed')
     for (const message of [
       '@tanstack/intent is not in devDependencies',
       'Missing "tanstack-intent" in keywords array',
@@ -3492,7 +3492,7 @@ describe('cli commands', () => {
     const output = logSpy.mock.calls.flat().join('\n')
 
     expect(exitCode).toBe(0)
-    expect(output).toContain('✅ Validated 1 skill files — all passed')
+    expect(output).toContain('✅ Validated 1 skill file — all passed')
     expect(output).not.toContain('not-bad')
   })
 
@@ -3524,7 +3524,7 @@ describe('cli commands', () => {
     const output = logSpy.mock.calls.flat().join('\n')
 
     expect(exitCode).toBe(0)
-    expect(output).toContain('✅ Validated 1 skill files — all passed')
+    expect(output).toContain('✅ Validated 1 skill file — all passed')
     expect(output).not.toContain('@tanstack/intent is not in devDependencies')
     expect(output).not.toContain(
       '"!skills/_artifacts" is not in the "files" array',
@@ -3640,7 +3640,7 @@ describe('cli commands', () => {
 
     const retries = join('skills', 'core', 'references', 'retries.md')
     const linked = 'Read [retries](references/retries.md) before retrying.'
-    const passed = '✅ Validated 1 skill files — all passed'
+    const passed = '✅ Validated 1 skill file — all passed'
 
     it('rejects a reference file that begins with frontmatter', async () => {
       writeReferenceFixture({
@@ -3654,6 +3654,19 @@ describe('cli commands', () => {
       expect(errorSpy.mock.calls.flat().join('\n')).toContain(
         `${retries}: Reference files must be plain Markdown without YAML frontmatter`,
       )
+    })
+
+    it('accepts a reference file that opens with a Markdown rule and holds another one', async () => {
+      writeReferenceFixture({
+        body: linked,
+        references: {
+          'references/retries.md':
+            '---\n\n# Retries\n\nRetry twice.\n\n---\n\nThen stop.\n',
+        },
+      })
+
+      expect(await main(['validate'])).toBe(0)
+      expect(logSpy.mock.calls.flat().join('\n')).toContain(passed)
     })
 
     it('rejects a reference file that SKILL.md does not link to', async () => {
@@ -3915,6 +3928,304 @@ describe('cli commands', () => {
     expect(summary).toContain('Why this failed:')
     expect(summary).toContain(
       'name "wrong-name" does not match parent directory "db-core"',
+    )
+  })
+
+  it('writes a GitHub summary that says validation was skipped when no skills are found', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-validate-skipped-'))
+    tempDirs.push(root)
+    const summaryPath = join(root, 'summary.md')
+    process.chdir(root)
+    vi.stubEnv('GITHUB_STEP_SUMMARY', summaryPath)
+
+    expect(await main(['validate', '--github-summary'])).toBe(0)
+
+    const summary = readFileSync(summaryPath, 'utf8')
+    expect(summary).toContain('Skill validation skipped: no skills were found.')
+    expect(summary).not.toContain('Skill validation passed.')
+  })
+
+  it('accepts a SKILL.md of exactly 500 lines that ends with a newline', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-validate-lines-'))
+    tempDirs.push(root)
+    const skillPath = join(root, 'skills', 'db-core', 'SKILL.md')
+    mkdirSync(dirname(skillPath), { recursive: true })
+    const lines = [
+      '---',
+      'name: db-core',
+      'description: Core database concepts',
+      '---',
+      ...Array.from({ length: 496 }, (_, index) => `Line ${index + 1}`),
+    ]
+    writeFileSync(skillPath, `${lines.join('\n')}\n`)
+    process.chdir(root)
+
+    expect(await main(['validate'])).toBe(0)
+
+    writeFileSync(skillPath, `${[...lines, 'One line more'].join('\n')}\n`)
+    expect(await main(['validate'])).toBe(1)
+    expect(errorSpy.mock.calls.flat().join('\n')).toContain(
+      'Exceeds 500 line limit (501 lines)',
+    )
+  })
+
+  it('checks links and names the skipped code blocks when no package.json owns the skills', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-validate-nopkg-'))
+    tempDirs.push(root)
+    const skillPath = join(root, 'skills', 'db-core', 'SKILL.md')
+    mkdirSync(dirname(skillPath), { recursive: true })
+    writeFileSync(
+      skillPath,
+      '---\nname: db-core\ndescription: Core database concepts\n---\n\nSee [missing](missing.md).\n\n```ts\nconst count: string = 1\n```\n',
+    )
+    process.chdir(root)
+
+    expect(await main(['validate'])).toBe(1)
+
+    const output = errorSpy.mock.calls.flat().join('\n')
+    expect(output).toContain(
+      `${join('skills', 'db-core', 'SKILL.md')}:6: Link target not found: missing.md`,
+    )
+    expect(output).toContain(
+      'Skill code blocks were not typechecked: no package.json was found above skills',
+    )
+  })
+
+  it('checks links and names the skipped code blocks when no library name is known', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-validate-noname-'))
+    tempDirs.push(root)
+    writeJson(join(root, 'package.json'), {
+      devDependencies: { '@tanstack/intent': '^0.0.18' },
+      keywords: ['tanstack-intent'],
+    })
+    const skillPath = join(root, 'skills', 'db-core', 'SKILL.md')
+    mkdirSync(dirname(skillPath), { recursive: true })
+    const frontmatter =
+      '---\nname: db-core\ndescription: Core database concepts\n---\n\n'
+    const example = '```ts\nconst count: string = 1\n```\n'
+    writeFileSync(skillPath, `${frontmatter}${example}`)
+    process.chdir(root)
+
+    expect(await main(['validate'])).toBe(0)
+    expect(logSpy.mock.calls.flat().join('\n')).toContain(
+      'Skill code blocks were not typechecked: no library name is known',
+    )
+
+    writeFileSync(
+      skillPath,
+      `${frontmatter}See [missing](missing.md).\n\n${example}`,
+    )
+    expect(await main(['validate'])).toBe(1)
+    expect(errorSpy.mock.calls.flat().join('\n')).toContain(
+      'Link target not found: missing.md',
+    )
+  })
+
+  it.each(['./skills', 'skills/**/*'])(
+    'reads the "files" entry %s as publishing every skill',
+    async (entry) => {
+      const root = mkdtempSync(join(realTmpdir, 'intent-cli-validate-glob-'))
+      tempDirs.push(root)
+      writeJson(join(root, 'package.json'), {
+        name: '@acme/library',
+        devDependencies: { '@tanstack/intent': '^0.0.18' },
+        keywords: ['tanstack-intent'],
+        files: ['dist', entry],
+      })
+      writeSkillMd(join(root, 'skills', 'core'), {
+        name: 'core',
+        description: 'Core guidance',
+      })
+      process.chdir(root)
+
+      expect(await main(['validate'])).toBe(0)
+      expect(logSpy.mock.calls.flat().join('\n')).not.toContain(
+        'is not covered by the "files" array',
+      )
+    },
+  )
+
+  it('names the package.json of each workspace package in its packaging warnings', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-validate-named-'))
+    tempDirs.push(root)
+    writeJson(join(root, 'package.json'), {
+      private: true,
+      workspaces: ['packages/*'],
+    })
+    for (const name of ['alpha', 'beta']) {
+      writeJson(join(root, 'packages', name, 'package.json'), { name })
+      writeSkillMd(join(root, 'packages', name, 'skills', 'core'), {
+        name: 'core',
+        description: `${name} guidance`,
+      })
+    }
+    process.chdir(root)
+
+    expect(await main(['validate'])).toBe(0)
+
+    const lines: Array<string> = logSpy.mock.calls.flat().map(String)
+    for (const name of ['alpha', 'beta']) {
+      const manifest = join('packages', name, 'package.json')
+      expect(lines).toContain(
+        `  ⚠ ${manifest}: @tanstack/intent is not in devDependencies`,
+      )
+      expect(lines).toContain(
+        `  ⚠ ${manifest}: Missing "tanstack-intent" in keywords array`,
+      )
+    }
+  })
+
+  it('labels the warnings of a failed validation without calling all of them packaging warnings', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-validate-label-'))
+    tempDirs.push(root)
+    writeSkillMd(join(root, 'skills', 'db-core'), {
+      name: 'wrong-name',
+      description: 'Core database concepts',
+      license: 42,
+    })
+    process.chdir(root)
+
+    expect(await main(['validate'])).toBe(1)
+
+    const output = errorSpy.mock.calls.flat().join('\n')
+    expect(output).toContain(
+      `⚠ Warnings:\n  ${join('skills', 'db-core', 'SKILL.md')}: Agent Skills spec warning: license should be a non-empty string`,
+    )
+    expect(output).not.toContain('Packaging warnings')
+  })
+
+  it('fails when name or description is not a string', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-validate-types-'))
+    tempDirs.push(root)
+    for (const [directory, frontmatter] of [
+      ['flags', 'name: true\ndescription: 42'],
+      ['lists', 'name: lists\ndescription: [a, b]'],
+    ]) {
+      const skillPath = join(root, 'skills', directory!, 'SKILL.md')
+      mkdirSync(dirname(skillPath), { recursive: true })
+      writeFileSync(skillPath, `---\n${frontmatter}\n---\n\nSkill content.\n`)
+    }
+    process.chdir(root)
+
+    expect(await main(['validate'])).toBe(1)
+
+    const output = errorSpy.mock.calls.flat().join('\n')
+    expect(output).toContain(
+      `${join('skills', 'flags', 'SKILL.md')}: name must be a string`,
+    )
+    expect(output).toContain(
+      `${join('skills', 'flags', 'SKILL.md')}: description must be a string`,
+    )
+    expect(output).toContain(
+      `${join('skills', 'lists', 'SKILL.md')}: description must be a string`,
+    )
+  })
+
+  it('reports a "files" entry that is not a string and still checks the others', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-validate-entry-'))
+    tempDirs.push(root)
+    writeJson(join(root, 'package.json'), {
+      name: '@acme/library',
+      devDependencies: { '@tanstack/intent': '^0.0.18' },
+      keywords: ['tanstack-intent'],
+      files: ['dist', 1],
+    })
+    writeSkillMd(join(root, 'skills', 'core'), {
+      name: 'core',
+      description: 'Core guidance',
+    })
+    process.chdir(root)
+
+    expect(await main(['validate'])).toBe(0)
+
+    const output = logSpy.mock.calls.flat().join('\n')
+    expect(output).toContain('package.json: "files" entry 1 is not a string')
+    expect(output).toContain(
+      '"skills/core" is not covered by the "files" array',
+    )
+  })
+
+  it('reports devDependencies that is not an object', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-validate-devdeps-'))
+    tempDirs.push(root)
+    writeJson(join(root, 'package.json'), {
+      name: '@acme/library',
+      devDependencies: 'x',
+      keywords: ['tanstack-intent'],
+    })
+    writeSkillMd(join(root, 'skills', 'core'), {
+      name: 'core',
+      description: 'Core guidance',
+    })
+    process.chdir(root)
+
+    expect(await main(['validate'])).toBe(0)
+
+    const output = logSpy.mock.calls.flat().join('\n')
+    expect(output).toContain(
+      'package.json: "devDependencies" must be an object',
+    )
+    expect(output).not.toContain('@tanstack/intent is not in devDependencies')
+  })
+
+  it('accepts prefixed domain map and skill tree artifacts', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-validate-prefix-'))
+    tempDirs.push(root)
+    writeJson(join(root, 'package.json'), {
+      name: '@acme/library',
+      devDependencies: { '@tanstack/intent': '^0.0.18' },
+      keywords: ['tanstack-intent'],
+      files: ['skills', '!skills/_artifacts'],
+    })
+    writeSkillMd(join(root, 'skills', 'core'), {
+      name: 'core',
+      description: 'Core guidance',
+    })
+    const artifacts = join(root, 'skills', '_artifacts')
+    mkdirSync(artifacts)
+    writeFileSync(join(artifacts, 'start_domain_map.yaml'), 'skills: []\n')
+    writeFileSync(join(artifacts, 'skill_spec.md'), '# Spec\n')
+    writeFileSync(join(artifacts, 'start_skill_tree.yaml'), 'skills: []\n')
+    process.chdir(root)
+
+    expect(await main(['validate'])).toBe(0)
+
+    writeFileSync(join(artifacts, 'start_skill_tree.yaml'), '')
+    expect(await main(['validate'])).toBe(1)
+    expect(errorSpy.mock.calls.flat().join('\n')).toContain(
+      `${join('skills', '_artifacts', 'start_skill_tree.yaml')}: Artifact file is empty`,
+    )
+  })
+
+  it('keeps a long description on one line when setting the version', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-set-version-long-'))
+    tempDirs.push(root)
+    const description =
+      'Use when the client needs a long activation sentence that runs well past the default eighty-column YAML fold width.'
+    const skillPath = join(root, 'skills', 'db-core', 'SKILL.md')
+    mkdirSync(dirname(skillPath), { recursive: true })
+    writeFileSync(
+      skillPath,
+      `---\nname: db-core\ndescription: ${description}\n---\n\nSkill content here.\n`,
+    )
+    process.chdir(root)
+
+    expect(await main(['validate', '--set-version', '2.0.0'])).toBe(0)
+
+    expect(readFileSync(skillPath, 'utf8')).toBe(
+      `---\nname: db-core\ndescription: ${description}\nmetadata:\n  library_version: 2.0.0\n---\n\nSkill content here.\n`,
+    )
+  })
+
+  it('names the directory that holds no SKILL.md files', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-validate-empty-'))
+    tempDirs.push(root)
+    mkdirSync(join(root, 'empty'))
+    process.chdir(root)
+
+    expect(await main(['validate', 'empty'])).toBe(1)
+    expect(errorSpy).toHaveBeenCalledWith(
+      `No SKILL.md files found in ${join(root, 'empty')}`,
     )
   })
 

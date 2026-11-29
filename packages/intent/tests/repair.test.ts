@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { parse } from 'yaml'
+import { Document, parse } from 'yaml'
 import { main } from '../src/cli.js'
 import { planExampleRepairs } from '../src/validate/blocks.js'
 
@@ -84,6 +84,48 @@ it('keeps long frontmatter values on one line when repairing', async () => {
     description,
     metadata: { library: '@acme/client' },
   })
+})
+
+it('keeps a comment line with its field when the field moves under metadata', async () => {
+  write(
+    'skills/client/SKILL.md',
+    '---\nname: client\ndescription: Use the client.\n# Which library this skill documents\nlibrary: "@acme/client"\n---\nBody\n',
+  )
+
+  expect(await main(['repair', '--write', '--json'])).toBe(0)
+
+  expect(readFileSync(join(root, 'skills/client/SKILL.md'), 'utf8')).toBe(
+    '---\nname: client\ndescription: Use the client.\nmetadata:\n  # Which library this skill documents\n  library: "@acme/client"\n---\nBody\n',
+  )
+})
+
+it('keeps the comments of a duplicate top-level field that repair removes', async () => {
+  write(
+    'skills/client/SKILL.md',
+    '---\nname: client\ndescription: Use the client.\n# Which library this skill documents\nlibrary: core # the published name\nmetadata:\n  library: core\n---\nBody\n',
+  )
+
+  expect(await main(['repair', '--write', '--json'])).toBe(0)
+
+  expect(readFileSync(join(root, 'skills/client/SKILL.md'), 'utf8')).toBe(
+    '---\nname: client\ndescription: Use the client.\nmetadata:\n  # Which library this skill documents\n  library: core # the published name\n---\nBody\n',
+  )
+})
+
+it('lets an unexpected error surface instead of reporting it as an alias problem', async () => {
+  write(
+    'skills/client/SKILL.md',
+    '---\nname: client\ndescription: Use the client.\nlibrary: core\n---\nBody\n',
+  )
+  // No frontmatter makes the repair code itself fail, so the YAML serializer
+  // stands in for a defect.
+  vi.spyOn(Document.prototype, 'toString').mockImplementation(() => {
+    throw new TypeError('defect in repair')
+  })
+
+  expect(await main(['repair', '--json'])).toBe(1)
+
+  expect(console.error).toHaveBeenCalledWith('defect in repair')
 })
 
 it('plans by default, refuses conflicts, and leaves unrelated safe migrations available', async () => {
