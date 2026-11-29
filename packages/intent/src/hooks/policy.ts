@@ -9,8 +9,11 @@ export const EDIT_TOOLS_BY_AGENT: Record<HookAgent, ReadonlySet<string>> = {
 export const GATE_DENY_REASON =
   'Blocked: check TanStack guidance before editing. If a listed skill matches, load it, then retry the edit.'
 
+// The `m` flag lets a command start on any line, and environment assignments
+// may come before the runner. `list` and `load` must be whole words, and
+// options before the skill of a load are skipped.
 export const INTENT_INVOCATION_PATTERN =
-  /(?:^|&&|\|\||;|\|)\s*((?:bunx\s+--no-install\s+--package\s+@tanstack\/intent\s+intent)|(?:npm\s+exec\s+--no\s+--\s+intent)|(?:yarn\s+exec\s+intent)|(?:bunx\s+@tanstack\/intent(?:@latest)?)|(?:pnpm\s+exec\s+intent)|(?:pnpm\s+dlx\s+@tanstack\/intent(?:@latest)?)|(?:npx\s+@tanstack\/intent(?:@latest)?)|(?:yarn\s+dlx\s+@tanstack\/intent(?:@latest)?)|(?:(?:[^\s|;&]*[\\/])?intent))\s+(list|load)(?:\s+([^\s|;&]+))?/i
+  /(?:^|&&|\|\||;|\|)\s*(?:[A-Za-z_]\w*=[^\s|;&]*\s+)*((?:bunx\s+--no-install\s+--package\s+@tanstack\/intent\s+intent)|(?:npm\s+exec\s+--no\s+--\s+intent)|(?:yarn\s+exec\s+intent)|(?:bunx\s+@tanstack\/intent(?:@latest)?)|(?:pnpm\s+exec\s+intent)|(?:pnpm\s+dlx\s+@tanstack\/intent(?:@latest)?)|(?:npx\s+@tanstack\/intent(?:@latest)?)|(?:yarn\s+dlx\s+@tanstack\/intent(?:@latest)?)|(?:(?:[^\s|;&]*[\\/])?intent))\s+(list|load)(?![\w-])(?:\s+-[^\s|;&]*)*(?:\s+([^\s|;&]+))?/im
 
 export function parseIntentInvocation(
   command: unknown,

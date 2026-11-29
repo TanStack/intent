@@ -63,13 +63,21 @@ export function buildHookRunnerScript(
 ): string {
   const editTools = [...EDIT_TOOLS_BY_AGENT[agent]].sort()
 
-  return `#!/usr/bin/env node
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+  return `import {
+  accessSync,
+  appendFileSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
 import { createHash } from 'node:crypto'
-import { performance } from 'node:perf_hooks'
 
 const AGENT = ${JSON.stringify(agent)}
 const CATALOG_COMMAND = ${JSON.stringify(catalogCommand)}
@@ -77,28 +85,33 @@ const LOAD_COMMAND = ${JSON.stringify(loadCommand)}
 const EDIT_TOOLS = new Set(${JSON.stringify(editTools)})
 const GATE_DENY_REASON = ${JSON.stringify(GATE_DENY_REASON)}
 const INTENT_INVOCATION_PATTERN = ${INTENT_INVOCATION_PATTERN}
+const STATE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 
+// No process.exit() after this: it would end the process before a catalog
+// larger than the pipe buffer has reached the agent.
 try {
   await main()
-} catch {
+} catch (error) {
+  // Without output the agent goes on, so a failing hook never blocks it.
+  console.error(\`[intent-\${AGENT}-gate] Intent hook error; nothing was blocked: \${error}\`)
 }
-
-process.exit(0)
 
 async function main() {
   const event = readEventFromStdin()
+  const stateFile = stateFileForEvent(event)
 
   if (isSessionStartEvent(event)) {
-    const stateFile = stateFileForEvent(event)
     const additionalContext = await createSessionCatalogContext(rootForEvent(event))
-    appendObservation(stateFile, { action: 'list', raw: CATALOG_COMMAND })
     if (additionalContext) {
       process.stdout.write(JSON.stringify(sessionStartOutput(additionalContext)))
     }
+    // The state steps throw when the state directory cannot be used, so they
+    // run after the catalog is written.
+    appendObservation(stateFile, { action: 'list', raw: CATALOG_COMMAND })
+    removeExpiredStateFiles(dirname(stateFile))
     return
   }
 
-  const stateFile = stateFileForEvent(event)
   const observation = observationFromEvent(event)
 
   if (observation) {
@@ -106,9 +119,13 @@ async function main() {
   }
 
   const toolName = event?.tool_name ?? event?.toolName
-  if (typeof toolName === 'string' && EDIT_TOOLS.has(toolName) && !hasIntentCheck(stateFile)) {
-    process.stdout.write(JSON.stringify(denyOutput()))
-  }
+  if (typeof toolName !== 'string' || !EDIT_TOOLS.has(toolName)) return
+  if (hasIntentCheck(stateFile)) return
+
+  // Deny only when a check could have been recorded. With state that cannot
+  // be written a denial would hold for the whole session, so this throws.
+  assertStateDirWritable(dirname(stateFile))
+  process.stdout.write(JSON.stringify(denyOutput()))
 }
 
 function readEventFromStdin() {
@@ -129,24 +146,22 @@ function rootForEvent(event) {
 
 async function createSessionCatalogContext(root) {
   try {
-    const start = performance.now()
     const localCli = resolveLocalIntentCli(root)
     const result = readIntentList(root, localCli)
-    const durationMs = performance.now() - start
-    console.error(
-      \`[intent-\${AGENT}-session-catalog] listIntentSkills found \${result.skills.length} skills from \${result.packages.length} packages in \${formatDuration(durationMs)} (packageJsonReadCount=\${result.debug?.scan.packageJsonReadCount ?? 'unknown'})\`,
-    )
-    return formatSessionCatalog(result, loadCommandForLocalCli(root, localCli))
-  } catch {
+    const loadCommand = loadCommandForLocalCli(root, localCli)
+    return formatSessionCatalog(result, loadCommand)
+  } catch (error) {
+    console.error(\`[intent-\${AGENT}-gate] No Intent skill catalog for this session: \${error}\`)
     return ''
   }
 }
 
-// The package-manager runner in CATALOG_COMMAND (npx, pnpm dlx, ...) resolves
-// @tanstack/intent@latest against the registry on every run, which costs one
-// to four seconds per session start. When the project has the package
-// installed, run its CLI directly with this Node binary instead. Returns the
-// CLI path and the node_modules directory it was found in, or null.
+// When the project has the package installed, run its CLI with this Node
+// binary instead of CATALOG_COMMAND. That skips the package-manager runner:
+// about 125 ms for npm exec and 175 ms for yarn exec per session start
+// (measured on macOS with Node 26), and Yarn 1 takes --json for itself, so its
+// runner prints no JSON. Returns the CLI path and the node_modules directory
+// it was found in, or null.
 function resolveLocalIntentCli(root) {
   let dir = root
   let prev
@@ -172,8 +187,8 @@ function resolveLocalIntentCli(root) {
 }
 
 // The load command shown to the agent. When the catalog came from a local
-// install that also has a bin shim, suggest that shim (same installation, no
-// registry lookup); otherwise suggest the package-manager runner.
+// install that also has a bin shim, suggest that shim (the same installation);
+// otherwise suggest the package-manager runner.
 function loadCommandForLocalCli(root, localCli) {
   if (!localCli) return LOAD_COMMAND
   const bin = join(localCli.nodeModulesDir, '.bin', 'intent')
@@ -194,10 +209,6 @@ function readIntentList(root, localCli) {
     ? execFileSync(process.execPath, [localCli.cli, 'list', '--json', '--no-notices'], options)
     : execFileSync(CATALOG_COMMAND, { ...options, shell: true })
   return JSON.parse(output)
-}
-
-function formatDuration(durationMs) {
-  return \`\${durationMs.toFixed(1)}ms\`
 }
 
 function formatSessionCatalog(result, loadCommand) {
@@ -260,18 +271,22 @@ function sessionStartOutput(additionalContext) {
 }
 
 function stateFileForEvent(event) {
-  const sessionId = typeof event?.session_id === 'string' ? event.session_id : 'unknown'
-  const cwd = typeof event?.cwd === 'string' ? event.cwd : process.cwd()
-  const key = createHash('sha256').update(AGENT + '\\0' + cwd + '\\0' + sessionId).digest('hex')
-  return join(tmpdir(), 'tanstack-intent-hooks', key + '.jsonl')
+  const sessionId = event?.session_id ?? event?.sessionId
+  // A session keeps its record when it changes directory. The directory only
+  // separates the sessions of an agent that sends no session id.
+  const sessionScope = typeof sessionId === 'string' && sessionId ? sessionId : rootForEvent(event)
+  const key = createHash('sha256').update(AGENT + '\\0' + sessionScope).digest('hex')
+  // tmpdir() is /tmp for every user on Linux, and a directory that another
+  // user created there cannot be written.
+  const userId = process.getuid?.() ?? 'user'
+  return join(tmpdir(), 'tanstack-intent-hooks-' + userId, key + '.jsonl')
 }
 
 function parseIntentInvocation(command) {
   if (typeof command !== 'string') return undefined
   const match = command.match(INTENT_INVOCATION_PATTERN)
-  if (!match?.[1] || !match[2]) return undefined
+  if (!match) return undefined
   const action = match[2].toLowerCase()
-  if (action !== 'list' && action !== 'load') return undefined
   const skillUse = action === 'load' ? match[3] : undefined
   if (action === 'load' && !skillUse) return undefined
   return action === 'load' ? { action, skillUse } : { action }
@@ -302,30 +317,46 @@ function safeCommandFromString(value) {
 }
 
 function appendObservation(stateFile, observation) {
-  try {
-    mkdirSync(dirname(stateFile), { recursive: true })
-    appendFileSync(stateFile, JSON.stringify({ ts: new Date().toISOString(), ...observation }) + '\\n')
-  } catch {
+  ensureStateDir(dirname(stateFile))
+  const record = { ts: new Date().toISOString(), ...observation }
+  appendFileSync(stateFile, JSON.stringify(record) + '\\n')
+}
+
+function ensureStateDir(stateDir) {
+  // The records hold the commands the agent ran: only this user may read them.
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+}
+
+function assertStateDirWritable(stateDir) {
+  ensureStateDir(stateDir)
+  accessSync(stateDir, constants.W_OK)
+}
+
+function removeExpiredStateFiles(stateDir) {
+  const expiredBeforeMs = Date.now() - STATE_MAX_AGE_MS
+  for (const name of readdirSync(stateDir)) {
+    if (!name.endsWith('.jsonl')) continue
+    const stateFile = join(stateDir, name)
+    // Another session start can delete the same file between the two calls.
+    const modifiedMs = statSync(stateFile, { throwIfNoEntry: false })?.mtimeMs
+    if (modifiedMs === undefined || modifiedMs >= expiredBeforeMs) continue
+    rmSync(stateFile, { force: true })
   }
 }
 
 function hasIntentCheck(stateFile) {
   if (!existsSync(stateFile)) return false
-  try {
-    return readFileSync(stateFile, 'utf8')
-      .split('\\n')
-      .filter(Boolean)
-      .some((line) => {
-        try {
-          const action = JSON.parse(line).action
-          return action === 'list' || action === 'load'
-        } catch {
-          return false
-        }
-      })
-  } catch {
-    return false
-  }
+  return readFileSync(stateFile, 'utf8')
+    .split('\\n')
+    .filter(Boolean)
+    .some((line) => {
+      try {
+        const action = JSON.parse(line).action
+        return action === 'list' || action === 'load'
+      } catch {
+        return false
+      }
+    })
 }
 
 function denyOutput() {

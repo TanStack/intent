@@ -1,14 +1,19 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
+import { once } from 'node:events'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { dirname, join } from 'node:path'
+import { spawn, spawnSync } from 'node:child_process'
+import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it } from 'vitest'
 import { HOOK_AGENT_ADAPTERS } from '../src/hooks/adapters.js'
 import {
@@ -20,6 +25,17 @@ import { parseIntentInvocation } from '../src/hooks/policy.js'
 
 const CATALOG_COMMAND = 'pnpm exec intent list --json --no-notices'
 const LOAD_COMMAND = 'pnpm exec intent load <package>#<skill>'
+const ROUTER_LIST_RESULT = {
+  conflicts: [],
+  packages: [{ name: '@tanstack/router' }],
+  skills: [
+    {
+      description: 'Router routing guidance',
+      use: '@tanstack/router#routing',
+    },
+  ],
+  warnings: [],
+}
 const tempDirs: Array<string> = []
 
 afterEach(() => {
@@ -110,6 +126,12 @@ describe('hook installer', () => {
         'cd packages/app && ../../node_modules/.bin/intent load @tanstack/x#y',
         'node_modules\\.bin\\intent load @tanstack/x#y',
         'my-intent load @tanstack/x#y',
+        'cd packages/a\npnpm exec intent list',
+        'INTENT_AUDIENCE=agent pnpm exec intent list',
+        'pnpm exec intent listen',
+        '(cd packages/a && pnpm exec intent list)',
+        'intent load --help',
+        'intent load --json @tanstack/x#y',
         ['intent list'],
         undefined,
       ]
@@ -557,7 +579,7 @@ describe('hook installer', () => {
     expect(edit.stdout).toBe('')
   })
 
-  it('continues silently when session catalog loading fails', () => {
+  it('reports a failed session catalog on stderr and still allows edits', () => {
     const root = tempRoot('intent-hooks-session-catalog-missing-')
     const scriptPath = join(root, '.intent', 'hooks', 'intent-claude-gate.mjs')
     mkdirSync(join(root, '.intent', 'hooks'), { recursive: true })
@@ -579,6 +601,7 @@ describe('hook installer', () => {
 
     expect(result.status).toBe(0)
     expect(result.stdout).toBe('')
+    expect(result.stderr).toContain('missing.mjs')
 
     const edit = runHookScript(scriptPath, {
       cwd: root,
@@ -590,6 +613,241 @@ describe('hook installer', () => {
 
     expect(edit.status).toBe(0)
     expect(edit.stdout).toBe('')
+  })
+
+  it('emits the session catalog when the list output has no packages field', () => {
+    const root = tempRoot('intent-hooks-session-catalog-skills-only-')
+    const catalogCommand = writeFakeIntentListCommand(root, {
+      skills: ROUTER_LIST_RESULT.skills,
+    })
+    const scriptPath = join(root, 'intent-claude-gate.mjs')
+    writeFileSync(
+      scriptPath,
+      buildHookRunnerScript('claude', catalogCommand, LOAD_COMMAND),
+    )
+
+    const result = runHookScript(scriptPath, {
+      cwd: root,
+      hook_event_name: 'SessionStart',
+      session_id: 'session-a',
+      source: 'startup',
+    })
+
+    expect(result.status).toBe(0)
+    const context = JSON.parse(result.stdout).hookSpecificOutput
+      .additionalContext as string
+    expect(context).toContain(
+      '- @tanstack/router#routing: Router routing guidance',
+    )
+  })
+
+  it('emits a session catalog larger than the pipe buffer to a slow reader', async () => {
+    const root = tempRoot('intent-hooks-session-catalog-large-')
+    const description = 'Routing guidance. '.repeat(12)
+    const skills = Array.from({ length: 2_000 }, (_, index) => ({
+      description,
+      use: `@tanstack/router#skill-${index}`,
+    }))
+    const catalogCommand = writeFakeIntentListCommand(root, {
+      packages: [],
+      skills,
+    })
+    const scriptPath = join(root, 'intent-claude-gate.mjs')
+    writeFileSync(
+      scriptPath,
+      buildHookRunnerScript('claude', catalogCommand, LOAD_COMMAND),
+    )
+    const event = {
+      cwd: root,
+      hook_event_name: 'SessionStart',
+      session_id: 'session-a',
+      source: 'startup',
+    }
+
+    const child = spawn(process.execPath, [scriptPath], {
+      env: hookEnvironment(root),
+      stdio: ['pipe', 'pipe', 'ignore'],
+    })
+    const closed = once(child, 'close')
+    child.stdin.end(JSON.stringify(event))
+    let stdout = ''
+    child.stdout.setEncoding('utf8')
+    for await (const chunk of child.stdout) {
+      stdout += chunk
+      // A reader slower than the runner keeps the pipe full after the runner
+      // has handed over its output.
+      await delay(20)
+    }
+    const [status] = await closed
+
+    expect(status).toBe(0)
+    const context = JSON.parse(stdout).hookSpecificOutput
+      .additionalContext as string
+    expect(context).toContain(
+      '- @tanstack/router#skill-1999: Routing guidance.',
+    )
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'allows edits and keeps the session catalog when the state directory is read-only',
+    () => {
+      const root = tempRoot('intent-hooks-read-only-state-')
+      const catalogCommand = writeFakeIntentListCommand(root)
+      const scriptPath = join(root, 'intent-claude-gate.mjs')
+      writeFileSync(
+        scriptPath,
+        buildHookRunnerScript('claude', catalogCommand, LOAD_COMMAND),
+      )
+      const hookTempDir = join(root, 'tmp')
+      mkdirSync(hookTempDir)
+      runHookScript(
+        scriptPath,
+        {
+          cwd: root,
+          hook_event_name: 'PreToolUse',
+          session_id: 'earlier-session',
+          tool_name: 'Bash',
+          tool_input: { command: 'intent list' },
+        },
+        hookTempDir,
+      )
+      const [stateDirName] = readdirSync(hookTempDir)
+      const stateDir = join(hookTempDir, String(stateDirName))
+      chmodSync(stateDir, 0o555)
+
+      const sessionStart = runHookScript(
+        scriptPath,
+        {
+          cwd: root,
+          hook_event_name: 'SessionStart',
+          session_id: 'session-a',
+          source: 'startup',
+        },
+        hookTempDir,
+      )
+      const list = runHookScript(
+        scriptPath,
+        {
+          cwd: root,
+          hook_event_name: 'PreToolUse',
+          session_id: 'session-a',
+          tool_name: 'Bash',
+          tool_input: { command: 'intent list' },
+        },
+        hookTempDir,
+      )
+      const edit = runHookScript(
+        scriptPath,
+        {
+          cwd: root,
+          hook_event_name: 'PreToolUse',
+          session_id: 'session-a',
+          tool_name: 'Edit',
+          tool_input: { file_path: join(root, 'src.ts') },
+        },
+        hookTempDir,
+      )
+      chmodSync(stateDir, 0o755)
+
+      expect(sessionStart.status).toBe(0)
+      expect(JSON.parse(sessionStart.stdout)).toMatchObject({
+        hookSpecificOutput: { hookEventName: 'SessionStart' },
+      })
+      expect(list.status).toBe(0)
+      expect(list.stdout).toBe('')
+      expect(edit.status).toBe(0)
+      expect(edit.stdout).toBe('')
+      expect(edit.stderr).toContain(stateDir)
+    },
+  )
+
+  it('deletes expired session state at session start and keeps recent state', () => {
+    const root = tempRoot('intent-hooks-expired-state-')
+    const catalogCommand = writeFakeIntentListCommand(root)
+    const scriptPath = join(root, 'intent-claude-gate.mjs')
+    writeFileSync(
+      scriptPath,
+      buildHookRunnerScript('claude', catalogCommand, LOAD_COMMAND),
+    )
+    const hookTempDir = join(root, 'tmp')
+    mkdirSync(hookTempDir)
+    const startSession = (sessionId: string) =>
+      runHookScript(
+        scriptPath,
+        {
+          cwd: root,
+          hook_event_name: 'SessionStart',
+          session_id: sessionId,
+          source: 'startup',
+        },
+        hookTempDir,
+      )
+    startSession('expired-session')
+    const [expiredStateFile] = stateFilesIn(hookTempDir)
+    startSession('recent-session')
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+    utimesSync(String(expiredStateFile), thirtyDaysAgo, thirtyDaysAgo)
+
+    startSession('new-session')
+
+    const stateFiles = stateFilesIn(hookTempDir)
+    expect(stateFiles).toHaveLength(2)
+    expect(stateFiles).not.toContain(expiredStateFile)
+  })
+
+  it('keeps separate state for sessions that send a camelCase session id', () => {
+    const root = tempRoot('intent-hooks-camel-case-session-')
+    const scriptPath = join(root, 'intent-copilot-gate.mjs')
+    writeFileSync(
+      scriptPath,
+      buildHookRunnerScript('copilot', CATALOG_COMMAND, LOAD_COMMAND),
+    )
+
+    const list = runHookScript(scriptPath, {
+      cwd: root,
+      sessionId: 'session-a',
+      toolName: 'Bash',
+      toolArgs: JSON.stringify({ command: 'intent list' }),
+    })
+    const editInOtherSession = runHookScript(scriptPath, {
+      cwd: root,
+      sessionId: 'session-b',
+      toolName: 'Edit',
+    })
+
+    expect(list.status).toBe(0)
+    expect(editInOtherSession.status).toBe(0)
+    expect(JSON.parse(editInOtherSession.stdout)).toMatchObject({
+      permissionDecision: 'deny',
+    })
+  })
+
+  it('keeps edits unlocked when the session changes its working directory', () => {
+    const root = tempRoot('intent-hooks-cwd-change-')
+    const scriptPath = join(root, 'intent-claude-gate.mjs')
+    writeFileSync(
+      scriptPath,
+      buildHookRunnerScript('claude', CATALOG_COMMAND, LOAD_COMMAND),
+    )
+
+    const list = runHookScript(scriptPath, {
+      cwd: root,
+      hook_event_name: 'PreToolUse',
+      session_id: 'session-a',
+      tool_name: 'Bash',
+      tool_input: { command: 'intent list' },
+    })
+    const editInSubdirectory = runHookScript(scriptPath, {
+      cwd: join(root, 'packages', 'app'),
+      hook_event_name: 'PreToolUse',
+      session_id: 'session-a',
+      tool_name: 'Edit',
+      tool_input: { file_path: join(root, 'packages', 'app', 'src.ts') },
+    })
+
+    expect(list.status).toBe(0)
+    expect(editInSubdirectory.status).toBe(0)
+    expect(editInSubdirectory.stdout).toBe('')
   })
 
   it('does not unlock edits after non-executed load text', () => {
@@ -764,12 +1022,38 @@ describe('hook installer', () => {
   })
 })
 
-function runHookScript(scriptPath: string, event: Record<string, unknown>) {
+// The runner keeps session state under os.tmpdir(). Each run gets a temp
+// directory inside the test's own root, so no state file reaches the real one.
+function hookEnvironment(hookTempDir: string): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    TMPDIR: hookTempDir,
+    TEMP: hookTempDir,
+    TMP: hookTempDir,
+  }
+}
+
+function runHookScript(
+  scriptPath: string,
+  event: Record<string, unknown>,
+  hookTempDir: string = dirname(scriptPath),
+) {
   return spawnSync(process.execPath, [scriptPath], {
     encoding: 'utf8',
+    env: hookEnvironment(hookTempDir),
     input: JSON.stringify(event),
     timeout: 5_000,
   })
+}
+
+function stateFilesIn(hookTempDir: string): Array<string> {
+  const entries = readdirSync(hookTempDir, {
+    recursive: true,
+    withFileTypes: true,
+  })
+  return entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
 }
 
 function parserFromScript(script: string): (command: unknown) => unknown {
@@ -782,26 +1066,19 @@ function parserFromScript(script: string): (command: unknown) => unknown {
   )()
 }
 
-function writeFakeIntentListCommand(root: string): string {
+function writeFakeIntentListCommand(
+  root: string,
+  listResult: unknown = ROUTER_LIST_RESULT,
+): string {
   const scriptPath = join(root, 'fake-intent-list.mjs')
+  const listOutput = JSON.stringify(listResult)
   writeFileSync(
     scriptPath,
     `if (process.env.INTENT_AUDIENCE !== 'agent') {
   process.exit(1)
 }
 
-console.log(JSON.stringify({
-    conflicts: [],
-    debug: { scan: { packageJsonReadCount: 3 } },
-    packages: [{ name: '@tanstack/router' }],
-    skills: [
-      {
-        description: 'Router routing guidance',
-        use: '@tanstack/router#routing',
-      },
-    ],
-    warnings: [],
-  }))
+console.log(${JSON.stringify(listOutput)})
 `,
   )
   return `${quoteShell(process.execPath)} ${quoteShell(scriptPath)}`
