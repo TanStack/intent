@@ -400,7 +400,7 @@ and prints the selected skill's frontmatter and body.
     )
     const result = run(['validate', 'skills'])
     expect(result.status, result.stderr).toBe(0)
-    expect(result.stdout).toContain('Validated 1 skill files — all passed')
+    expect(result.stdout).toContain('Validated 1 skill file — all passed')
     expect(readdirSync(join(cwd, 'skills'))).toEqual(['read-meta'])
     expect(existsSync(join(cwd, '_artifacts'))).toBe(false)
   })
