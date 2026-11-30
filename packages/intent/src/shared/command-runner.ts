@@ -24,8 +24,11 @@ export function formatIntentCommand(
               arg.startsWith('#') ||
               /[^a-zA-Z0-9_./@#-]/.test(arg)
             ) {
+              // JSON.stringify escapes control characters, so the refused
+              // identifier cannot rewrite the terminal line that reports it.
+              const refused = JSON.stringify(arg)
               throw new Error(
-                'Cannot generate an Intent command: identifiers must contain only letters, numbers, underscores, dots, slashes, @, #, and hyphens, and cannot start with #.',
+                `Cannot generate an Intent command for ${refused}: identifiers must contain only letters, numbers, underscores, dots, slashes, @, #, and hyphens, and cannot start with #.`,
               )
             }
             return arg

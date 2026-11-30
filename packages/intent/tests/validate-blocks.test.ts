@@ -904,6 +904,80 @@ it('checks examples with @typescript/typescript6 installed beside TypeScript 7',
   )
 })
 
+it('names the cause when the installed TypeScript fails to load', async () => {
+  write('node_modules/typescript/package.json', '{"main":"index.cjs"}\n')
+  write(
+    'node_modules/typescript/index.cjs',
+    "throw new Error('incomplete install')\n",
+  )
+  skill("```ts\nimport { retry } from '@acme/client'\n```\n")
+  expect(await main(['validate'])).toBe(1)
+  expect(vi.mocked(console.error).mock.calls.flat().join('\n')).toMatch(
+    /^Cannot load typescript from .*index\.cjs: incomplete install$/,
+  )
+})
+
+it('names the cause when @typescript/typescript6 fails to load beside TypeScript 7', async () => {
+  fakeTypeScript7()
+  write(
+    'node_modules/@typescript/typescript6/package.json',
+    '{"name":"@typescript/typescript6","main":"index.cjs"}\n',
+  )
+  write(
+    'node_modules/@typescript/typescript6/index.cjs',
+    "throw new Error('incomplete install')\n",
+  )
+  skill("```ts\nimport { retry } from '@acme/client'\n```\n")
+  expect(await main(['validate'])).toBe(1)
+  expect(vi.mocked(console.error).mock.calls.flat().join('\n')).toMatch(
+    /^Cannot load @typescript\/typescript6 from .*index\.cjs: incomplete install$/,
+  )
+})
+
+it('checks examples against a hand-written declaration entry outside a Git checkout', async () => {
+  rmSync(join(root, 'src'), { recursive: true })
+  write('types/main.d.ts', 'export declare function retry(): void\n')
+  write('package.json', '{"name":"@acme/client","types":"types/main.d.ts"}\n')
+  skill(
+    "```ts\nimport { retry } from '@acme/client'\nawait retry(() => Promise.resolve(), { max: 3 })\n```\n",
+  )
+  expect(await main(['validate'])).toBe(1)
+  expect(vi.mocked(console.error).mock.calls.flat().join('\n')).toContain(
+    `${join('skills', 'retries', 'SKILL.md')}:10: TS2554`,
+  )
+})
+
+it('checks sibling workspace imports when validate runs from outside the workspace', async () => {
+  write('repo/package.json', '{"private":true}\n')
+  write('repo/pnpm-workspace.yaml', 'packages:\n  - packages/*\n')
+  write('repo/packages/client/package.json', '{"name":"@acme/client"}\n')
+  write('repo/packages/client/src/index.ts', 'export const client = 1\n')
+  write('repo/packages/adapter/package.json', '{"name":"@acme/adapter"}\n')
+  write(
+    'repo/packages/adapter/src/index.ts',
+    'export function openai(): void {}\n',
+  )
+  write(
+    'repo/packages/client/skills/adapters/SKILL.md',
+    [
+      '---',
+      'name: adapters',
+      'description: Use when choosing an adapter.',
+      '---',
+      '```ts',
+      "import { openai, gemini } from '@acme/adapter'",
+      '```',
+      '',
+    ].join('\n'),
+  )
+  expect(
+    await main(['validate', join(root, 'repo/packages/client/skills')]),
+  ).toBe(1)
+  expect(vi.mocked(console.error).mock.calls.flat().join('\n')).toMatch(
+    /SKILL\.md:6: TS2305: .*'gemini'/,
+  )
+})
+
 function read(path: string) {
   return readFileSync(join(root, path), 'utf8')
 }

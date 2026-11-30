@@ -70,6 +70,8 @@ function groupSkillsByPackageRoot(
 }
 
 function printHiddenSources(result: IntentSkillList, audience: string): void {
+  if (result.hiddenSourceCount === 0) return
+
   if (audience === 'agent') {
     console.log(
       'Hidden skill sources are not revealed in agent sessions. Run this command outside the agent session to review candidates.',
@@ -113,7 +115,7 @@ export async function runListCommand(
 
   if (result.packages.length === 0) {
     console.log('No intent-enabled packages found.')
-    if (options.showHidden && result.hiddenSourceCount > 0) {
+    if (options.showHidden) {
       printHiddenSources(result, audience)
     }
     if (result.warnings.length > 0) {
@@ -124,8 +126,10 @@ export async function runListCommand(
     return
   }
 
+  const packageNoun = result.packages.length === 1 ? 'package' : 'packages'
+  const skillNoun = result.skills.length === 1 ? 'skill' : 'skills'
   console.log(
-    `\n${result.packages.length} intent-enabled packages, ${result.skills.length} skills\n`,
+    `\n${result.packages.length} intent-enabled ${packageNoun}, ${result.skills.length} ${skillNoun}\n`,
   )
 
   const rows = result.packages.map((pkg) => [

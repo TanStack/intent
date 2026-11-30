@@ -30,9 +30,10 @@ export interface GlobalScanFlags {
 interface StaleTargetResult {
   reports: Array<StalenessReport>
   workflowAdvisories?: Array<string>
+  fromInstalledDependencies?: boolean
 }
 
-export const INTENT_CHECK_SKILLS_WORKFLOW_VERSION = 5
+export const INTENT_CHECK_SKILLS_WORKFLOW_VERSION = 6
 
 // Startup keeps shared/cli-error.ts free of imports, so this lives with the commands.
 export function failureMessage(err: unknown): string {
@@ -63,8 +64,12 @@ export function getCheckSkillsWorkflowAdvisories(root: string): Array<string> {
   let content: string
   try {
     content = readFileSync(workflowPath, 'utf8')
-  } catch {
-    return []
+  } catch (error) {
+    // Only an absent workflow has nothing to update. An unreadable one must
+    // not pass as up to date.
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      return []
+    throw new Error(`Cannot read ${workflowPath}: ${errorMessage(error)}`)
   }
 
   const versionMatch = content.match(/intent-workflow-version:\s*(\d+)/)
@@ -157,6 +162,10 @@ export async function resolveStaleTargets(
   const resolvedRoot = targetDir
     ? resolve(process.cwd(), targetDir)
     : process.cwd()
+  // A mistyped path would otherwise resolve to the enclosing package and
+  // report that package as checked.
+  if (targetDir && !existsSync(resolvedRoot))
+    fail(`Skills directory not found: ${resolvedRoot}`)
   const context = resolveProjectContext({
     cwd: process.cwd(),
     targetPath: targetDir,
@@ -252,5 +261,6 @@ export async function resolveStaleTargets(
       ),
     ),
     workflowAdvisories,
+    fromInstalledDependencies: true,
   }
 }

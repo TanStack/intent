@@ -11,6 +11,7 @@ import {
   readSkillSourcesConfig,
 } from '../core/source-policy.js'
 import { detectPackageManager } from '../discovery/package-manager.js'
+import { fail } from '../shared/cli-error.js'
 import { formatIntentCommand } from '../shared/command-runner.js'
 import { failureMessage } from './support.js'
 import type { resolveStaleTargets } from './support.js'
@@ -28,6 +29,11 @@ export async function runStaleCommand(
   options: StaleCommandOptions,
   resolveStaleTargets: StaleTargetResolver,
 ): Promise<void> {
+  if (options.githubReview && options.json)
+    fail('--github-review cannot be combined with --json.')
+  if (options.packageLabel !== undefined && !options.githubReview)
+    fail('--package-label requires --github-review.')
+
   if (options.githubReview) {
     await runGithubReview(targetDir, options, resolveStaleTargets)
     return
@@ -146,10 +152,11 @@ async function resolveFilteredReports(
   resolveStaleTargets: StaleTargetResolver,
 ) {
   const fsCache = createIntentFsCache()
-  const { reports, workflowAdvisories = [] } = await resolveStaleTargets(
-    targetDir,
-    fsCache,
-  )
+  const {
+    reports,
+    workflowAdvisories = [],
+    fromInstalledDependencies,
+  } = await resolveStaleTargets(targetDir, fsCache)
   const cwd = resolve(process.cwd(), targetDir ?? process.cwd())
   const context = resolveProjectContext({ cwd, fsCache })
   const sourcePolicy = compileSkillSourcePolicy(
@@ -158,6 +165,10 @@ async function resolveFilteredReports(
   const excludeMatchers = compileExcludePatterns(
     getEffectiveExcludePatterns({}, context, fsCache),
   )
+
+  // intent.skills and intent.exclude choose which installed dependencies a
+  // consumer trusts. The repository's own skills are always checked.
+  if (!fromInstalledDependencies) return { reports, workflowAdvisories }
 
   return {
     reports: reports.map((report) => ({

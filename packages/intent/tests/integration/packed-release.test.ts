@@ -1,8 +1,10 @@
 import { execFileSync, execSync, spawnSync } from 'node:child_process'
 import {
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -398,7 +400,7 @@ and prints the selected skill's frontmatter and body.
     )
     const result = run(['validate', 'skills'])
     expect(result.status, result.stderr).toBe(0)
-    expect(result.stdout).toContain('Validated 1 skill files — all passed')
+    expect(result.stdout).toContain('Validated 1 skill file — all passed')
     expect(readdirSync(join(cwd, 'skills'))).toEqual(['read-meta'])
     expect(existsSync(join(cwd, '_artifacts'))).toBe(false)
   })
@@ -666,4 +668,59 @@ Existing fixture guidance, pending source review.
     },
     timeout,
   )
+
+  it('writes a skill larger than a pipe buffer to stdout in full', () => {
+    const guidance = 'Packed release guidance.\n'.repeat(8_000)
+    const skill = `---\nname: core\ndescription: Release smoke fixture.\n---\n\n${guidance}`
+    const skillFile = join(
+      cwd,
+      'node_modules',
+      'release-fixture',
+      'skills',
+      'core',
+      'SKILL.md',
+    )
+    writeFileSync(skillFile, skill)
+
+    const loaded = run(['load', 'release-fixture#core'])
+
+    expect(loaded.status, loaded.stderr).toBe(0)
+    expect(Buffer.byteLength(loaded.stdout)).toBe(Buffer.byteLength(skill))
+  })
+
+  it('writes a validation failure larger than a pipe buffer to stderr in full', () => {
+    const skillDir = join(cwd, 'skills', 'core')
+    mkdirSync(skillDir, { recursive: true })
+    const longName = 'a'.repeat(100_000)
+    writeFileSync(
+      join(skillDir, 'SKILL.md'),
+      `---\nname: ${longName}\ndescription: Long name.\n---\n\nBody.\n`,
+    )
+    // A file accepts every byte before the process ends, so its size is the
+    // byte count the pipe must also deliver.
+    const errorFile = join(cwd, 'validate-stderr.txt')
+    const errorFd = openSync(errorFile, 'w')
+    spawnSync(process.execPath, [cli, 'validate', 'skills'], {
+      cwd,
+      stdio: ['ignore', 'ignore', errorFd],
+      timeout,
+    })
+    closeSync(errorFd)
+    const fullByteCount = statSync(errorFile).size
+
+    const piped = run(['validate', 'skills'])
+
+    expect(piped.status).toBe(1)
+    expect(fullByteCount).toBeGreaterThan(longName.length)
+    expect(Buffer.byteLength(piped.stderr)).toBe(fullByteCount)
+  })
+
+  it('exits 1 when a command sets a failing exit code and returns', () => {
+    rmSync(join(cwd, 'package.json'))
+
+    const result = run(['edit-package-json'])
+
+    expect(result.stderr).toContain('No package.json found')
+    expect(result.status).toBe(1)
+  })
 })

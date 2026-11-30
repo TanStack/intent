@@ -59,7 +59,9 @@ export function runMetaCommand(
   for (const entry of entries) {
     const fm = parseFrontmatter(entry.skillFile)
     let description = ''
-    if (typeof fm?.description === 'string') {
+    if (fm === null) {
+      description = '(unreadable frontmatter)'
+    } else if (typeof fm.description === 'string') {
       description = fm.description.replace(/\s+/g, ' ').trim()
     }
 
@@ -69,5 +71,5 @@ export function runMetaCommand(
   }
 
   console.log('\nUsage: load the SKILL.md into your AI agent conversation.')
-  console.log('Path: node_modules/@tanstack/intent/meta/<name>/SKILL.md')
+  console.log('Run: intent meta <name>')
 }
