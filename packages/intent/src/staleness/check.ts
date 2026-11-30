@@ -252,12 +252,10 @@ function findMatchingSkill(
 }
 
 interface TreeSkillFilesOptions {
-  artifacts: IntentArtifactSet | null
   artifactRoot: string
   knownPaths: ReadonlyMap<string, SkillMeta>
-  library: string
+  packageArtifacts: Array<IntentArtifactSkill>
   packageDir: string
-  relPackageDir: string
 }
 
 /**
@@ -266,21 +264,15 @@ interface TreeSkillFilesOptions {
  * package count, so a tree cannot point the check at other directories.
  */
 function findTreeSkillFiles({
-  artifacts,
   artifactRoot,
   knownPaths,
-  library,
+  packageArtifacts,
   packageDir,
-  relPackageDir,
 }: TreeSkillFilesOptions): Array<string> {
-  if (!artifacts) return []
-
   const known = new Set(knownPaths.keys())
   const found: Array<string> = []
 
-  for (const artifact of artifacts.skills) {
-    if (!artifactPackageMatches(artifact, library, relPackageDir)) continue
-
+  for (const artifact of packageArtifacts) {
     const candidates = resolveArtifactSkillPaths(
       artifact,
       packageDir,
@@ -361,8 +353,8 @@ interface ArtifactSignalsOptions {
   artifacts: IntentArtifactSet | null
   currentVersion: string | null
   library: string
+  packageArtifacts: Array<IntentArtifactSkill>
   packageDir: string
-  relPackageDir: string
   skillMetas: Array<SkillMeta>
   skillsByPath: ReadonlyMap<string, SkillMeta>
 }
@@ -372,8 +364,8 @@ function buildArtifactSignals({
   artifacts,
   currentVersion,
   library,
+  packageArtifacts,
   packageDir,
-  relPackageDir,
   skillMetas,
   skillsByPath,
 }: ArtifactSignalsOptions): Array<StalenessSignal> {
@@ -392,11 +384,7 @@ function buildArtifactSignals({
 
   const signals: Array<StalenessSignal> = []
 
-  for (const artifact of artifacts.skills) {
-    if (!artifactPackageMatches(artifact, library, relPackageDir)) {
-      continue
-    }
-
+  for (const artifact of packageArtifacts) {
     const subject = artifact.slug ?? artifact.name ?? artifact.path
     const matchingSkill = findMatchingSkill(
       artifact,
@@ -578,14 +566,17 @@ export async function checkStaleness(
       skill,
     ]),
   )
+  // A workspace run compares every package with every artifact entry, so
+  // this package's entries are picked once for both passes below.
+  const packageArtifacts = (artifacts?.skills ?? []).filter((artifact) =>
+    artifactPackageMatches(artifact, library, relPackageDir),
+  )
   // Tree paths come back already resolved, so they key the map as they are.
   const treeSkillFiles = findTreeSkillFiles({
-    artifacts,
     artifactRoot,
     knownPaths: skillsByPath,
-    library,
+    packageArtifacts,
     packageDir,
-    relPackageDir,
   })
   const treeMetas = treeSkillFiles.map(readSkillMeta)
   for (const skill of treeMetas) skillsByPath.set(skill.filePath, skill)
@@ -673,8 +664,8 @@ export async function checkStaleness(
     artifacts,
     currentVersion,
     library,
+    packageArtifacts,
     packageDir,
-    relPackageDir,
     skillMetas,
     skillsByPath,
   })
