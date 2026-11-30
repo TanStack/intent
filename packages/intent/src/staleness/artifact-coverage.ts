@@ -26,9 +26,20 @@ function readArtifactYaml(
   artifactPath: string,
   warnings: Array<IntentArtifactWarning>,
 ): Record<string, unknown> | null {
+  let source: string
+  try {
+    source = readFileSync(artifactPath, 'utf8')
+  } catch (err) {
+    warnings.push({
+      artifactPath,
+      message: `Could not read artifact file: ${errorMessage(err)}`,
+    })
+    return null
+  }
+
   let parsed: unknown
   try {
-    parsed = parseYaml(readFileSync(artifactPath, 'utf8'))
+    parsed = parseYaml(source)
   } catch (err) {
     warnings.push({
       artifactPath,
@@ -127,9 +138,30 @@ function parseCoverageIgnores(
   return ignores
 }
 
+/** Reads `<root>/_artifacts`, the repo-root location `validate` uses for a workspace. */
 export function readIntentArtifacts(root: string): IntentArtifactSet | null {
-  const artifactsDir = join(root, '_artifacts')
-  if (!existsSync(artifactsDir)) return null
+  return readArtifactDirs(root, [join(root, '_artifacts')])
+}
+
+/**
+ * Reads the records of one package: `<root>/_artifacts`, plus
+ * `<root>/skills/_artifacts` where `maintainer setup` puts a standalone
+ * library's records.
+ */
+export function readPackageArtifacts(root: string): IntentArtifactSet | null {
+  return readArtifactDirs(root, [
+    join(root, '_artifacts'),
+    join(root, 'skills', '_artifacts'),
+  ])
+}
+
+function readArtifactDirs(
+  root: string,
+  candidateDirs: Array<string>,
+): IntentArtifactSet | null {
+  const artifactDirs = candidateDirs.filter((dir) => existsSync(dir))
+  const [artifactsDir] = artifactDirs
+  if (artifactsDir === undefined) return null
 
   const warnings: Array<IntentArtifactWarning> = []
   const skillTrees: Array<IntentArtifactFile> = []
@@ -137,25 +169,35 @@ export function readIntentArtifacts(root: string): IntentArtifactSet | null {
   const skills: Array<IntentArtifactSkill> = []
   const ignoredPackages: Array<IntentArtifactCoverageIgnore> = []
 
-  for (const entry of readdirSync(artifactsDir, { withFileTypes: true })) {
-    if (!entry.isFile()) continue
+  for (const dir of artifactDirs) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const kind = detectArtifactKind(entry.name)
+      if (!kind) continue
 
-    const kind = detectArtifactKind(entry.name)
-    if (!kind) continue
+      const artifactPath = join(dir, entry.name)
+      if (entry.isSymbolicLink()) {
+        warnings.push({
+          artifactPath,
+          message:
+            'Skipped a symlinked artifact file; replace the link with the file itself.',
+        })
+        continue
+      }
+      if (!entry.isFile()) continue
 
-    const artifactPath = join(artifactsDir, entry.name)
-    const parsed = readArtifactYaml(artifactPath, warnings)
-    if (!parsed) continue
+      const parsed = readArtifactYaml(artifactPath, warnings)
+      if (!parsed) continue
 
-    const artifactFile = parseArtifactFile(artifactPath, kind, parsed)
-    if (kind === 'skill-tree') {
-      skillTrees.push(artifactFile)
-    } else {
-      domainMaps.push(artifactFile)
+      const artifactFile = parseArtifactFile(artifactPath, kind, parsed)
+      if (kind === 'skill-tree') {
+        skillTrees.push(artifactFile)
+      } else {
+        domainMaps.push(artifactFile)
+      }
+
+      skills.push(...parseSkills(artifactPath, kind, parsed))
+      ignoredPackages.push(...parseCoverageIgnores(artifactPath, parsed))
     }
-
-    skills.push(...parseSkills(artifactPath, kind, parsed))
-    ignoredPackages.push(...parseCoverageIgnores(artifactPath, parsed))
   }
 
   return {

@@ -30,10 +30,15 @@ export function parseFrontmatter(
 ): Record<string, unknown> | null {
   const content = readFrontmatterRegion(filePath, fs)
   if (content === null) return null
-  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/)
+  // Editors on Windows save a UTF-8 byte-order mark; a closing fence must be
+  // `---` alone on its line, which is what `validate` accepts.
+  const match = content.match(
+    /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/,
+  )
   if (!match?.[1]) return null
   try {
-    return parseYaml(match[1]) as Record<string, unknown>
+    const parsed: unknown = parseYaml(match[1])
+    return isRecord(parsed) ? parsed : null
   } catch {
     return null
   }
@@ -73,7 +78,7 @@ function readFrontmatterRegion(
       // trust the bounded read when it captured the closing fence.
       const truncated =
         bytesRead === FRONTMATTER_READ_LIMIT &&
-        !/\r?\n---/.test(region.slice(3))
+        !/\r?\n---[ \t]*\r?\n/.test(region.slice(3))
       // The positional probe leaves the descriptor at offset zero. Keep the
       // full-read fallback on that descriptor so replacement cannot redirect it.
       return truncated ? fs.readFileSync(fd, 'utf8') : region

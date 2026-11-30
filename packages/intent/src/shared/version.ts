@@ -6,8 +6,7 @@
  * package for that cost ~28ms of module loading (46 CommonJS files) on every
  * `intent list`, so this module reimplements just the three operations the
  * scanner uses — `valid`, `coerce`, and `compare` — with the same results.
- * Staleness checks still use `semver` for its richer API; they run only on
- * `intent stale`.
+ * `intent stale` uses the same helpers for its drift labels.
  */
 
 interface ParsedVersion {
@@ -67,6 +66,19 @@ function formatVersion(parsed: ParsedVersion): string {
   return parsed.prerelease.length > 0
     ? `${main}-${parsed.prerelease.join('.')}`
     : main
+}
+
+export interface VersionCore {
+  major: number
+  minor: number
+  patch: number
+}
+
+/** The numeric `major.minor.patch` of a strict semver string, else null. */
+export function versionCore(version: string): VersionCore | null {
+  const parsed = parseVersion(version)
+  if (!parsed) return null
+  return { major: parsed.major, minor: parsed.minor, patch: parsed.patch }
 }
 
 /**

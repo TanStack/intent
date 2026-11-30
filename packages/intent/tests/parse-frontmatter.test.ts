@@ -62,4 +62,34 @@ describe('parseFrontmatter', () => {
   it('returns null for a missing file', () => {
     expect(parseFrontmatter(join(root, 'does-not-exist.md'))).toBeNull()
   })
+
+  it('parses frontmatter after a UTF-8 byte-order mark', () => {
+    const path = write('bom.md', '\uFEFF---\nname: core\n---\n\nBody.\n')
+
+    expect(parseFrontmatter(path)).toEqual({ name: 'core' })
+  })
+
+  it('returns null when the frontmatter is a YAML list', () => {
+    const path = write('list.md', '---\n- a\n- b\n---\n\nBody.\n')
+
+    expect(parseFrontmatter(path)).toBeNull()
+  })
+
+  it('returns null when the closing fence has trailing text', () => {
+    const path = write('fence.md', '---\nname: core\n---trailing\n\nBody.\n')
+
+    expect(parseFrontmatter(path)).toBeNull()
+  })
+
+  it('accepts trailing spaces after the closing fence', () => {
+    const path = write('spaces.md', '---\nname: core\n---  \n\nBody.\n')
+
+    expect(parseFrontmatter(path)).toEqual({ name: 'core' })
+  })
+
+  it('accepts a closing fence at the end of the file', () => {
+    const path = write('eof.md', '---\nname: core\n---')
+
+    expect(parseFrontmatter(path)).toEqual({ name: 'core' })
+  })
 })

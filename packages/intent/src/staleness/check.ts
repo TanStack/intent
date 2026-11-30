@@ -1,16 +1,15 @@
-import { readFileSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve } from 'node:path'
-import coerce from 'semver/functions/coerce.js'
-import diff from 'semver/functions/diff.js'
-import eq from 'semver/functions/eq.js'
-import gt from 'semver/functions/gt.js'
-import parse from 'semver/functions/parse.js'
-import valid from 'semver/functions/valid.js'
+import { existsSync, readFileSync } from 'node:fs'
+import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
-import { isRecord } from '../shared/guards.js'
+import { errorMessage, isRecord, stringArray } from '../shared/guards.js'
 import { toPosixPath } from '../shared/paths.js'
 import { parseFrontmatter, readScalarField } from '../shared/frontmatter.js'
-import { readIntentArtifacts } from './artifact-coverage.js'
+import {
+  compareVersions,
+  normalizeVersion,
+  versionCore,
+} from '../shared/version.js'
+import { readPackageArtifacts } from './artifact-coverage.js'
 import type { IntentFsCache } from '../discovery/fs-cache.js'
 import type {
   IntentArtifactSet,
@@ -24,55 +23,42 @@ interface SkillMeta {
   relName: string
   filePath: string
   libraryVersion?: string
+  libraryVersionIsNotString: boolean
   sources?: Array<string>
+}
+
+type VersionDrift = 'major' | 'minor' | 'patch'
+
+const DRIFT_RANK: Record<VersionDrift, number> = {
+  patch: 1,
+  minor: 2,
+  major: 3,
 }
 
 function classifyVersionDrift(
   oldVer: string,
   newVer: string,
-): 'major' | 'minor' | 'patch' | null {
+): VersionDrift | null {
   const oldVersion = normalizeVersion(oldVer)
   const newVersion = normalizeVersion(newVer)
-
   if (!oldVersion || !newVersion) return null
-  if (eq(oldVersion, newVersion)) return null
-  if (!gt(newVersion, oldVersion)) return null
+  if (compareVersions(newVersion, oldVersion) <= 0) return null
 
-  const oldParsed = parse(oldVersion)
-  const newParsed = parse(newVersion)
-  if (
-    oldParsed &&
-    newParsed &&
-    oldParsed.major === newParsed.major &&
-    oldParsed.minor === newParsed.minor &&
-    oldParsed.patch === newParsed.patch &&
-    oldParsed.prerelease.length > 0
-  ) {
-    return 'patch'
-  }
+  const previous = versionCore(oldVersion)
+  const current = versionCore(newVersion)
+  if (!previous || !current) return null
 
-  const drift = diff(oldVersion, newVersion)
-  switch (drift) {
-    case 'major':
-    case 'premajor':
-      return 'major'
-    case 'minor':
-    case 'preminor':
-      return 'minor'
-    case 'patch':
-    case 'prepatch':
-    case 'prerelease':
-      return 'patch'
-    default:
-      return null
-  }
+  // The current version is greater, so a prerelease of the same x.y.z only
+  // reaches its release: that is a patch-sized change, not a larger one.
+  if (current.major !== previous.major) return 'major'
+  if (current.minor !== previous.minor) return 'minor'
+  return 'patch'
 }
 
-function normalizeVersion(version: string): string | null {
-  const validVersion = valid(version)
-  if (validVersion) return validVersion
-
-  return coerce(version)?.version ?? null
+function sameVersion(a: string, b: string): boolean {
+  const left = normalizeVersion(a)
+  const right = normalizeVersion(b)
+  return left !== null && right !== null ? left === right : a === b
 }
 
 const NPM_REGISTRY_FETCH_TIMEOUT_MS = 5_000
@@ -118,12 +104,14 @@ function parseSyncState(value: unknown): SyncState | null {
     const skills: Record<string, { sources_sha?: Record<string, string> }> = {}
 
     for (const [skillName, skillValue] of Object.entries(value.skills)) {
+      // A malformed entry still means the skill was synced before; dropping it
+      // would flag every source of that skill as new.
+      skills[skillName] = {}
       if (!isRecord(skillValue)) continue
 
       const sourcesSha = skillValue.sources_sha
       if (sourcesSha !== undefined && !isStringRecord(sourcesSha)) continue
 
-      skills[skillName] = {}
       if (sourcesSha) {
         skills[skillName].sources_sha = sourcesSha
       }
@@ -135,12 +123,47 @@ function parseSyncState(value: unknown): SyncState | null {
   return parsed
 }
 
-function readSyncState(packageDir: string): SyncState | null {
+const SYNC_STATE_FILE = 'skills/sync-state.json'
+
+interface SyncStateRead {
+  state: SyncState | null
+  problem?: string
+}
+
+function readSyncState(packageDir: string): SyncStateRead {
   const statePath = join(packageDir, 'skills', 'sync-state.json')
+  let text: string
   try {
-    return parseSyncState(JSON.parse(readFileSync(statePath, 'utf8')))
-  } catch {
-    return null
+    text = readFileSync(statePath, 'utf8')
+  } catch (err) {
+    if (isRecord(err) && err.code === 'ENOENT') return { state: null }
+    return { state: null, problem: `could not be read: ${errorMessage(err)}` }
+  }
+
+  let json: unknown
+  try {
+    json = JSON.parse(text)
+  } catch (err) {
+    return { state: null, problem: `is not valid JSON: ${errorMessage(err)}` }
+  }
+
+  const state = parseSyncState(json)
+  if (!state) return { state, problem: 'must contain a JSON object' }
+  return { state }
+}
+
+function syncStateProblemSignal(
+  library: string,
+  problem: string,
+): StalenessSignal {
+  return {
+    type: 'sync-state-unreadable',
+    library,
+    subject: SYNC_STATE_FILE,
+    reasons: [
+      `${SYNC_STATE_FILE} ${problem}; new source checks for this package were skipped`,
+    ],
+    needsReview: true,
   }
 }
 
@@ -207,7 +230,7 @@ function resolveArtifactSkillPaths(
 
 function findMatchingSkill(
   artifact: IntentArtifactSkill,
-  skillsByPath: Map<string, SkillMeta>,
+  skillsByPath: ReadonlyMap<string, SkillMeta>,
   skillsByName: Map<string, SkillMeta>,
   packageDir: string,
   artifactRoot: string,
@@ -228,26 +251,134 @@ function findMatchingSkill(
   )
 }
 
+interface TreeSkillFilesOptions {
+  artifacts: IntentArtifactSet | null
+  artifactRoot: string
+  knownPaths: ReadonlyMap<string, SkillMeta>
+  library: string
+  packageDir: string
+  relPackageDir: string
+}
+
+/**
+ * SKILL.md files that a tree entry declares outside `<package>/skills`, for
+ * example `maintainer add --path guides/guide/SKILL.md`. Only files inside the
+ * package count, so a tree cannot point the check at other directories.
+ */
+function findTreeSkillFiles({
+  artifacts,
+  artifactRoot,
+  knownPaths,
+  library,
+  packageDir,
+  relPackageDir,
+}: TreeSkillFilesOptions): Array<string> {
+  if (!artifacts) return []
+
+  const known = new Set(knownPaths.keys())
+  const found: Array<string> = []
+
+  for (const artifact of artifacts.skills) {
+    if (!artifactPackageMatches(artifact, library, relPackageDir)) continue
+
+    const candidates = resolveArtifactSkillPaths(
+      artifact,
+      packageDir,
+      artifactRoot,
+    )
+    for (const candidate of candidates) {
+      if (known.has(candidate)) break
+
+      const fromPackage = toPosixPath(relative(packageDir, candidate))
+      const outsidePackage =
+        fromPackage === '' ||
+        fromPackage === '..' ||
+        fromPackage.startsWith('../') ||
+        isAbsolute(fromPackage)
+      if (outsidePackage) continue
+      if (basename(candidate) !== 'SKILL.md' || !existsSync(candidate)) continue
+
+      known.add(candidate)
+      found.push(candidate)
+      break
+    }
+  }
+
+  return found
+}
+
+function skillRelName(
+  filePath: string,
+  skillsDir: string,
+  packageDir: string,
+): string {
+  const fromSkills = toPosixPath(relative(skillsDir, filePath))
+  const relPath = fromSkills.startsWith('../')
+    ? toPosixPath(relative(packageDir, filePath))
+    : fromSkills
+  return relPath.replace(/[/\\]SKILL\.md$/, '')
+}
+
+function readLibraryVersionIsNotString(
+  fm: Record<string, unknown> | null,
+): boolean {
+  if (!fm) return false
+  const metadata = fm.metadata
+  const nested = isRecord(metadata) ? metadata.library_version : undefined
+  const raw = nested ?? fm.library_version
+  return raw !== undefined && raw !== null && typeof raw !== 'string'
+}
+
+// Several packages of a workspace run share one artifact set; the file-level
+// warnings must reach the review once, on the first report of the run.
+const reportedWarningSets = new WeakSet<IntentArtifactSet>()
+
+function claimParseWarningSignals(
+  artifacts: IntentArtifactSet | null,
+  library: string,
+  artifactRoot: string,
+): Array<StalenessSignal> {
+  if (!artifacts || reportedWarningSets.has(artifacts)) return []
+  reportedWarningSets.add(artifacts)
+
+  return artifacts.warnings.map((warning) => {
+    const artifactPath = toPosixPath(
+      relative(artifactRoot, warning.artifactPath),
+    )
+    return {
+      type: 'artifact-parse-warning',
+      library,
+      subject: artifactPath,
+      reasons: [warning.message],
+      needsReview: true,
+      artifactPath,
+    }
+  })
+}
+
+interface ArtifactSignalsOptions {
+  artifactRoot: string
+  artifacts: IntentArtifactSet | null
+  currentVersion: string | null
+  library: string
+  packageDir: string
+  relPackageDir: string
+  skillMetas: Array<SkillMeta>
+  skillsByPath: ReadonlyMap<string, SkillMeta>
+}
+
 function buildArtifactSignals({
   artifactRoot,
   artifacts,
   currentVersion,
   library,
   packageDir,
+  relPackageDir,
   skillMetas,
-}: {
-  artifactRoot: string
-  artifacts: IntentArtifactSet | null
-  currentVersion: string | null
-  library: string
-  packageDir: string
-  skillMetas: Array<SkillMeta>
-}): Array<StalenessSignal> {
+  skillsByPath,
+}: ArtifactSignalsOptions): Array<StalenessSignal> {
   if (!artifacts) return []
 
-  const skillsByPath = new Map(
-    skillMetas.map((skill) => [toPosixPath(resolve(skill.filePath)), skill]),
-  )
   const skillsByName = new Map(
     skillMetas.map((skill) => [skill.relName, skill]),
   )
@@ -259,16 +390,7 @@ function buildArtifactSignals({
     ]),
   )
 
-  const signals: Array<StalenessSignal> = artifacts.warnings.map((warning) => ({
-    type: 'artifact-parse-warning',
-    library,
-    subject: warning.artifactPath,
-    reasons: [warning.message],
-    needsReview: true,
-    artifactPath: warning.artifactPath,
-  }))
-
-  const relPackageDir = toPosixPath(relative(artifactRoot, packageDir))
+  const signals: Array<StalenessSignal> = []
 
   for (const artifact of artifacts.skills) {
     if (!artifactPackageMatches(artifact, library, relPackageDir)) {
@@ -323,8 +445,9 @@ function buildArtifactSignals({
     if (
       artifactVersion &&
       matchingSkill.libraryVersion &&
-      artifactVersion !== matchingSkill.libraryVersion &&
-      matchingSkill.libraryVersion !== currentVersion
+      !sameVersion(artifactVersion, matchingSkill.libraryVersion) &&
+      (currentVersion === null ||
+        !sameVersion(matchingSkill.libraryVersion, currentVersion))
     ) {
       signals.push({
         type: 'artifact-library-version-drift',
@@ -416,7 +539,7 @@ export async function checkStaleness(
   artifactRoot = packageDir,
   {
     fsCache = createIntentFsCache(),
-    artifacts = readIntentArtifacts(artifactRoot),
+    artifacts = readPackageArtifacts(artifactRoot),
   }: {
     fsCache?: IntentFsCache
     artifacts?: IntentArtifactSet | null
@@ -425,54 +548,112 @@ export async function checkStaleness(
   const skillsDir = join(packageDir, 'skills')
   const library = packageName ?? readPackageName(packageDir, fsCache)
 
-  const skillFiles = fsCache.findSkillFiles(skillsDir)
-  const skillMetas: Array<SkillMeta> = skillFiles.map((filePath) => {
-    const fm = parseFrontmatter(filePath)
-    const relName = toPosixPath(relative(skillsDir, filePath)).replace(
-      /[/\\]SKILL\.md$/,
-      '',
-    )
-    return {
-      relName,
-      filePath,
-      libraryVersion: readScalarField(fm, 'library_version'),
-      sources: Array.isArray(fm?.sources)
-        ? (fm.sources as Array<string>)
-        : undefined,
-    }
-  })
+  // Claimed before the first await so that, when a workspace runs its packages
+  // together, the first package in the list gets the warnings.
+  const parseWarningSignals = claimParseWarningSignals(
+    artifacts,
+    library,
+    artifactRoot,
+  )
 
-  const skillVersion =
-    skillMetas.find((s) => s.libraryVersion)?.libraryVersion ?? null
+  const relPackageDir = toPosixPath(relative(artifactRoot, packageDir))
+  const readSkillMeta = (filePath: string): SkillMeta => {
+    const fm = parseFrontmatter(filePath)
+    const libraryVersion = readScalarField(fm, 'library_version')
+    return {
+      relName: skillRelName(filePath, skillsDir, packageDir),
+      filePath,
+      libraryVersion,
+      libraryVersionIsNotString:
+        libraryVersion === undefined && readLibraryVersionIsNotString(fm),
+      sources: Array.isArray(fm?.sources) ? stringArray(fm.sources) : undefined,
+    }
+  }
+
+  const generatedSkillFiles = fsCache.findSkillFiles(skillsDir)
+  const generatedMetas = generatedSkillFiles.map(readSkillMeta)
+  const skillsByPath = new Map(
+    generatedMetas.map((skill) => [
+      toPosixPath(resolve(skill.filePath)),
+      skill,
+    ]),
+  )
+  // Tree paths come back already resolved, so they key the map as they are.
+  const treeSkillFiles = findTreeSkillFiles({
+    artifacts,
+    artifactRoot,
+    knownPaths: skillsByPath,
+    library,
+    packageDir,
+    relPackageDir,
+  })
+  const treeMetas = treeSkillFiles.map(readSkillMeta)
+  for (const skill of treeMetas) skillsByPath.set(skill.filePath, skill)
+  const skillMetas = [...generatedMetas, ...treeMetas]
 
   const localVersion = fsCache.readPackageJson(packageDir)?.version
   const currentVersion = await (typeof localVersion === 'string'
     ? localVersion
     : fetchNpmVersion(library))
 
-  const versionDrift =
-    skillVersion && currentVersion
-      ? classifyVersionDrift(skillVersion, currentVersion)
-      : null
+  const driftBySkill = new Map<SkillMeta, VersionDrift | null>()
+  let largestDrift: { skillVersion: string; drift: VersionDrift } | null = null
+  for (const skill of skillMetas) {
+    if (!currentVersion || !skill.libraryVersion) continue
 
-  const syncState = readSyncState(packageDir)
+    const drift = classifyVersionDrift(skill.libraryVersion, currentVersion)
+    driftBySkill.set(skill, drift)
+    const isLarger =
+      drift !== null &&
+      (largestDrift === null ||
+        DRIFT_RANK[drift] > DRIFT_RANK[largestDrift.drift])
+    if (isLarger) {
+      largestDrift = { skillVersion: skill.libraryVersion, drift }
+    }
+  }
+
+  const firstSkillVersion =
+    skillMetas.find((s) => s.libraryVersion)?.libraryVersion ?? null
+  const skillVersion = largestDrift?.skillVersion ?? firstSkillVersion
+  const versionDrift = largestDrift?.drift ?? null
+
+  const syncRead = readSyncState(packageDir)
+  const syncState = syncRead.state
+  const syncStateSignals = syncRead.problem
+    ? [syncStateProblemSignal(library, syncRead.problem)]
+    : []
 
   const skills: Array<SkillStaleness> = skillMetas.map((skill) => {
     const reasons: Array<string> = []
 
-    if (
-      currentVersion &&
-      skill.libraryVersion &&
-      classifyVersionDrift(skill.libraryVersion, currentVersion) !== null
-    ) {
+    if (skill.libraryVersionIsNotString) {
+      reasons.push(
+        'library_version is not a string; quote it in the SKILL.md frontmatter (for example "1.0")',
+      )
+    }
+
+    if (skill.libraryVersion && !currentVersion) {
+      reasons.push(
+        `the current version could not be determined, so version drift was not checked (library_version ${skill.libraryVersion})`,
+      )
+    }
+
+    if (driftBySkill.get(skill)) {
       reasons.push(
         `version drift (${skill.libraryVersion} → ${currentVersion})`,
       )
     }
 
-    const storedShas = syncState?.skills?.[skill.relName]?.sources_sha ?? {}
+    const stateSkills = syncState?.skills
+    const skillState = stateSkills?.[skill.relName]
+    const storedShas = skillState?.sources_sha ?? {}
+    // A skill added after the first sync has no entry: all its sources are new.
+    const addedAfterSync = stateSkills !== undefined && skillState === undefined
     // Remote SHA comparison needs the GitHub API; the agent does it.
-    if (skill.sources && Object.keys(storedShas).length > 0) {
+    if (
+      skill.sources &&
+      (addedAfterSync || Object.keys(storedShas).length > 0)
+    ) {
       for (const source of skill.sources) {
         if (!storedShas[source]) {
           reasons.push(`new source (${source})`)
@@ -487,19 +668,23 @@ export async function checkStaleness(
     }
   })
 
+  const artifactSignals = buildArtifactSignals({
+    artifactRoot,
+    artifacts,
+    currentVersion,
+    library,
+    packageDir,
+    relPackageDir,
+    skillMetas,
+    skillsByPath,
+  })
+
   return {
     library,
     currentVersion,
     skillVersion,
     versionDrift,
     skills,
-    signals: buildArtifactSignals({
-      artifactRoot,
-      artifacts,
-      currentVersion,
-      library,
-      packageDir,
-      skillMetas,
-    }),
+    signals: [...parseWarningSignals, ...syncStateSignals, ...artifactSignals],
   }
 }

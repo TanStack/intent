@@ -1,6 +1,6 @@
 import { appendFileSync, writeFileSync } from 'node:fs'
 import { formatIntentCommand } from '../shared/command-runner.js'
-import type { StalenessReport } from '../shared/types.js'
+import type { PackageManager, StalenessReport } from '../shared/types.js'
 
 export interface StaleReviewItem {
   type: string
@@ -53,14 +53,19 @@ export function collectStaleReviewItems(
   return items
 }
 
-export function createFailedStaleReviewItem(library: string): StaleReviewItem {
+export function createFailedStaleReviewItem(
+  library: string,
+  message?: string,
+): StaleReviewItem {
+  const reasons = [
+    'The stale check command failed. Review the workflow logs before updating skills.',
+  ]
+  if (message) reasons.push(message)
   return {
     type: 'stale-check-failed',
     library,
     subject: 'intent stale --json',
-    reasons: [
-      'The stale check command failed. Review the workflow logs before updating skills.',
-    ],
+    reasons,
   }
 }
 
@@ -76,7 +81,22 @@ export function createWorkflowAdvisoryReviewItems(
   }))
 }
 
-export function buildStaleReviewBody(items: Array<StaleReviewItem>): string {
+// Markdown does not decode entities inside a code span, so a value shown in
+// one is cleaned instead of entity-escaped: a backtick would end the span and a
+// line break would end a table row. A pipe needs `\|` only inside a table cell.
+function codeSpan(value: string, inTable: boolean): string {
+  const flat = value
+    .replace(/`/g, '')
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+  const text = inTable ? flat.replace(/\|/g, '\\|') : flat
+  return text ? `\`${text}\`` : '-'
+}
+
+export function buildStaleReviewBody(
+  items: Array<StaleReviewItem>,
+  packageManager: PackageManager = 'npm',
+): string {
   const grouped = new Map<string, number>()
   const dataText = (value: string) =>
     value.replace(
@@ -90,32 +110,32 @@ export function buildStaleReviewBody(items: Array<StaleReviewItem>): string {
 
   const signalRows = [...grouped.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([type, count]) => `| \`${dataText(type)}\` | ${count} |`)
+    .map(([type, count]) => `| ${codeSpan(type, true)} | ${count} |`)
 
   const itemRows = items.map((item) => {
-    const subject = item.subject ? `\`${dataText(item.subject)}\`` : '-'
+    const subject = item.subject ? codeSpan(item.subject, true) : '-'
     const reasons = item.reasons.length
       ? item.reasons.map(dataText).join('; ')
       : '-'
-    return `| \`${dataText(item.type)}\` | ${subject} | \`${dataText(item.library)}\` | ${reasons} |`
+    return `| ${codeSpan(item.type, true)} | ${subject} | ${codeSpan(item.library, true)} | ${reasons} |`
   })
 
   const reasonBullets = items.map((item) => {
-    const subject = item.subject ? `\`${dataText(item.subject)}\`` : '`unknown`'
+    const subject = item.subject ? codeSpan(item.subject, false) : '`unknown`'
     const reasons = item.reasons.length
       ? item.reasons.map(dataText).join('; ')
       : 'Intent did not emit a detailed reason for this signal.'
-    return `- \`${dataText(item.type)}\` for ${subject}: ${reasons}`
+    return `- ${codeSpan(item.type, false)} for ${subject}: ${reasons}`
   })
 
   const prompt = [
     'You are helping maintain Intent skills for this repository.',
     '',
-    `Run \`${formatIntentCommand('npm', 'meta generate-skill')}\` and follow the printed procedure, including its review-signals reference.`,
+    `Run \`${formatIntentCommand(packageManager, 'meta generate-skill')}\` and follow the printed procedure, including its review-signals reference.`,
     'Use the current conversation, relevant code/docs change, and review items above as context. Reuse decisions and evidence already available in this repository.',
     'Review signals are investigation inputs, not proof that content must change.',
     '',
-    `Use the review items above. Return a disposition and source evidence for each item, a bounded diff when needed, and task-check results. Identify missing evidence explicitly. For source-review, planning-review, or unmapped-change items, regenerate \`${formatIntentCommand('npm', 'review --json')}\` after edits and record completed outcomes using the source-review procedure.`,
+    `Use the review items above. Return a disposition and source evidence for each item, a bounded diff when needed, and task-check results. Identify missing evidence explicitly. For source-review, planning-review, or unmapped-change items, regenerate \`${formatIntentCommand(packageManager, 'review --json')}\` after edits and record completed outcomes using the source-review procedure.`,
   ].join('\n')
 
   return [
