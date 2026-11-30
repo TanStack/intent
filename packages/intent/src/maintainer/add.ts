@@ -1,12 +1,14 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
-import { stringify } from 'yaml'
+import { isSeq, stringify } from 'yaml'
 import { resolveProjectContext } from '../core/project-context.js'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
 import { isRecord } from '../shared/guards.js'
 import { parseFrontmatter } from '../shared/frontmatter.js'
 import {
   authoringMarker,
+  isActive,
+  isMapEntryFor,
   projectPath,
   readRecord,
   recordPath,
@@ -17,8 +19,9 @@ import {
   skillPath,
 } from './project.js'
 import { writeChanges } from './files.js'
+import type { Document } from 'yaml'
 import type { IntentFsCache } from '../discovery/fs-cache.js'
-import type { MaintainerProject, SkillEntry } from './project.js'
+import type { MaintainerProject, MapEntryOwner, SkillEntry } from './project.js'
 import type { FileChange } from './files.js'
 
 interface AddSkillOptions {
@@ -75,15 +78,19 @@ export function planAddSkills(
   const changes = [...initialChanges]
   const tree = readRecord(project, 'skill_tree.yaml', changes, checked)
   const entries = skillEntries(project, tree, checked)
-  const names = new Set(
-    entries.map((entry) => skillKey(entry.package, skillName(entry))),
-  )
+  const registered = new Map<string, SkillEntry>()
+  const slugs: Array<string> = []
+  for (const entry of entries) {
+    const slug = skillName(entry)
+    const key = skillKey(entry.package, slug)
+    registered.set(key, entry)
+    slugs.push(slug)
+  }
   const registeredPaths = new Set(
     entries.map((entry) => skillPath(project, entry, checked)),
   )
   const map = readRecord(project, 'domain_map.yaml', changes, checked)
-  const mapSkills: Array<Record<string, unknown>> = map.document.toJS().skills
-  const mappedNames = new Set(mapSkills.map((skill) => skill.slug))
+  const mapSkills: Array<unknown> = map.document.toJS().skills
   const specPath = recordPath(project, 'skill_spec.md', checked)
   const specChange = changes.find((change) => change.path === specPath)
   const spec = existsSync(specPath) ? readFileSync(specPath, 'utf8') : null
@@ -99,7 +106,7 @@ export function planAddSkills(
         project,
         name,
         options,
-        names,
+        registered,
         registeredPaths,
         packages,
         fsCache,
@@ -113,12 +120,20 @@ export function planAddSkills(
     }
     const { entry, path, packageDir, manifestName, tasks, change } = addition
     if (change) changes.push(change)
-    names.add(skillKey(entry.package, skillName(entry)))
+    const key = skillKey(packageDir, entry.name)
+    registered.set(key, entry)
     registeredPaths.add(path)
-    tree.document.addIn(['skills'], entry)
-    if (!mappedNames.has(name)) {
-      mappedNames.add(name)
-      map.document.addIn(['skills'], {
+    appendSkill(tree.document, entry)
+    const owner: MapEntryOwner = {
+      slug: entry.name,
+      packageDir,
+      packageName: manifestName,
+      shared: slugs.includes(entry.name),
+    }
+    slugs.push(entry.name)
+    const mapped = mapSkills.some((skill) => isMapEntryFor(skill, owner))
+    if (!mapped) {
+      const mapEntry = {
         name,
         slug: name,
         domain: options.domain,
@@ -126,7 +141,9 @@ export function planAddSkills(
         packages: packageDir ? [manifestName] : undefined,
         tasks,
         covers: [],
-      })
+      }
+      appendSkill(map.document, mapEntry)
+      mapSkills.push(mapEntry)
     }
     nextSpec = `${nextSpec.trimEnd()}\n\n- Registered \`${name}\` in \`${packageDir ?? '.'}\` (domain \`${options.domain}\`).${tasks.length ? ` Developer tasks: ${tasks.join('; ')}.` : ''} ${tasks.length ? 'Decisions and checks' : 'Task coverage, decisions, and checks'} still need to be recorded.\n`
     paths.push(join(packageDir ?? '', entry.path).replaceAll('\\', '/'))
@@ -150,12 +167,20 @@ export function planAddSkills(
   }
 }
 
+// Setup writes `skills: []`. Appending to that flow sequence would keep every
+// later skill inside one bracketed line that people then edit by hand.
+function appendSkill(document: Document, skill: Record<string, unknown>): void {
+  const skills = document.get('skills')
+  if (isSeq(skills)) skills.flow = false
+  document.addIn(['skills'], skill)
+}
+
 // Validate one candidate completely before adding it to the shared batch.
 function prepareAddition(
   project: MaintainerProject,
   name: string | undefined,
   options: AddSkillOptions,
-  names: Set<string>,
+  registered: Map<string, SkillEntry>,
   registeredPaths: Set<string>,
   packages: Map<string, PackageTarget>,
   fsCache: IntentFsCache,
@@ -169,7 +194,14 @@ function prepareAddition(
   if (!options.domain?.trim())
     throw new Error('Choose the task domain with --domain <slug>.')
   const packageDir = options.package === '.' ? undefined : options.package
-  if (names.has(skillKey(packageDir, name)))
+  const key = skillKey(packageDir, name)
+  const existing = registered.get(key)
+  // Sync skips an entry with a status, so editing its SKILL.md changes nothing.
+  if (existing && !isActive(existing))
+    throw new Error(
+      `Skill ${name} is registered with status ${String(existing.status)}. To make it active, delete that status from its entry in ${project.artifacts}/skill_tree.yaml, then run intent maintainer sync.`,
+    )
+  if (existing)
     throw new Error(
       `Skill ${name} is already registered. Edit its SKILL.md, then run intent maintainer sync.`,
     )
@@ -199,6 +231,12 @@ function prepareAddition(
       fsCache.readPackageJsonResult(packageRoot)
     if (!manifest)
       throw error ?? new Error(`Invalid package.json: ${packageRoot}`)
+    // domain_map.yaml and the skill's metadata.library identify a workspace
+    // package by this name.
+    if (packageDir && (typeof manifest.name !== 'string' || !manifest.name))
+      throw new Error(
+        `${packageDir}/package.json needs a "name" before a skill can be registered for that package.`,
+      )
     pkg = { packageRoot, manifestName: manifest.name }
     packages.set(packageDir ?? '', pkg)
   }

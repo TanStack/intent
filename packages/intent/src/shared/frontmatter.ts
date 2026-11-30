@@ -1,5 +1,5 @@
 import { parse as parseYaml } from 'yaml'
-import { isRecord } from './guards.js'
+import { errorMessage, isRecord } from './guards.js'
 import { nodeReadFs } from './fs-identity.js'
 import type { ReadFs } from './fs-identity.js'
 
@@ -20,6 +20,42 @@ export function readScalarField(
   return typeof top === 'string' ? top : undefined
 }
 
+export interface FrontmatterResult {
+  frontmatter: Record<string, unknown> | null
+  /** Why a frontmatter block was found but not usable; null when it parsed or is absent. */
+  error: string | null
+}
+
+/**
+ * Parse YAML frontmatter like `parseFrontmatter`, and say why a block that is
+ * present could not be used instead of returning null for it.
+ */
+export function parseFrontmatterResult(
+  filePath: string | number,
+  fs: ReadFs = nodeReadFs,
+): FrontmatterResult {
+  const content = readFrontmatterRegion(filePath, fs)
+  if (content === null) return { frontmatter: null, error: null }
+  // Editors on Windows save a UTF-8 byte-order mark; a closing fence must be
+  // `---` alone on its line, which is what `validate` accepts.
+  const match = content.match(
+    /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/,
+  )
+  if (!match?.[1]) return { frontmatter: null, error: null }
+  let parsed: unknown
+  try {
+    parsed = parseYaml(match[1])
+  } catch (error) {
+    // The library appends a source excerpt after the first line, and counts
+    // lines from the one after the opening fence.
+    const [reason = ''] = errorMessage(error).split('\n')
+    return { frontmatter: null, error: reason.replace(/:$/, '') }
+  }
+  if (!isRecord(parsed))
+    return { frontmatter: null, error: 'Frontmatter must be a YAML mapping.' }
+  return { frontmatter: parsed, error: null }
+}
+
 /**
  * Parse YAML frontmatter from a path or caller-owned descriptor at offset zero.
  * Returns null if no frontmatter or on error; caller-owned descriptors stay open.
@@ -28,15 +64,7 @@ export function parseFrontmatter(
   filePath: string | number,
   fs: ReadFs = nodeReadFs,
 ): Record<string, unknown> | null {
-  const content = readFrontmatterRegion(filePath, fs)
-  if (content === null) return null
-  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/)
-  if (!match?.[1]) return null
-  try {
-    return parseYaml(match[1]) as Record<string, unknown>
-  } catch {
-    return null
-  }
+  return parseFrontmatterResult(filePath, fs).frontmatter
 }
 
 /** Max bytes read when probing a file's leading frontmatter region. */
@@ -73,7 +101,7 @@ function readFrontmatterRegion(
       // trust the bounded read when it captured the closing fence.
       const truncated =
         bytesRead === FRONTMATTER_READ_LIMIT &&
-        !/\r?\n---/.test(region.slice(3))
+        !/\r?\n---[ \t]*\r?\n/.test(region.slice(3))
       // The positional probe leaves the descriptor at offset zero. Keep the
       // full-read fallback on that descriptor so replacement cannot redirect it.
       return truncated ? fs.readFileSync(fd, 'utf8') : region

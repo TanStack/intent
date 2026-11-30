@@ -415,6 +415,34 @@ function createCli(
   return cli
 }
 
+// cac turns numeric-looking values into numbers, which drops the leading zeros
+// of an abbreviated commit id and the form of a version such as 1.10. Both
+// options name text, so read their original strings from the argument list.
+const textOptionFlags = { base: '--base', setVersion: '--set-version' }
+
+function restoreTextOptions(
+  options: Record<string, unknown>,
+  argv: Array<string>,
+): void {
+  const terminator = argv.indexOf('--')
+  const optionArgs = terminator === -1 ? argv : argv.slice(0, terminator)
+  for (const [key, flag] of Object.entries(textOptionFlags)) {
+    const parsed = options[key]
+    if (typeof parsed !== 'number') continue
+    for (const [index, arg] of optionArgs.entries()) {
+      const original =
+        arg === flag
+          ? optionArgs[index + 1]
+          : arg.startsWith(`${flag}=`)
+            ? arg.slice(flag.length + 1)
+            : undefined
+      if (original === undefined || Number(original) !== parsed) continue
+      options[key] = original
+      break
+    }
+  }
+}
+
 export async function main(
   argv: Array<string> = process.argv.slice(2),
   runtime: InstallCommandRuntime & MaintainerCommandRuntime = {},
@@ -465,6 +493,7 @@ export async function main(
     // cac expects process.argv format: first two entries (binary + script) are ignored
     cli.parse(['intent', 'intent', ...argv], { run: false })
     cli.commands = commands
+    restoreTextOptions(cli.options, argv)
 
     if (cli.options.help) {
       return 0

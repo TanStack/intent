@@ -3443,6 +3443,36 @@ describe('cli commands', () => {
     )
   })
 
+  it('keeps a numeric --set-version value as the text that was typed', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-set-version-num-'))
+    tempDirs.push(root)
+
+    const skillPath = join(root, 'skills', 'db-core', 'SKILL.md')
+    mkdirSync(dirname(skillPath), { recursive: true })
+    writeFileSync(
+      skillPath,
+      [
+        '---',
+        'name: db-core',
+        'description: Core database concepts',
+        'metadata:',
+        '  type: core',
+        '  library: db',
+        '---',
+        '',
+        'Skill content here.',
+        '',
+      ].join('\n'),
+    )
+
+    process.chdir(root)
+
+    const exitCode = await main(['validate', '--set-version', '5'])
+
+    expect(exitCode).toBe(0)
+    expect(readFileSync(skillPath, 'utf8')).toContain('library_version: "5"')
+  })
+
   it('does not set version on a skill whose metadata is not a mapping', async () => {
     const root = mkdtempSync(
       join(realTmpdir, 'intent-cli-set-version-non-map-'),

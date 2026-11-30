@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, relative } from 'node:path'
 import { applyEdits, modify } from 'jsonc-parser'
-import { isRecord } from '../shared/guards.js'
+import { errorMessage, isRecord } from '../shared/guards.js'
 import { parseFrontmatter } from '../shared/frontmatter.js'
 import { stringList } from './add.js'
 import {
@@ -64,23 +64,40 @@ function readJson(
   path: string,
   source = readFileSync(path, 'utf8'),
 ): Record<string, unknown> {
-  const value: unknown = JSON.parse(source)
+  let value: unknown
+  try {
+    value = JSON.parse(source)
+  } catch (error) {
+    throw new Error(`Invalid JSON in ${path}: ${errorMessage(error)}`)
+  }
   if (!isRecord(value)) throw new Error(`Expected a JSON object: ${path}`)
   return value
 }
 
+// Accepts the forms that source review reads from the same `repository`
+// field: an object with `url`, the `github:` shorthand, an scp-style
+// `git@github.com:` address, and any URL on github.com. The owner/repo case is
+// kept because it is printed in install commands.
+function githubRepository(declared: unknown): string {
+  if (isRecord(declared)) return githubRepository(declared.url)
+  if (typeof declared !== 'string') return ''
+  let path = declared
+  if (declared.startsWith('git@github.com:')) {
+    path = declared.slice('git@github.com:'.length)
+  } else if (declared.includes('://')) {
+    if (!URL.canParse(declared)) return ''
+    const url = new URL(declared)
+    if (url.hostname !== 'github.com') return ''
+    path = url.pathname.slice(1)
+  } else if (declared.startsWith('github:')) {
+    path = declared.slice('github:'.length)
+  }
+  return path.match(/^([^/:\s]+\/[^/:\s]+?)(?:\.git)?\/?$/)?.[1] ?? ''
+}
+
 function inferDistributionRepository(project: MaintainerProject): string {
   const manifest = readJson(projectPath(project.root, 'package.json'))
-  const declared = isRecord(manifest.repository)
-    ? manifest.repository.url
-    : manifest.repository
-  return typeof declared === 'string'
-    ? declared
-        .replace(/^git\+/, '')
-        .replace(/^https?:\/\/github\.com\//, '')
-        .replace(/^git@github\.com:/, '')
-        .replace(/\.git$/, '')
-    : ''
+  return githubRepository(manifest.repository)
 }
 
 export function planDistributionChoice(
@@ -146,15 +163,8 @@ export function planDistributionChoice(
     if (missing.length)
       throw new Error(`Repository distribution needs: ${missing.join('; ')}.`)
     const entries = skillEntries(project, tree)
-    for (const selected of skills) {
-      const entry = distributionEntry(entries, selected)
-      if (!entry || !isActive(entry))
-        throw new Error(
-          `Distribution skill is not an implemented tree entry: ${selected}`,
-        )
-      if (!existsSync(skillPath(project, entry)))
-        throw new Error(`Distribution skill is missing: ${selected}`)
-    }
+    for (const selected of skills)
+      exportedSkill(project, entries, skills, selected)
     distribution = { mode: 'repo', repository, name, skills }
   }
   if (JSON.stringify(previous) === JSON.stringify(distribution)) return
@@ -180,6 +190,50 @@ function distributionEntry(
         )}. Repository distribution installs skills by name, so the name must belong to one package.`,
     )
   return matches[0]
+}
+
+interface ExportedSkill {
+  name: string
+  path: string
+}
+
+// Setup and sync apply this one rule, so setup never records a selection that
+// sync, status, and check then refuse to read.
+function exportedSkill(
+  project: MaintainerProject,
+  entries: ReadonlyArray<SkillEntry>,
+  selected: ReadonlyArray<string>,
+  name: string,
+): ExportedSkill {
+  const entry = distributionEntry(entries, name)
+  if (!entry || !isActive(entry))
+    throw new Error(
+      `Distribution skill is not an implemented tree entry: ${name}`,
+    )
+  const path = skillPath(project, entry)
+  if (!existsSync(path))
+    throw new Error(`Distribution skill is missing: ${name}`)
+  const fm = parseFrontmatter(path)
+  if (!isRecord(fm) || fm.name !== name || !skillNamePattern.test(name))
+    throw new Error(`Invalid distribution skill identity: ${name}`)
+  if (readFileSync(path, 'utf8').includes(authoringMarker))
+    throw new Error(
+      `Finish authoring ${name} before generating distribution files.`,
+    )
+  const requires = stringList(fm.requires ?? [], `${name} requires`)
+  for (const dependency of requires) {
+    const registered = entries.some(
+      (skill) =>
+        skill.package === entry.package &&
+        (skill.slug ?? skill.name) === dependency,
+    )
+    if (registered && !selected.includes(dependency))
+      throw new Error(
+        `Select prerequisite ${dependency} explicitly alongside ${name}.`,
+      )
+  }
+  const exportedPath = relative(project.root, path).replaceAll('\\', '/')
+  return { name, path: exportedPath }
 }
 
 function jsonChange(
@@ -231,44 +285,9 @@ export function planDistribution(
     return { changes, commands, mode: config.mode }
   const { name, repository } = config
   const selected = config.mode === 'repo' ? config.skills! : []
-  const exported: Array<{ name: string; path: string }> = []
-  for (const selectedName of selected) {
-    const entry = distributionEntry(entries, selectedName)
-    if (!entry || !isActive(entry))
-      throw new Error(`Distribution skill is not implemented: ${selectedName}`)
-    const path = skillPath(project, entry)
-    const fm = parseFrontmatter(path)
-    if (
-      !isRecord(fm) ||
-      fm.name !== selectedName ||
-      !skillNamePattern.test(selectedName)
-    )
-      throw new Error(`Invalid distribution skill identity: ${selectedName}`)
-    if (readFileSync(path, 'utf8').includes(authoringMarker))
-      throw new Error(
-        `Finish authoring ${selectedName} before generating distribution files.`,
-      )
-    for (const dependency of stringList(
-      fm.requires ?? [],
-      `${selectedName} requires`,
-    )) {
-      if (
-        entries.some(
-          (skill) =>
-            skill.package === entry.package &&
-            (skill.slug ?? skill.name) === dependency,
-        ) &&
-        !selected.includes(dependency)
-      )
-        throw new Error(
-          `Select prerequisite ${dependency} explicitly alongside ${selectedName}.`,
-        )
-    }
-    exported.push({
-      name: selectedName,
-      path: relative(project.root, path).replaceAll('\\', '/'),
-    })
-  }
+  const exported = selected.map((selectedName) =>
+    exportedSkill(project, entries, selected, selectedName),
+  )
   const paths = exported.map((skill) => `./${dirname(skill.path)}`)
   for (const directory of ['.claude-plugin', '.cursor-plugin']) {
     const pluginPath = `${directory}/plugin.json`
