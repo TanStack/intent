@@ -5,7 +5,9 @@ const runnerByPackageManager: Record<PackageManager, string> = {
   npm: 'npm exec --no -- intent',
   pnpm: 'pnpm exec intent',
   unknown: 'npm exec --no -- intent',
-  yarn: 'yarn exec intent',
+  // Yarn 1 prints a banner and a "Done" line on stdout unless --silent is set,
+  // and takes --json for itself unless the arguments follow `--`.
+  yarn: 'yarn --silent exec -- intent',
 }
 
 /** Use argument arrays for discovered identifiers; strings are trusted templates. */

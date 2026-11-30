@@ -112,9 +112,11 @@ describe('discovered command arguments', () => {
           expect(actual).toEqual([
             ...(runner === 'bun'
               ? ['--no-install', '--package', '@tanstack/intent', 'intent']
-              : runner === 'pnpm' || runner === 'yarn'
-                ? ['exec', 'intent']
-                : ['exec', '--no', '--', 'intent']),
+              : runner === 'yarn'
+                ? ['--silent', 'exec', '--', 'intent']
+                : runner === 'pnpm'
+                  ? ['exec', 'intent']
+                  : ['exec', '--no', '--', 'intent']),
             'load',
             use,
             '--global',

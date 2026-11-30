@@ -53,6 +53,48 @@ describe('intent hook policy', () => {
     expect(parseIntentInvocation(undefined)).toBeUndefined()
   })
 
+  it('parses a command on a later line or after an environment assignment', () => {
+    expect(
+      parseIntentInvocation('cd packages/a\npnpm exec intent list'),
+    ).toEqual({ action: 'list' })
+    expect(
+      parseIntentInvocation('INTENT_AUDIENCE=agent pnpm exec intent list'),
+    ).toEqual({ action: 'list' })
+    expect(parseIntentInvocation('A=1 B=2 intent load @tanstack/x#y')).toEqual({
+      action: 'load',
+      skillUse: '@tanstack/x#y',
+    })
+  })
+
+  it('takes list and load only as whole words', () => {
+    expect(parseIntentInvocation('pnpm exec intent listen')).toBeUndefined()
+    expect(parseIntentInvocation('intent list-all')).toBeUndefined()
+    expect(parseIntentInvocation('intent loader @tanstack/x#y')).toBeUndefined()
+    expect(
+      parseIntentInvocation('(cd packages/a && pnpm exec intent list)'),
+    ).toEqual({ action: 'list' })
+  })
+
+  it('never takes an option for the skill of a load', () => {
+    expect(parseIntentInvocation('intent load --help')).toBeUndefined()
+    expect(parseIntentInvocation('intent load --json @tanstack/x#y')).toEqual({
+      action: 'load',
+      skillUse: '@tanstack/x#y',
+    })
+  })
+
+  it('parses the Yarn runner that passes every argument to intent', () => {
+    expect(
+      parseIntentInvocation('yarn --silent exec -- intent list --json'),
+    ).toEqual({ action: 'list' })
+    expect(
+      parseIntentInvocation('yarn --silent exec -- intent load @tanstack/x#y'),
+    ).toEqual({ action: 'load', skillUse: '@tanstack/x#y' })
+    expect(parseIntentInvocation('yarn exec intent list')).toEqual({
+      action: 'list',
+    })
+  })
+
   it('lists the edit tools gated per agent', () => {
     expect(EDIT_TOOLS_BY_AGENT.copilot.has('Write')).toBe(true)
     expect(EDIT_TOOLS_BY_AGENT.claude.has('Edit')).toBe(true)

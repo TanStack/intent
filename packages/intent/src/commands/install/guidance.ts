@@ -1,22 +1,26 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
-import { parse as parseYaml } from 'yaml'
+import { stripVTControlCharacters } from 'node:util'
 import { formatIntentCommand } from '../../shared/command-runner.js'
 import { repositoryWritePath } from '../../shared/write-path.js'
 import { errorMessage } from '../../shared/guards.js'
 import { writeChanges } from '../../maintainer/files.js'
-import { parseIntentInvocation } from '../../hooks/policy.js'
 import { isGeneratedMappingSkill } from '../../skills/categories.js'
-import { formatSkillUse, parseSkillUse } from '../../skills/use.js'
+import { formatSkillUse } from '../../skills/use.js'
 import type { FileChange } from '../../maintainer/files.js'
 import type { ScanResult, SkillEntry } from '../../shared/types.js'
 
-type GuidanceNamespace = 'intent-skills' | 'intent-maintainer'
+export type GuidanceNamespace = 'intent-skills' | 'intent-maintainer'
 
 const INTENT_SKILLS_START = '<!-- intent-skills:start -->'
 const INTENT_SKILLS_END = '<!-- intent-skills:end -->'
-const LOCAL_PATH_VALUE_PATTERN =
-  /(?:^|[\s"'])(?:\.{1,2}[\\/]|~[\\/]|[A-Za-z]:[\\/]|\/(?:Users|home|private|tmp|var\/folders)[\\/]|[^\s"']*(?:node_modules|\.pnpm|\.bun|\.yarn|\.intent)[\\/])/i
+// `intent validate` rejects a longer description, so the cut never changes
+// the phrase of a valid skill.
+const MAX_FOR_LENGTH = 1024
+// Agents and renderers honor a byte-order mark and YAML front matter only at
+// the start of the file, so a new block goes after them.
+const LEADING_FRONT_MATTER =
+  /^\uFEFF?(?:---\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$))?/
 
 const SUPPORTED_AGENT_CONFIG_FILES = [
   'AGENTS.md',
@@ -62,8 +66,23 @@ interface IntentSkillsVerificationResult {
   ok: boolean
 }
 
+interface IntentSkillsBlockPlan {
+  result: WriteIntentSkillsBlockResult
+  change?: FileChange
+}
+
 function normalizeBlock(content: string): string {
   return content.replace(/\r\n/g, '\n').trimEnd()
+}
+
+// A marker counts only when it is alone on its line, so a sentence that names
+// a marker is never taken as a block boundary. A byte-order mark may precede
+// a marker on the first line.
+function findMarkerLine(content: string, marker: string, from: number): number {
+  const markerLine = new RegExp(`^[ \\t\\uFEFF]*${marker}[ \\t]*$`, 'gm')
+  markerLine.lastIndex = from
+  const match = markerLine.exec(content)
+  return match ? match.index + match[0].indexOf(marker) : -1
 }
 
 function readManagedBlock(
@@ -76,14 +95,15 @@ function readManagedBlock(
 } {
   const startMarker = `<!-- ${namespace}:start -->`
   const endMarker = `<!-- ${namespace}:end -->`
-  const start = content.indexOf(startMarker)
+  const start = findMarkerLine(content, startMarker, 0)
   const errors: Array<string> = []
   if (start === -1) errors.push(`Missing ${namespace} start marker.`)
 
-  const endMarkerStart =
-    start === -1
-      ? content.indexOf(endMarker)
-      : content.indexOf(endMarker, start)
+  const endMarkerStart = findMarkerLine(
+    content,
+    endMarker,
+    start === -1 ? 0 : start,
+  )
   if (endMarkerStart === -1) errors.push(`Missing ${namespace} end marker.`)
 
   const hasMarker = start !== -1 || endMarkerStart !== -1
@@ -104,172 +124,22 @@ function readManagedBlock(
   }
 }
 
-function parseSkillsList(block: string): {
-  errors: Array<string>
-  mappings: Array<unknown>
-} {
-  const yamlBody = normalizeBlock(block)
-    .split('\n')
-    .filter(
-      (line) => line !== INTENT_SKILLS_START && line !== INTENT_SKILLS_END,
-    )
-    .join('\n')
+function verifyManagedBlock(
+  content: string,
+  expectedBlock: string,
+  namespace: GuidanceNamespace,
+): IntentSkillsVerificationResult {
+  const { managedBlock, errors } = readManagedBlock(content, namespace)
+  if (!managedBlock) return { errors, ok: false }
 
-  try {
-    const parsed = parseYaml(yamlBody) as {
-      tanstackIntent?: unknown
-    } | null
-    if (!parsed || !Array.isArray(parsed.tanstackIntent)) {
-      return {
-        errors: ['Managed block must contain a tanstackIntent list.'],
-        mappings: [],
-      }
-    }
-
-    return { errors: [], mappings: parsed.tanstackIntent }
-  } catch (err) {
+  if (normalizeBlock(managedBlock.text) !== normalizeBlock(expectedBlock)) {
     return {
-      errors: [`Managed block contains invalid YAML: ${errorMessage(err)}`],
-      mappings: [],
-    }
-  }
-}
-
-function containsLocalPathValue(value: string): boolean {
-  return LOCAL_PATH_VALUE_PATTERN.test(value)
-}
-
-function parseLoadedSkillUse(command: string): string | null {
-  const invocation = parseIntentInvocation(command)
-  return invocation?.action === 'load' ? (invocation.skillUse ?? null) : null
-}
-
-export function verifyIntentSkillsBlockFile({
-  expectedBlock,
-  expectedMappingCount,
-  targetPath,
-  namespace = 'intent-skills',
-}: {
-  expectedBlock: string
-  expectedMappingCount?: number
-  targetPath: string
-  namespace?: GuidanceNamespace
-}): IntentSkillsVerificationResult {
-  const errors: Array<string> = []
-
-  if (!existsSync(targetPath)) {
-    return {
-      errors: [`Agent config file was not created: ${targetPath}`],
+      errors: ['Managed block does not match generated mappings.'],
       ok: false,
     }
   }
 
-  const { managedBlock, errors: markerErrors } = readManagedBlock(
-    readFileSync(targetPath, 'utf8'),
-    namespace,
-  )
-  errors.push(...markerErrors)
-
-  if (!managedBlock) {
-    return { errors, ok: false }
-  }
-
-  const block = managedBlock.text
-  if (normalizeBlock(block) !== normalizeBlock(expectedBlock)) {
-    errors.push('Managed block does not match generated mappings.')
-  }
-
-  if (containsLocalPathValue(block)) {
-    errors.push('Managed block must not include local file paths.')
-  }
-
-  if (expectedMappingCount === undefined) {
-    return {
-      errors,
-      ok: errors.length === 0,
-    }
-  }
-
-  const { mappings, errors: parseErrors } = parseSkillsList(block)
-  errors.push(...parseErrors)
-  if (mappings.length !== expectedMappingCount) {
-    errors.push(
-      `Expected ${expectedMappingCount} skill mappings, found ${mappings.length}.`,
-    )
-  }
-
-  for (const mappingValue of mappings) {
-    if (!mappingValue || typeof mappingValue !== 'object') {
-      errors.push('Each skill mapping must be an object.')
-      continue
-    }
-
-    const mapping = mappingValue as {
-      for?: unknown
-      id?: unknown
-      run?: unknown
-      use?: unknown
-      when?: unknown
-    }
-
-    if (mapping.use !== undefined) {
-      errors.push('Skill mappings must use `id` entries, not `use`.')
-    }
-
-    if (mapping.when !== undefined) {
-      errors.push('Skill mappings must use compact `for` entries, not `when`.')
-    }
-
-    let parsedId: ReturnType<typeof parseSkillUse> | null = null
-
-    if (typeof mapping.id !== 'string') {
-      errors.push('Each skill mapping must include an `id` field.')
-    } else {
-      try {
-        parsedId = parseSkillUse(mapping.id)
-      } catch (err) {
-        errors.push(errorMessage(err))
-      }
-
-      if (containsLocalPathValue(mapping.id)) {
-        errors.push('Skill mapping `id` must not include local file paths.')
-      }
-    }
-
-    if (typeof mapping.run !== 'string' || mapping.run.trim() === '') {
-      errors.push('Each skill mapping must include a non-empty `run` field.')
-    } else {
-      const loadedSkillUse = parseLoadedSkillUse(mapping.run)
-      if (!loadedSkillUse) {
-        errors.push('Each skill mapping `run` must load its `id`.')
-      } else if (parsedId) {
-        const expectedSkillUse = formatSkillUse(
-          parsedId.packageName,
-          parsedId.skillName,
-        )
-        if (loadedSkillUse !== expectedSkillUse) {
-          errors.push(
-            `Skill mapping \`run\` must load matching \`id\` ${expectedSkillUse}.`,
-          )
-        }
-      }
-
-      if (containsLocalPathValue(mapping.run)) {
-        errors.push('Skill mapping `run` must not include local file paths.')
-      }
-    }
-
-    if (typeof mapping.for !== 'string' || mapping.for.trim() === '') {
-      errors.push('Each skill mapping must include a non-empty `for` field.')
-    } else if (containsLocalPathValue(mapping.for)) {
-      errors.push('Skill mapping `for` must not include local file paths.')
-    }
-  }
-
-  return {
-    errors,
-    ok: errors.length === 0,
-  }
+  return { errors: [], ok: true }
 }
 
 export function resolveIntentSkillsBlockTargetPath(
@@ -286,17 +156,78 @@ export function resolveIntentSkillsBlockTargetPath(
   )
 }
 
+// The locale is fixed so that the block has the same order on every machine:
+// without one, the order follows the locale of the machine that runs install.
 function compareNames(a: { name: string }, b: { name: string }): number {
-  return a.name.localeCompare(b.name)
+  return a.name.localeCompare(b.name, 'en')
 }
 
 function quoteYamlString(value: string): string {
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t')}"`
 }
 
+// The description is third-party text. It is written into a user file and
+// printed by --dry-run, so it must hold no terminal control character and no
+// HTML comment delimiter (a delimiter could hide or imitate a block marker).
+// Stripping whole escape sequences can leave a bare ESC, so every remaining
+// control character goes too. Each removed part becomes a space, so the text
+// around it cannot join into a new sequence or delimiter.
 function formatWhen(packageName: string, skill: SkillEntry): string {
-  const description = skill.description.replace(/\s+/g, ' ').trim()
-  return description || `Use ${packageName} ${skill.name}`
+  const description = stripVTControlCharacters(skill.description)
+    .replace(/\p{Cc}|<!--|-->/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (description === '') return `Use ${packageName} ${skill.name}`
+  if (description.length <= MAX_FOR_LENGTH) return description
+
+  // Cut on code points: half of a surrogate pair is written as U+FFFD, which
+  // never equals the generated text again.
+  const codePoints = Array.from(description)
+  const head = codePoints.slice(0, MAX_FOR_LENGTH - 3).join('')
+  return `${head}...`
+}
+
+function formatMappingLines(
+  packageManager: ScanResult['packageManager'],
+  packageName: string,
+  skill: SkillEntry,
+): Array<string> {
+  const skillUse = formatSkillUse(packageName, skill.name)
+  const loadCommand = formatIntentCommand(packageManager, [
+    'load',
+    `${packageName}#${skill.name}`,
+  ])
+  const when = formatWhen(packageName, skill)
+  return [
+    `  - id: ${quoteYamlString(skillUse)}`,
+    `    run: ${quoteYamlString(loadCommand)}`,
+    `    for: ${quoteYamlString(when)}`,
+  ]
+}
+
+// buildIntentSkillsBlock refuses a whole scan when one mapping cannot be
+// written as a safe command. `install --map` drops that skill and names it,
+// so one odd folder name does not block every other mapping.
+export function skipUnmappableSkills(scanResult: ScanResult): ScanResult {
+  const warnings = [...scanResult.warnings]
+  const packages = scanResult.packages.map((pkg) => {
+    const skills = pkg.skills.filter((skill) => {
+      if (!isGeneratedMappingSkill(skill)) return true
+
+      try {
+        formatMappingLines(scanResult.packageManager, pkg.name, skill)
+        return true
+      } catch (err) {
+        const skillUse = JSON.stringify(`${pkg.name}#${skill.name}`)
+        warnings.push(
+          `No mapping written for ${skillUse}: ${errorMessage(err)}`,
+        )
+        return false
+      }
+    })
+    return { ...pkg, skills }
+  })
+  return { ...scanResult, packages, warnings }
 }
 
 export function buildIntentSkillsBlock(
@@ -314,18 +245,12 @@ export function buildIntentSkillsBlock(
       if (!isGeneratedMappingSkill(skill)) continue
 
       mappingCount++
-      lines.push(
-        `  - id: ${quoteYamlString(formatSkillUse(pkg.name, skill.name))}`,
+      const mappingLines = formatMappingLines(
+        scanResult.packageManager,
+        pkg.name,
+        skill,
       )
-      lines.push(
-        `    run: ${quoteYamlString(
-          formatIntentCommand(scanResult.packageManager, [
-            'load',
-            `${pkg.name}#${skill.name}`,
-          ]),
-        )}`,
-      )
-      lines.push(`    for: ${quoteYamlString(formatWhen(pkg.name, skill))}`)
+      lines.push(...mappingLines)
     }
   }
 
@@ -411,7 +336,15 @@ function findExistingConfigWithManagedBlock(
   managedBlock: ManagedBlock
 } | null {
   for (const file of SUPPORTED_AGENT_CONFIG_FILES) {
-    const filePath = repositoryWritePath(root, join(root, file))
+    let filePath: string
+    try {
+      filePath = repositoryWritePath(root, join(root, file))
+    } catch {
+      // A link that leaves the repository or dangles cannot be the write
+      // target, so it is not a candidate. The target that is chosen still
+      // passes the same check.
+      continue
+    }
     if (!existsSync(filePath)) continue
 
     const content = readFileSync(filePath, 'utf8')
@@ -430,6 +363,28 @@ function findExistingConfigWithManagedBlock(
   return null
 }
 
+// Only the first supported file that holds a block is updated. The caller
+// reports the others, which keep their old block.
+export function findOtherManagedBlockFiles(
+  root: string,
+  targetPath: string,
+  namespace: GuidanceNamespace,
+): Array<string> {
+  const target = realpathSync(targetPath)
+  const otherFiles: Array<string> = []
+
+  for (const file of SUPPORTED_AGENT_CONFIG_FILES) {
+    const filePath = join(root, file)
+    // A link to the target is the file that was updated, not a second copy.
+    if (!existsSync(filePath) || realpathSync(filePath) === target) continue
+
+    const content = readFileSync(filePath, 'utf8')
+    if (readManagedBlock(content, namespace).managedBlock) otherFiles.push(file)
+  }
+
+  return otherFiles
+}
+
 function replaceManagedBlock(
   content: string,
   managedBlock: ManagedBlock,
@@ -440,16 +395,13 @@ function replaceManagedBlock(
   return `${content.slice(0, managedBlock.start)}${styledBlock}${content.slice(managedBlock.end)}`
 }
 
-export function planIntentSkillsBlock({
+function planBlockChange({
   block,
   mappingCount,
   root,
   skipWhenEmpty = true,
   namespace = 'intent-skills',
-}: WriteIntentSkillsBlockOptions): {
-  result: WriteIntentSkillsBlockResult
-  change?: FileChange
-} {
+}: WriteIntentSkillsBlockOptions): IntentSkillsBlockPlan {
   if (mappingCount === 0 && skipWhenEmpty) {
     return {
       result: {
@@ -498,8 +450,13 @@ export function planIntentSkillsBlock({
   if (existsSync(targetPath)) {
     const currentContent = readFileSync(targetPath, 'utf8')
     const newline = detectNewline(currentContent)
-    const separator = currentContent === '' ? '' : newline
-    const nextContent = `${withNewlineStyle(block, newline)}${separator}${currentContent}`
+    const rest = currentContent.replace(LEADING_FRONT_MATTER, '')
+    const leading = currentContent.slice(0, currentContent.length - rest.length)
+    // Front matter that ends the file has no line break after its last fence.
+    const leadingBreak = /---[ \t]*$/.test(leading) ? newline : ''
+    const separator = rest === '' ? '' : newline
+    const styledBlock = withNewlineStyle(block, newline)
+    const nextContent = `${leading}${leadingBreak}${styledBlock}${separator}${rest}`
 
     return {
       change: {
@@ -523,6 +480,29 @@ export function planIntentSkillsBlock({
       targetPath,
     },
   }
+}
+
+// Every writer of a managed block plans through this check, so content that
+// would not read back as the generated block is never written.
+export function planIntentSkillsBlock(
+  options: WriteIntentSkillsBlockOptions,
+): IntentSkillsBlockPlan {
+  const plan = planBlockChange(options)
+  if (!plan.change) return plan
+
+  const namespace = options.namespace ?? 'intent-skills'
+  const verification = verifyManagedBlock(
+    plan.change.content,
+    options.block,
+    namespace,
+  )
+  if (!verification.ok) {
+    throw new Error(
+      `Cannot write the ${namespace} block to ${plan.change.path}: ${verification.errors.join(' ')}`,
+    )
+  }
+
+  return plan
 }
 
 export function writeIntentSkillsBlock(

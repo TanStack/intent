@@ -13,17 +13,28 @@ import {
   buildIntentSkillGuidanceBlock,
   buildIntentSkillsBlock,
   buildMaintainerGuidanceBlock,
+  findOtherManagedBlockFiles,
+  planIntentSkillsBlock,
   resolveIntentSkillsBlockTargetPath,
-  verifyIntentSkillsBlockFile,
+  skipUnmappableSkills,
   writeIntentSkillsBlock,
 } from './guidance.js'
 import { setupInitialPermissions } from './permissions.js'
 import type { GlobalScanFlags } from '../support.js'
 import type { IntentCoreOptions } from '../../core/index.js'
-import type { ScanResult } from '../../shared/types.js'
+import type { PackageManager, ScanResult } from '../../shared/types.js'
+import type { GuidanceNamespace } from './guidance.js'
 import type { PermissionPrompts, PermissionSetupResult } from './permissions.js'
 
-export const INSTALL_PROMPT = `You are an AI assistant helping a developer set up skill-to-task mappings for their project.
+function buildInstallPrompt(packageManager: PackageManager): string {
+  const listCommand = formatIntentCommand(packageManager, 'list')
+  const listGlobalCommand = formatIntentCommand(packageManager, 'list --global')
+  const loadCommand = formatIntentCommand(
+    packageManager,
+    'load @scope/package#skill-name',
+  )
+
+  return `You are an AI assistant helping a developer set up skill-to-task mappings for their project.
 
 Goal: create or update one agent config file with an intent-skills mapping block.
 
@@ -48,11 +59,11 @@ Follow these steps in order:
    - If not found: continue to step 2.
 
 2. DISCOVER AVAILABLE SKILLS
-   Run: \`npm exec --no -- intent list\`
+   Run: \`${listCommand}\`
    This scans project-local node_modules by default and outputs each package and skill's name,
    description, and source.
    If the user explicitly wants globally installed skills included, run:
-   \`npm exec --no -- intent list --global\`
+   \`${listGlobalCommand}\`
    This works best in Node-compatible environments (npm, pnpm, Bun, or Deno npm interop
    with node_modules enabled).
    If no skills are found, do not create a config file. Report: "No intent-enabled skills found."
@@ -70,7 +81,7 @@ Follow these steps in order:
    - Include slash-named sub-skills when no parent mapping exists, or when they describe distinct user tasks.
    - If the proposed block would exceed 12 mappings, show the full discovered list and ask which packages
      or skill groups to include before writing.
-   - Add one fallback note telling the agent to run \`npm exec --no -- intent list\` for less common local skills.
+   - Add one fallback note telling the agent to run \`${listCommand}\` for less common local skills.
 
    Based on the repository scan and the coverage rule, propose the skill-to-task mappings.
    For each one explain:
@@ -95,7 +106,7 @@ Follow these steps in order:
 # TanStack Intent - before editing files, run the matching guidance command.
 tanstackIntent:
   - id: "@scope/package#skill-name"
-    run: "npm exec --no -- intent load @scope/package#skill-name"
+    run: "${loadCommand}"
     for: "describe the task or code area here"
 <!-- intent-skills:end -->
 
@@ -125,6 +136,7 @@ tanstackIntent:
    - Whether it was created, updated, or already contained a valid block
    - The number of mappings
    - The verification result`
+}
 
 export interface InstallCommandOptions extends GlobalScanFlags {
   maintainer?: boolean
@@ -197,6 +209,22 @@ function printWriteResult({
   }
 }
 
+function otherBlockWarnings(
+  targetPath: string,
+  namespace: GuidanceNamespace,
+): Array<string> {
+  const target = formatTargetPath(targetPath)
+  const otherFiles = findOtherManagedBlockFiles(
+    process.cwd(),
+    targetPath,
+    namespace,
+  )
+  return otherFiles.map(
+    (file) =>
+      `${file} also contains an ${namespace} block. Only ${target} was updated.`,
+  )
+}
+
 export async function runInstallCommand(
   options: InstallCommandOptions,
   scanIntentsOrFail: (coreOptions?: IntentCoreOptions) => Promise<ScanResult>,
@@ -234,21 +262,14 @@ export async function runInstallCommand(
       skipWhenEmpty: false,
     })
     if (!result.targetPath) fail('Maintainer guidance target was not created.')
-    const verification = verifyIntentSkillsBlockFile({
-      expectedBlock: generated.block,
-      targetPath: result.targetPath,
-      namespace,
-    })
-    if (!verification.ok)
-      fail(
-        `Maintainer setup verification failed: ${verification.errors.join(' ')}`,
-      )
     console.log(
       `Maintainer guidance: ${result.status} ${formatTargetPath(result.targetPath)}.`,
     )
     console.log(
       'Maintainer instructions are installed. Run intent maintainer setup to initialize the command workflow.',
     )
+    const staleBlockWarnings = otherBlockWarnings(result.targetPath, namespace)
+    printWarnings(staleBlockWarnings)
     return
   }
 
@@ -267,7 +288,13 @@ export async function runInstallCommand(
     )
   }
   if (options.printPrompt) {
-    console.log(INSTALL_PROMPT)
+    if (options.map || options.dryRun || options.global || options.globalOnly) {
+      fail(
+        '--print-prompt cannot be combined with --map, --dry-run, --global, or --global-only.',
+      )
+    }
+    const prompt = buildInstallPrompt(detectPackageManager())
+    console.log(prompt)
     return
   }
 
@@ -275,7 +302,17 @@ export async function runInstallCommand(
   const noticeOptions = noticeOptionsFromGlobalFlags(options)
 
   if (!options.map) {
+    if (options.global || options.globalOnly) {
+      fail('--global and --global-only cannot be used without --map.')
+    }
     const policy = readSkillSourcesConfig(process.cwd())
+    const packageManager = detectPackageManager()
+    const generated = buildIntentSkillGuidanceBlock(packageManager)
+    const guidanceOptions = {
+      ...generated,
+      root: process.cwd(),
+      skipWhenEmpty: false,
+    }
     let permissions: PermissionSetupResult | null = null
 
     if (policy.mode === 'absent' || options.review) {
@@ -283,6 +320,15 @@ export async function runInstallCommand(
         fail(
           'Permissions: failed: intent.skills is not configured. Run `intent install` in an interactive terminal to review and confirm permissions.',
         )
+      }
+
+      // A guidance target that cannot be written must fail before the
+      // permissions are saved: a later run skips the permission step. The
+      // block is planned again at the write, after the prompts.
+      try {
+        planIntentSkillsBlock(guidanceOptions)
+      } catch (error) {
+        fail(`Guidance: failed: ${thrownMessage(error)}`)
       }
 
       try {
@@ -313,9 +359,6 @@ export async function runInstallCommand(
       )
     }
 
-    const packageManager = detectPackageManager()
-    const generated = buildIntentSkillGuidanceBlock(packageManager)
-
     if (options.dryRun) {
       const targetPath = resolveIntentSkillsBlockTargetPath(process.cwd())
       console.log(
@@ -328,31 +371,13 @@ export async function runInstallCommand(
     const available =
       permissions && !permissions.available ? await scanIntentsOrFail() : null
     try {
-      const result = writeIntentSkillsBlock({
-        ...generated,
-        root: process.cwd(),
-        skipWhenEmpty: false,
-      })
+      const result = writeIntentSkillsBlock(guidanceOptions)
 
       if (!result.targetPath) {
         fail('Install guidance target was not created.')
       }
 
-      const verification = verifyIntentSkillsBlockFile({
-        expectedBlock: generated.block,
-        targetPath: result.targetPath,
-      })
-
       const target = formatTargetPath(result.targetPath)
-      if (!verification.ok) {
-        fail(
-          [
-            `Install verification failed for ${target}:`,
-            ...verification.errors.map((error) => `- ${error}`),
-          ].join('\n'),
-        )
-      }
-
       if (permissions) {
         console.log(`Guidance: ${result.status} ${target}.`)
       } else {
@@ -376,6 +401,11 @@ export async function runInstallCommand(
           console.log('To change permissions, run intent install --review.')
         }
       }
+      const staleBlockWarnings = otherBlockWarnings(
+        result.targetPath,
+        'intent-skills',
+      )
+      printWarnings(staleBlockWarnings)
       return
     } catch (error) {
       if (permissions) fail(`Guidance: failed: ${thrownMessage(error)}`)
@@ -383,7 +413,8 @@ export async function runInstallCommand(
     }
   }
 
-  const scanResult = await scanIntentsOrFail(coreOptions)
+  const discovered = await scanIntentsOrFail(coreOptions)
+  const scanResult = skipUnmappableSkills(discovered)
   const generated = buildIntentSkillsBlock(scanResult)
 
   if (options.dryRun) {
@@ -420,25 +451,13 @@ export async function runInstallCommand(
     return
   }
 
-  const target = formatTargetPath(result.targetPath)
-  const verification = verifyIntentSkillsBlockFile({
-    expectedBlock: generated.block,
-    expectedMappingCount: generated.mappingCount,
-    targetPath: result.targetPath,
-  })
-
-  if (!verification.ok) {
-    fail(
-      [
-        `Install verification failed for ${target}:`,
-        ...verification.errors.map((error) => `- ${error}`),
-      ].join('\n'),
-    )
-  }
-
   printWriteResult(result)
   printPlacementTip(result.targetPath)
 
-  printWarnings(scanResult.warnings)
+  const staleBlockWarnings = otherBlockWarnings(
+    result.targetPath,
+    'intent-skills',
+  )
+  printWarnings([...scanResult.warnings, ...staleBlockWarnings])
   printNotices(scanResult.notices, noticeOptions)
 }

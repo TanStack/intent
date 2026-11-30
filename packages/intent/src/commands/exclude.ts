@@ -1,8 +1,17 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { fail } from '../shared/cli-error.js'
 import { errorMessage } from '../shared/guards.js'
-import { compileExcludePatterns } from '../core/excludes.js'
+import {
+  compileExcludePatterns,
+  getEffectiveExcludePatterns,
+} from '../core/excludes.js'
+import { resolveProjectContext } from '../core/project-context.js'
+import {
+  preparePackageExcludeUpdate,
+  readPackageExcludes,
+  writePreparedPackageSkillsUpdate,
+} from './install/package-json.js'
 
 export interface ExcludeCommandOptions {
   json?: boolean
@@ -17,66 +26,26 @@ function normalizeAction(action: string | undefined): ExcludeAction {
   fail(`Unknown exclude action: ${action}. Expected list, add, or remove.`)
 }
 
-function readPackageJson(cwd: string): Record<string, unknown> {
-  const packageJsonPath = join(cwd, 'package.json')
-  if (!existsSync(packageJsonPath)) {
-    fail(`No package.json found in ${cwd}`)
-  }
-
-  try {
-    return JSON.parse(readFileSync(packageJsonPath, 'utf8')) as Record<
-      string,
-      unknown
-    >
-  } catch (err) {
-    fail(`Failed to parse ${packageJsonPath}: ${errorMessage(err)}`)
-  }
+function readConfiguredExcludes(packageJsonPath: string): Array<string> {
+  const excludes = readPackageExcludes(packageJsonPath)
+  return excludes.map((entry) => entry.trim()).filter(Boolean)
 }
 
-function readConfiguredExcludes(pkg: Record<string, unknown>): Array<string> {
-  const intent = pkg.intent
-  if (intent === undefined) return []
-  if (!intent || typeof intent !== 'object') {
-    fail('Invalid package.json: intent must be an object when present.')
-  }
-
-  const raw = (intent as Record<string, unknown>).exclude
-  if (raw === undefined) return []
-  if (!Array.isArray(raw)) {
-    fail('Invalid package.json: intent.exclude must be an array of strings.')
-  }
-
-  const excludes: Array<string> = []
-  for (const entry of raw) {
-    if (typeof entry !== 'string') {
-      fail('Invalid package.json: intent.exclude must contain only strings.')
-    }
-    const trimmed = entry.trim()
-    if (trimmed.length === 0) continue
-    excludes.push(trimmed)
-  }
-  return excludes
+// intent.exclude is combined from the workspace root down to this directory.
+// Reading from the parent directory gives the patterns that apply here but
+// are set in a parent package.json, which this command does not edit.
+function readInheritedExcludes(cwd: string): Array<string> {
+  const context = resolveProjectContext({ cwd })
+  const parentContext = { ...context, cwd: dirname(cwd) }
+  return getEffectiveExcludePatterns({}, parentContext)
 }
 
-function setConfiguredExcludes(
-  pkg: Record<string, unknown>,
+function writeConfiguredExcludes(
+  packageJsonPath: string,
   excludes: Array<string>,
 ): void {
-  const intent =
-    pkg.intent && typeof pkg.intent === 'object'
-      ? (pkg.intent as Record<string, unknown>)
-      : {}
-
-  intent.exclude = excludes
-  pkg.intent = intent
-}
-
-function writePackageJson(cwd: string, pkg: Record<string, unknown>): void {
-  writeFileSync(
-    join(cwd, 'package.json'),
-    `${JSON.stringify(pkg, null, 2)}\n`,
-    'utf8',
-  )
+  const update = preparePackageExcludeUpdate(packageJsonPath, excludes)
+  writePreparedPackageSkillsUpdate(update)
 }
 
 function normalizePattern(
@@ -100,19 +69,28 @@ function validatePattern(pattern: string): void {
   }
 }
 
-function printExcludes(excludes: Array<string>, json?: boolean): void {
-  if (json) {
-    console.log(JSON.stringify(excludes, null, 2))
-    return
-  }
+function printExcludesAsJson(excludes: Array<string>): void {
+  console.log(JSON.stringify(excludes, null, 2))
+}
 
+function printExcludeList(
+  excludes: Array<string>,
+  inheritedExcludes: Array<string>,
+): void {
+  const scope = inheritedExcludes.length > 0 ? ' in this package.json' : ''
   if (excludes.length === 0) {
-    console.log('No excludes configured.')
-    return
+    console.log(`No excludes configured${scope}.`)
+  } else {
+    console.log(`Configured excludes${scope}:`)
+    for (const pattern of excludes) {
+      console.log(`- ${pattern}`)
+    }
   }
 
-  console.log('Configured excludes:')
-  for (const pattern of excludes) {
+  if (inheritedExcludes.length === 0) return
+
+  console.log('Inherited from a parent package.json (also applied here):')
+  for (const pattern of inheritedExcludes) {
     console.log(`- ${pattern}`)
   }
 }
@@ -124,21 +102,29 @@ export function runExcludeCommand(
 ): void {
   const action = normalizeAction(actionArg)
   const cwd = process.cwd()
-  const pkg = readPackageJson(cwd)
-  const currentExcludes = readConfiguredExcludes(pkg)
+  const packageJsonPath = join(cwd, 'package.json')
+  if (!existsSync(packageJsonPath)) {
+    fail(`No package.json found in ${cwd}`)
+  }
+  const currentExcludes = readConfiguredExcludes(packageJsonPath)
 
   if (action === 'list') {
     if (patternArg) {
       fail('Unexpected pattern for list. Use: intent exclude list [--json]')
     }
-    printExcludes(currentExcludes, options.json)
+    if (options.json) {
+      printExcludesAsJson(currentExcludes)
+      return
+    }
+    const inheritedExcludes = readInheritedExcludes(cwd)
+    printExcludeList(currentExcludes, inheritedExcludes)
     return
   }
 
   const pattern = normalizePattern(patternArg, action)
   validatePattern(pattern)
   const report = (excludes: Array<string>, message: string): void => {
-    if (options.json) printExcludes(excludes, true)
+    if (options.json) printExcludesAsJson(excludes)
     else console.log(message)
   }
 
@@ -152,8 +138,7 @@ export function runExcludeCommand(
     }
 
     const updated = [...currentExcludes, pattern]
-    setConfiguredExcludes(pkg, updated)
-    writePackageJson(cwd, pkg)
+    writeConfiguredExcludes(packageJsonPath, updated)
     report(
       updated,
       `Added exclude pattern "${pattern}" to package.json intent.exclude.`,
@@ -167,8 +152,7 @@ export function runExcludeCommand(
     return
   }
 
-  setConfiguredExcludes(pkg, updated)
-  writePackageJson(cwd, pkg)
+  writeConfiguredExcludes(packageJsonPath, updated)
   report(
     updated,
     `Removed exclude pattern "${pattern}" from package.json intent.exclude.`,

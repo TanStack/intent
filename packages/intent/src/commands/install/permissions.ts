@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import { readPackageJson } from '../../core/package-json.js'
 import {
   compileExcludePatterns,
@@ -28,6 +29,8 @@ import {
 } from './package-json.js'
 import type { IntentPackage, ScanResult } from '../../shared/types.js'
 
+// Every text field is terminal-safe: permissionPackages cleans the third-party
+// text once, so the prompts print these values as they are.
 export interface PermissionPackage {
   id: string
   version: string
@@ -91,25 +94,45 @@ export function parsePermissionPackageId(id: string): PermissionPackageId {
     : { kind: 'npm', name: id }
 }
 
+// The locale is fixed so that prompts and saved rules have the same order on
+// every machine: without one, the order follows the machine's locale.
+function compareText(left: string, right: string): number {
+  return left.localeCompare(right, 'en')
+}
+
+// Package names, versions, skill names, and descriptions are third-party
+// text, and the prompts print them on the screen where the user decides what
+// to trust. Removing whole escape sequences can leave a bare ESC, so every
+// remaining control character goes too; no sequence can start without one.
+function terminalSafeText(text: string): string {
+  const withoutSequences = stripVTControlCharacters(text)
+  return withoutSequences.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '')
+}
+
 function permissionPackages(
   packages: Array<IntentPackage>,
   excludes: ReturnType<typeof compileExcludePatterns>,
 ): Array<PermissionPackage> {
   return packages.map((pkg) => {
-    const id = selectorForPackage(pkg)
+    const selector = selectorForPackage(pkg)
+    const id = terminalSafeText(selector)
+    const skills = [...pkg.skills].sort((left, right) =>
+      compareText(left.name, right.name),
+    )
     return {
       id,
-      version: pkg.version,
-      skills: [...pkg.skills]
-        .sort((left, right) => left.name.localeCompare(right.name))
-        .map((skill) => ({
-          id: `${id}#${skill.name}`,
-          name: skill.name,
-          description: skill.description,
+      version: terminalSafeText(pkg.version),
+      skills: skills.map((skill) => {
+        const name = terminalSafeText(skill.name)
+        return {
+          id: `${id}#${name}`,
+          name,
+          description: terminalSafeText(skill.description),
           excluded:
             isPackageExcluded(pkg.name, excludes) ||
             isSkillExcluded(pkg.name, skill.name, excludes),
-        })),
+        }
+      }),
     }
   })
 }
@@ -149,7 +172,7 @@ function normalizePermissions(selected: Array<string>): Array<string> {
       )
       return !isSourcePermitted(others, source.id, source.kind, source.skill)
     })
-    .sort((left, right) => left.localeCompare(right))
+    .sort(compareText)
 }
 
 export async function setupInitialPermissions({
@@ -207,9 +230,11 @@ export async function setupInitialPermissions({
   const scan = (
     runtime.scan ?? ((cwd) => scanForIntents(cwd, { scope: 'local' }))
   )(root)
-  const packages = [...scan.packages].sort((left, right) =>
-    selectorForPackage(left).localeCompare(selectorForPackage(right)),
-  )
+  const packages = [...scan.packages].sort((left, right) => {
+    const leftSelector = selectorForPackage(left)
+    const rightSelector = selectorForPackage(right)
+    return compareText(leftSelector, rightSelector)
+  })
   const excludes = compileExcludePatterns(
     getEffectiveExcludePatterns({}, context),
   )
@@ -297,9 +322,7 @@ export async function setupInitialPermissions({
       ['Add to intent.exclude', selection.exclude],
     ] as const) {
       if (values.length === 0) continue
-      console.log(
-        `${label}: ${JSON.stringify(values.slice(0, 6))}${values.length > 6 ? ` (+${values.length - 6} more)` : ''}`,
-      )
+      console.log(`${label}: ${JSON.stringify(values)}`)
     }
     if (initial !== undefined) {
       const before = new Set(initial)
@@ -335,6 +358,8 @@ export async function setupInitialPermissions({
       selection = reviewed
       continue
     }
+    // A canceled prompt has already printed the cancel line.
+    if (confirmation === null) return { status: 'canceled' }
     if (confirmation !== true) {
       console.log('Permissions: canceled.')
       return { status: 'canceled' }
