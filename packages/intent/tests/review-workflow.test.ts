@@ -12,44 +12,17 @@ import { delimiter, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
+import { confirm, isCancel, text } from '@clack/prompts'
 import { parse } from 'yaml'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { main } from '../src/cli.js'
 import { createReviewPrompts } from '../src/review/prompts.js'
 import { createReview, recordReview } from '../src/review/review.js'
+import type { ClackReviewRuntime } from '../src/review/prompts.js'
 import type { ReviewPrompts } from '../src/review/interactive.js'
-import type * as Clack from '@clack/prompts'
 
 // These tests run maintainer commands against real Git repositories.
 vi.setConfig({ testTimeout: 30_000 })
-
-// The review prompts take no streams; this lets one test feed the real text
-// prompt its keystrokes. Each entry is typed into the next text prompt.
-const typed = vi.hoisted(() => ({
-  input: undefined as PassThrough | undefined,
-  output: undefined as PassThrough | undefined,
-  keystrokes: [] as Array<Array<string>>,
-}))
-vi.mock('@clack/prompts', async (importOriginal) => {
-  const actual = await importOriginal<typeof Clack>()
-  return {
-    ...actual,
-    select: () => Promise.resolve('no-change'),
-    text: (options: Clack.TextOptions) => {
-      const { input, output } = typed
-      const result = actual.text({ ...options, input, output })
-      const keys = typed.keystrokes.shift() ?? []
-      const send = () => {
-        const key = keys.shift()
-        if (key === undefined) return
-        input?.write(key)
-        process.nextTick(send)
-      }
-      process.nextTick(send)
-      return result
-    },
-  }
-})
 
 let root: string
 let cwd: string
@@ -354,16 +327,36 @@ it('prints a size instead of the bytes of an untracked binary or oversized file'
 })
 
 it('asks for the reason and the evidence with their own messages', async () => {
-  typed.input = new PassThrough()
-  typed.output = new PassThrough()
-  typed.keystrokes = [
+  const input = new PassThrough()
+  const output = new PassThrough()
+  let rendered = ''
+  output.on('data', (data) => {
+    rendered += data.toString()
+  })
+  // Each entry is typed into the next text prompt: an empty answer first,
+  // which the prompt must refuse with its own message, then the real answer.
+  const keystrokes = [
     ['\r', 'because\r'],
     ['\r', 'checked\r'],
   ]
-  let rendered = ''
-  typed.output.on('data', (data) => {
-    rendered += data.toString()
-  })
+  const typeInto: typeof text = (options) => {
+    const answer = text({ ...options, input, output })
+    const keys = keystrokes.shift() ?? []
+    const send = () => {
+      const key = keys.shift()
+      if (key === undefined) return
+      input.write(key)
+      process.nextTick(send)
+    }
+    process.nextTick(send)
+    return answer
+  }
+  const runtime: ClackReviewRuntime = {
+    confirm,
+    isCancel,
+    select: vi.fn().mockResolvedValue('no-change'),
+    text: typeInto,
+  }
   vi.spyOn(console, 'log').mockImplementation(() => {})
   const item = {
     id: 'source:new-api.ts',
@@ -375,7 +368,8 @@ it('asks for the reason and the evidence with their own messages', async () => {
     problems: [],
   }
 
-  const decision = await createReviewPrompts().reviewItem(item, () => '')
+  const prompts = createReviewPrompts(runtime)
+  const decision = await prompts.reviewItem(item, () => '')
 
   expect(decision).toEqual({
     outcome: 'no-change',
@@ -385,6 +379,6 @@ it('asks for the reason and the evidence with their own messages', async () => {
   const frames = stripVTControlCharacters(rendered)
   expect(frames).toContain('Enter the reason for this outcome.')
   expect(frames).toContain('Enter the review evidence.')
-  typed.input.destroy()
-  typed.output.destroy()
+  input.destroy()
+  output.destroy()
 })

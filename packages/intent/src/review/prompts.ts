@@ -2,7 +2,16 @@ import { stripVTControlCharacters } from 'node:util'
 import { confirm, isCancel, select, text } from '@clack/prompts'
 import type { ReviewDecision, ReviewPrompts } from './interactive.js'
 
-export function createReviewPrompts(): ReviewPrompts {
+export interface ClackReviewRuntime {
+  confirm: typeof confirm
+  isCancel: typeof isCancel
+  select: typeof select
+  text: typeof text
+}
+
+export function createReviewPrompts(
+  runtime: ClackReviewRuntime = { confirm, isCancel, select, text },
+): ReviewPrompts {
   const required = (message: string) => (value: string | undefined) =>
     value?.trim() ? undefined : message
   return {
@@ -13,7 +22,7 @@ export function createReviewPrompts(): ReviewPrompts {
       for (const path of item.changedFiles)
         console.log(`  Changed: ${JSON.stringify(path)}`)
       for (;;) {
-        const action = await select({
+        const action = await runtime.select({
           message: `Review ${JSON.stringify(item.path)}`,
           initialValue: 'changes',
           options: [
@@ -45,22 +54,22 @@ export function createReviewPrompts(): ReviewPrompts {
             { value: 'unresolved', label: 'Leave pending' },
           ],
         })
-        if (isCancel(action)) return null
+        if (runtime.isCancel(action)) return null
         if (action === 'changes' || action === 'guidance') {
           console.log(stripVTControlCharacters(inspect(action)))
           continue
         }
         if (action === 'unresolved') return { outcome: 'unresolved' }
-        const reason = await text({
+        const reason = await runtime.text({
           message: 'Reason for this outcome',
           validate: required('Enter the reason for this outcome.'),
         })
-        if (isCancel(reason)) return null
-        const evidence = await text({
+        if (runtime.isCancel(reason)) return null
+        const evidence = await runtime.text({
           message: 'Evidence (source or command and actual result)',
           validate: required('Enter the review evidence.'),
         })
-        if (isCancel(evidence)) return null
+        if (runtime.isCancel(evidence)) return null
         return {
           outcome: action as Exclude<ReviewDecision['outcome'], 'unresolved'>,
           reason: reason.trim(),
@@ -78,11 +87,11 @@ export function createReviewPrompts(): ReviewPrompts {
         for (const evidence of item.evidence ?? [])
           console.log(`  Evidence: ${stripVTControlCharacters(evidence)}`)
       }
-      const answer = await confirm({
+      const answer = await runtime.confirm({
         message: `Record ${resolved.length} outcome(s), leaving ${report.items.length - resolved.length} pending?`,
         initialValue: false,
       })
-      return !isCancel(answer) && answer
+      return !runtime.isCancel(answer) && answer
     },
   }
 }
