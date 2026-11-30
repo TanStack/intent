@@ -5,9 +5,9 @@
     "type": "git",
     "url": "https://github.com/TanStack/intent"
   },
-  "packageManager": "pnpm@11.9.0",
+  "packageManager": "pnpm@11.29.0",
   "engines": {
-    "pnpm": ">=11.9.0"
+    "pnpm": ">=11.29.0"
   },
   "type": "module",
   "scripts": {
@@ -58,19 +58,19 @@
   },
   "devDependencies": {
     "@changesets/changelog-github": "^0.7.0",
-    "@changesets/cli": "^2.31.0",
-    "@tanstack/eslint-config": "0.4.0",
+    "@changesets/cli": "^2.31.1",
+    "@tanstack/eslint-config": "0.5.0",
     "@types/node": "^25.0.7",
-    "eslint": "^9.39.4",
+    "eslint": "^9.39.5",
     "eslint-plugin-unused-imports": "^4.4.1",
-    "knip": "^6.16.1",
-    "markdown-link-extractor": "^4.0.3",
-    "nx": "^23.2.0",
-    "prettier": "^3.8.4",
-    "sherif": "^1.11.1",
+    "knip": "^6.49.0",
+    "markdown-link-extractor": "^4.0.4",
+    "nx": "^23.3.3",
+    "prettier": "^3.10.1",
+    "sherif": "^1.13.0",
     "tinyglobby": "^0.2.17",
     "typescript": "6.0.3",
-    "vitest": "5.0.0",
-    "vitest-evals": "^0.13.1"
+    "vitest": "5.1.2",
+    "vitest-evals": "^0.18.1"
   }
 }

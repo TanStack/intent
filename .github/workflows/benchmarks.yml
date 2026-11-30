@@ -47,7 +47,7 @@ jobs:
 
       - name: Run intent CodSpeed benchmark
         continue-on-error: true
-        uses: CodSpeedHQ/action@373d6868929f444bc08d901fd0eb0ad52a8875ea # v5.2.1
+        uses: CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c # v5.8.0
         with:
           mode: simulation
           run: WITH_INSTRUMENTATION=1 pnpm exec nx run @benchmarks/intent:test:perf
