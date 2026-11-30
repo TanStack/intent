@@ -2,7 +2,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { parseFrontmatter } from '../src/shared/frontmatter.js'
+import {
+  parseFrontmatter,
+  parseFrontmatterResult,
+} from '../src/shared/frontmatter.js'
 
 let root: string
 
@@ -91,5 +94,40 @@ describe('parseFrontmatter', () => {
     const path = write('eof.md', '---\nname: core\n---')
 
     expect(parseFrontmatter(path)).toEqual({ name: 'core' })
+  })
+})
+
+describe('parseFrontmatterResult', () => {
+  it('names the YAML error and leaves parseFrontmatter returning null', () => {
+    const path = write('duplicate.md', '---\nname: a\nname: b\n---\n\nBody.\n')
+
+    const result = parseFrontmatterResult(path)
+
+    expect(result.frontmatter).toBeNull()
+    expect(result.error).toBe('Map keys must be unique at line 2, column 1')
+    expect(parseFrontmatter(path)).toBeNull()
+  })
+
+  it('reports no error when frontmatter is absent or parsed', () => {
+    const none = write('none.md', '# Title\n')
+    const ok = write('ok.md', '---\nname: core\n---\n')
+
+    expect(parseFrontmatterResult(none)).toEqual({
+      frontmatter: null,
+      error: null,
+    })
+    expect(parseFrontmatterResult(ok)).toEqual({
+      frontmatter: { name: 'core' },
+      error: null,
+    })
+  })
+
+  it('reports frontmatter that is not a mapping', () => {
+    const path = write('list.md', '---\n- a\n- b\n---\n')
+
+    expect(parseFrontmatterResult(path)).toEqual({
+      frontmatter: null,
+      error: 'Frontmatter must be a YAML mapping.',
+    })
   })
 })

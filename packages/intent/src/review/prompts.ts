@@ -3,8 +3,8 @@ import { confirm, isCancel, select, text } from '@clack/prompts'
 import type { ReviewDecision, ReviewPrompts } from './interactive.js'
 
 export function createReviewPrompts(): ReviewPrompts {
-  const required = (value: string | undefined) =>
-    value?.trim() ? undefined : 'Enter the review evidence.'
+  const required = (message: string) => (value: string | undefined) =>
+    value?.trim() ? undefined : message
   return {
     async reviewItem(item, inspect) {
       console.log(`\n${item.kind}: ${JSON.stringify(item.path)}`)
@@ -53,12 +53,12 @@ export function createReviewPrompts(): ReviewPrompts {
         if (action === 'unresolved') return { outcome: 'unresolved' }
         const reason = await text({
           message: 'Reason for this outcome',
-          validate: required,
+          validate: required('Enter the reason for this outcome.'),
         })
         if (isCancel(reason)) return null
         const evidence = await text({
           message: 'Evidence (source or command and actual result)',
-          validate: required,
+          validate: required('Enter the review evidence.'),
         })
         if (isCancel(evidence)) return null
         return {

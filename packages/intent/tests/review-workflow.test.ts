@@ -9,15 +9,47 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
+import { stripVTControlCharacters } from 'node:util'
 import { parse } from 'yaml'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { main } from '../src/cli.js'
+import { createReviewPrompts } from '../src/review/prompts.js'
 import { createReview, recordReview } from '../src/review/review.js'
 import type { ReviewPrompts } from '../src/review/interactive.js'
+import type * as Clack from '@clack/prompts'
 
 // These tests run maintainer commands against real Git repositories.
 vi.setConfig({ testTimeout: 30_000 })
+
+// The review prompts take no streams; this lets one test feed the real text
+// prompt its keystrokes. Each entry is typed into the next text prompt.
+const typed = vi.hoisted(() => ({
+  input: undefined as PassThrough | undefined,
+  output: undefined as PassThrough | undefined,
+  keystrokes: [] as Array<Array<string>>,
+}))
+vi.mock('@clack/prompts', async (importOriginal) => {
+  const actual = await importOriginal<typeof Clack>()
+  return {
+    ...actual,
+    select: () => Promise.resolve('no-change'),
+    text: (options: Clack.TextOptions) => {
+      const { input, output } = typed
+      const result = actual.text({ ...options, input, output })
+      const keys = typed.keystrokes.shift() ?? []
+      const send = () => {
+        const key = keys.shift()
+        if (key === undefined) return
+        input?.write(key)
+        process.nextTick(send)
+      }
+      process.nextTick(send)
+      return result
+    },
+  }
+})
 
 let root: string
 let cwd: string
@@ -280,4 +312,79 @@ it('runs the PR gate for maintainer instructions before any review state exists'
   writeFileSync('.intent/review-state.json', '{}')
   execFileSync('bash', ['-c', script], options)
   expect(existsSync('checked-args')).toBe(true)
+})
+
+function inspectChanges() {
+  const viewed: Record<string, string> = {}
+  const reviewItem: ReviewPrompts['reviewItem'] = (item, inspect) => {
+    viewed[item.path] = inspect('changes')
+    return Promise.resolve({ outcome: 'unresolved' })
+  }
+  const confirm = vi.fn(() => Promise.resolve(false))
+  return {
+    viewed,
+    run: () =>
+      main(['maintainer', 'review', '--interactive'], {
+        isTTY: true,
+        isCI: false,
+        reviewPrompts: { reviewItem, confirm },
+      }),
+  }
+}
+
+it('shows the changes of a path that contains a colon in interactive review', async () => {
+  mkdirSync('docs')
+  writeFileSync('docs/note:v2.md', 'colon content\n')
+  const { viewed, run } = inspectChanges()
+
+  expect(await run()).toBe(0)
+  expect(viewed['docs/note:v2.md']).toContain('colon content')
+})
+
+it('prints a size instead of the bytes of an untracked binary or oversized file', async () => {
+  writeFileSync('blob.bin', Buffer.from([0x89, 0x50, 0x00, 0x01, 0x02]))
+  writeFileSync('big.txt', 'a'.repeat(300 * 1024))
+  const { viewed, run } = inspectChanges()
+
+  expect(await run()).toBe(0)
+  expect(viewed['blob.bin']).toContain('(binary, 5 bytes)')
+  expect(viewed['blob.bin']).not.toContain('\u0000')
+  expect(viewed['big.txt']).toContain(`(binary, ${300 * 1024} bytes)`)
+  expect(viewed['big.txt']).not.toContain('aaaa')
+})
+
+it('asks for the reason and the evidence with their own messages', async () => {
+  typed.input = new PassThrough()
+  typed.output = new PassThrough()
+  typed.keystrokes = [
+    ['\r', 'because\r'],
+    ['\r', 'checked\r'],
+  ]
+  let rendered = ''
+  typed.output.on('data', (data) => {
+    rendered += data.toString()
+  })
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  const item = {
+    id: 'source:new-api.ts',
+    kind: 'source' as const,
+    path: 'new-api.ts',
+    fingerprint: 'a'.repeat(64),
+    snapshot: {},
+    changedFiles: ['new-api.ts'],
+    problems: [],
+  }
+
+  const decision = await createReviewPrompts().reviewItem(item, () => '')
+
+  expect(decision).toEqual({
+    outcome: 'no-change',
+    reason: 'because',
+    evidence: ['checked'],
+  })
+  const frames = stripVTControlCharacters(rendered)
+  expect(frames).toContain('Enter the reason for this outcome.')
+  expect(frames).toContain('Enter the review evidence.')
+  typed.input.destroy()
+  typed.output.destroy()
 })

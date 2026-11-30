@@ -287,6 +287,22 @@ it('preserves a safe AGENTS alias while updating its repository destination', as
   ).toHaveLength(1)
 })
 
+it('reviews and checks a repository whose tracked AGENTS alias was set up', async () => {
+  write('CLAUDE.md', '# Existing instructions\n')
+  symlinkSync('CLAUDE.md', join(root, 'AGENTS.md'))
+  expect(await main(['maintainer', 'setup'])).toBe(0)
+  execFileSync('git', ['-c', 'core.fsmonitor=false', 'add', '.'], { cwd: root })
+
+  expect(await main(['maintainer', 'status', '--json'])).toBe(0)
+  expect(await main(['maintainer', 'check'])).toBe(1)
+  expect(console.error).not.toHaveBeenCalledWith(
+    expect.stringContaining('Cannot review symbolic link'),
+  )
+  expect(createReview(root).items.map((item) => item.id)).toContain(
+    'planning:skills/_artifacts',
+  )
+})
+
 it.each(['.git/config', 'node_modules/instructions.md', 'missing.md'])(
   'rejects an instruction alias to %s before any setup writes',
   async (target) => {

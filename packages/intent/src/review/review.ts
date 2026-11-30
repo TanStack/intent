@@ -17,7 +17,8 @@ import { createIntentFsCache } from '../discovery/fs-cache.js'
 import { recordNames, runGit } from '../maintainer/project.js'
 import { errorMessage, isRecord } from '../shared/guards.js'
 import { isDefaultSkillPath } from '../shared/paths.js'
-import { parseFrontmatter } from '../shared/frontmatter.js'
+import { parseFrontmatterResult } from '../shared/frontmatter.js'
+import type { FrontmatterResult } from '../shared/frontmatter.js'
 
 type Snapshot = Record<string, string | null>
 type Outcome = 'updated' | 'no-change' | 'out-of-scope' | 'unresolved'
@@ -190,7 +191,7 @@ function validatePath(path: string): void {
   }
 }
 
-function safePath(root: string, path: string): string {
+export function safePath(root: string, path: string): string {
   validatePath(path)
   const parts = path.split('/')
   let current = root
@@ -206,21 +207,42 @@ function safePath(root: string, path: string): string {
   return current
 }
 
+// An instruction file may be a link to another one (`AGENTS.md` to
+// `CLAUDE.md`). The target is listed and checked itself, so the link is not
+// treated as a second copy of the guidance.
+function isSymbolicLinkFile(root: string, path: string): boolean {
+  try {
+    return lstatSync(join(root, path)).isSymbolicLink()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    return false
+  }
+}
+
 function isHash(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 }
 
-function hasEvidence(value: Record<string, unknown>): boolean {
-  if (typeof value.evidence === 'string') value.evidence = [value.evidence]
-  return (
-    typeof value.reason === 'string' &&
-    value.reason.trim().length > 0 &&
-    Array.isArray(value.evidence) &&
-    value.evidence.length > 0 &&
-    value.evidence.every(
-      (entry) => typeof entry === 'string' && entry.trim().length > 0,
-    )
-  )
+interface ReviewEvidence {
+  reason: string
+  evidence: Array<string>
+}
+
+// A single evidence string is accepted and read as a one-entry list. The
+// input is never changed: a report may be frozen, and a check must not alter
+// what it checks.
+function parseEvidence(value: Record<string, unknown>): ReviewEvidence | null {
+  const evidence =
+    typeof value.evidence === 'string' ? [value.evidence] : value.evidence
+  if (typeof value.reason !== 'string' || value.reason.trim().length === 0)
+    return null
+  if (!Array.isArray(evidence) || evidence.length === 0) return null
+  const entries: Array<string> = []
+  for (const entry of evidence) {
+    if (typeof entry !== 'string' || entry.trim().length === 0) return null
+    entries.push(entry)
+  }
+  return { reason: value.reason, evidence: entries }
 }
 
 function resolvedOutcome(value: unknown): value is ReviewRecord['outcome'] {
@@ -229,19 +251,33 @@ function resolvedOutcome(value: unknown): value is ReviewRecord['outcome'] {
   )
 }
 
-function isReviewRecord(value: unknown): value is ReviewRecord {
+function isSnapshot(value: unknown): value is Snapshot {
   return (
     isRecord(value) &&
-    isHash(value.fingerprint) &&
-    isRecord(value.snapshot) &&
-    Object.values(value.snapshot).every(
-      (hash) => hash === null || isHash(hash),
-    ) &&
-    typeof value.head === 'string' &&
-    /^[a-f0-9]{40,64}$/.test(value.head) &&
-    resolvedOutcome(value.outcome) &&
-    hasEvidence(value)
+    Object.values(value).every((hash) => hash === null || isHash(hash))
   )
+}
+
+function parseReviewRecord(value: unknown): ReviewRecord | null {
+  if (
+    !isRecord(value) ||
+    !isHash(value.fingerprint) ||
+    !isSnapshot(value.snapshot) ||
+    typeof value.head !== 'string' ||
+    !/^[a-f0-9]{40,64}$/.test(value.head) ||
+    !resolvedOutcome(value.outcome)
+  )
+    return null
+  const proof = parseEvidence(value)
+  if (proof === null) return null
+  return {
+    fingerprint: value.fingerprint,
+    snapshot: value.snapshot,
+    head: value.head,
+    outcome: value.outcome,
+    reason: proof.reason,
+    evidence: proof.evidence,
+  }
 }
 
 function isReviewState(value: unknown): value is ReviewState {
@@ -261,24 +297,49 @@ function readState(root: string): {
   const path = safePath(root, statePath)
   if (!existsSync(path)) return { state: null, content: null }
   const content = readFileSync(path, 'utf8')
-  try {
-    const value: unknown = JSON.parse(content)
-    if (!isReviewState(value)) throw new Error()
-    for (const [id, record] of Object.entries<unknown>(value.items)) {
-      if (!isReviewRecord(record)) throw new Error()
-      for (const path of Object.keys(record.snapshot)) validatePath(path)
-      if (
-        record.fingerprint !== reviewFingerprint(id, record.snapshot, []) &&
-        record.fingerprint !== legacyReviewFingerprint(id, record.snapshot, [])
-      )
-        throw new Error()
-    }
-    return { state: value, content }
-  } catch {
-    throw new Error(
-      `Invalid review state at ${statePath}. Restore or repair it before recording another review.`,
+  const invalid = (reason: string) =>
+    new Error(
+      `Invalid review state at ${statePath}: ${reason}. Restore or repair it before recording another review.`,
     )
+  let value: unknown
+  try {
+    value = JSON.parse(content)
+  } catch (error) {
+    throw invalid(`not valid JSON (${errorMessage(error)})`)
   }
+  if (!isReviewState(value))
+    throw invalid(
+      'expected schemaVersion 1, a baseline commit and an items object',
+    )
+  const entries: Array<[string, ReviewRecord]> = []
+  for (const [id, entry] of Object.entries<unknown>(value.items)) {
+    const record = parseReviewRecord(entry)
+    if (record === null)
+      throw invalid(
+        `record ${JSON.stringify(id)} needs a fingerprint, a snapshot of hashes, a head commit, an outcome, a reason and evidence`,
+      )
+    for (const snapshotPath of Object.keys(record.snapshot)) {
+      try {
+        validatePath(snapshotPath)
+      } catch (error) {
+        throw invalid(`record ${JSON.stringify(id)}: ${errorMessage(error)}`)
+      }
+    }
+    if (
+      record.fingerprint !== reviewFingerprint(id, record.snapshot, []) &&
+      record.fingerprint !== legacyReviewFingerprint(id, record.snapshot, [])
+    )
+      throw invalid(
+        `record ${JSON.stringify(id)} does not match its recorded snapshot`,
+      )
+    entries.push([id, record])
+  }
+  const state: ReviewState = {
+    schemaVersion: 1,
+    baseline: value.baseline,
+    items: Object.fromEntries(entries),
+  }
+  return { state, content }
 }
 
 function repositoryName(value: unknown): string | undefined {
@@ -329,6 +390,7 @@ function sourcePattern(
   source: string,
   packageDir: string,
   names: Set<string>,
+  files: Set<string>,
 ): string {
   const colon = source.indexOf(':')
   let path = source
@@ -339,7 +401,10 @@ function sourcePattern(
   } else if (packageDir) {
     path = `${packageDir}/${source}`
   }
-  return globPattern(path, source, 'source')
+  const pattern = globPattern(path, source, 'source')
+  // A Git glob cannot escape `[`, so `src/routes/[id].ts` would also match
+  // `src/routes/i.ts`. A source that names an existing file means that file.
+  return files.has(path) ? `:(top,literal)${path}` : pattern
 }
 
 function globPattern(path: string, label: string, kind: string): string {
@@ -387,12 +452,22 @@ export function createReview(cwd: string, baseRef?: string): ReviewReport {
     // Git prints forward slashes on every platform; normalize so the root
     // compares equal to paths built with node:path (backslashes on Windows).
     root = resolve(git(resolve(cwd), ['rev-parse', '--show-toplevel']).trim())
-  } catch {
+  } catch (error) {
+    // Spawning also fails with ENOENT when the directory itself is missing.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT' && existsSync(cwd))
+      throw new Error('Git was not found. Install Git and put it on PATH.')
     throw new Error(
       'Skill review requires a Git working tree with an initial commit.',
     )
   }
-  const head = revision(root, 'HEAD')
+  let head: string
+  try {
+    head = revision(root, 'HEAD')
+  } catch {
+    throw new Error(
+      'This repository has no commits yet. Make an initial commit before reviewing skills.',
+    )
+  }
   if (git(root, ['ls-files', '--unmerged', '-z']))
     throw new Error('Resolve Git conflicts before reviewing skills.')
   const { state } = readState(root)
@@ -446,6 +521,17 @@ export function createReview(cwd: string, baseRef?: string): ReviewReport {
   let introduced: Map<string, string> | undefined
   const hashes = new Map<string, string | null>()
   const sourceMatches = new Map<string, Array<string>>()
+  // Listing every change since a commit takes no path arguments, so a skill
+  // with thousands of source files cannot overflow the command line, and
+  // skills introduced in one commit share a single query.
+  const changedByCommit = new Map<string, Set<string>>()
+  function changedSince(commit: string): Set<string> {
+    const cached = changedByCommit.get(commit)
+    if (cached !== undefined) return cached
+    const files = new Set([...diff([], commit), ...untracked])
+    changedByCommit.set(commit, files)
+    return files
+  }
   function fileHash(path: string): string | null {
     const cached = hashes.get(path)
     if (cached !== undefined) return cached
@@ -499,10 +585,7 @@ export function createReview(cwd: string, baseRef?: string): ReviewReport {
       ])
       const introducedAt = introduced.get(anchor)
       if (introducedAt !== undefined && introducedAt !== base)
-        changedSinceIntroduced = new Set([
-          ...diff(Object.keys(current), introducedAt),
-          ...untracked,
-        ])
+        changedSinceIntroduced = changedSince(introducedAt)
     }
     const changedFiles = sorted([
       ...Object.keys(current),
@@ -590,21 +673,24 @@ export function createReview(cwd: string, baseRef?: string): ReviewReport {
         (skillDir === '.' || path.startsWith(`${skillDir}/`)) &&
         !path.startsWith('.intent/'),
     )
-    let frontmatter: Record<string, unknown> | null
+    let parsedFrontmatter: FrontmatterResult
     let skillHash: string | null
     try {
       skillHash = fileHash(file)
       if (skillHash === null) continue
-      frontmatter = parseFrontmatter(safePath(root, file))
+      parsedFrontmatter = parseFrontmatterResult(safePath(root, file))
     } catch (error) {
       add('skill', file, [file], [errorMessage(error)])
       continue
     }
+    const { frontmatter, error: frontmatterError } = parsedFrontmatter
     const sources = frontmatter?.sources
     const sourceFiles: Array<string> = []
     const recordedSkill = state?.items[`skill:${file}`]
     const sourceMappingWasRecorded = recordedSkill?.snapshot[file] === skillHash
-    if (!Array.isArray(sources) || sources.length === 0)
+    if (frontmatterError !== null)
+      problems.push(`Invalid frontmatter in ${file}: ${frontmatterError}`)
+    else if (!Array.isArray(sources) || sources.length === 0)
       problems.push(
         'No source paths declared. Add the evidence used to author this skill.',
       )
@@ -622,7 +708,7 @@ export function createReview(cwd: string, baseRef?: string): ReviewReport {
         try {
           if (typeof source !== 'string')
             throw new Error('Source entries must be strings.')
-          const pattern = sourcePattern(source, packageDir, names)
+          const pattern = sourcePattern(source, packageDir, names, fileSet)
           let matches = sourceMatches.get(pattern)
           if (matches === undefined) {
             matches = sorted([...list([pattern]), ...diff([pattern])])
@@ -647,6 +733,7 @@ export function createReview(cwd: string, baseRef?: string): ReviewReport {
   ].some(
     (path) =>
       fileSet.has(path) &&
+      !isSymbolicLinkFile(root, path) &&
       fileHash(path) !== null &&
       readFileSync(safePath(root, path), 'utf8').includes(
         '<!-- intent-maintainer:start -->',
@@ -768,7 +855,8 @@ export function recordReview(cwd: string, input: unknown): number {
       throw new Error('Invalid or duplicate review item.')
     seen.add(value.id)
     if (value.outcome === undefined || value.outcome === 'unresolved') continue
-    if (!resolvedOutcome(value.outcome) || !hasEvidence(value))
+    const proof = parseEvidence(value)
+    if (!resolvedOutcome(value.outcome) || proof === null)
       throw new Error(
         `Review ${value.id} requires a supported outcome, reason and evidence.`,
       )
@@ -792,8 +880,8 @@ export function recordReview(cwd: string, input: unknown): number {
       snapshot: item.snapshot,
       head: current.head,
       outcome: value.outcome,
-      reason: value.reason as string,
-      evidence: value.evidence as Array<string>,
+      reason: proof.reason,
+      evidence: proof.evidence,
     }
     count++
   }

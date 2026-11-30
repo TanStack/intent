@@ -907,3 +907,186 @@ it('accepts a single evidence string when recording', () => {
       .items['skill:skills/request/SKILL.md'].evidence,
   ).toEqual(['src/request.ts'])
 })
+
+it('keeps leading zeros of a numeric-looking --base commit prefix', async () => {
+  const parent = git('rev-parse', 'HEAD')
+  const tree = git('rev-parse', 'HEAD^{tree}')
+  // Search for a commit whose four-character prefix is decimal digits with a
+  // leading zero: cac parses such a value as a number and drops the zero.
+  let prefix = ''
+  for (let attempt = 0; prefix === ''; attempt++) {
+    const candidate = git(
+      'commit-tree',
+      tree,
+      '-p',
+      parent,
+      '-m',
+      `candidate ${attempt}`,
+    )
+    if (/^0\d{3}/.test(candidate)) {
+      git('update-ref', 'HEAD', candidate)
+      prefix = candidate.slice(0, 4)
+    }
+  }
+  write('docs/new.md', 'New behavior\n')
+  git('add', '.')
+  git('commit', '-qm', 'docs')
+  const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+
+  expect(await main(['review', root, '--base', prefix, '--json'])).toBe(0)
+  expect(await main(['review', root, `--base=${prefix}`, '--json'])).toBe(0)
+  const report = JSON.parse(String(logSpy.mock.calls[0]![0]))
+  expect(report.base).toBe(git('rev-parse', `${prefix}^{commit}`))
+  expect(
+    report.items.some(
+      (item: { id: string }) => item.id === 'source:docs/new.md',
+    ),
+  ).toBe(true)
+  logSpy.mockRestore()
+})
+
+it('reports each unreviewed skill’s changes since its own introducing commit', () => {
+  write('src/request.ts', 'export const attempts = 4\n')
+  write('src/other.ts', 'export const other = 1\n')
+  git('add', '.')
+  git('commit', '-qm', 'second source')
+  write(
+    'skills/retry/SKILL.md',
+    '---\nname: retry\ndescription: Retry safely\nsources: [acme/library:src/**/*.ts]\n---\nRetry the request.\n',
+  )
+  git('add', '.')
+  git('commit', '-qm', 'retry skill')
+  write('src/other.ts', 'export const other = 2\n')
+  git('commit', '-qam', 'change other')
+
+  const changed = Object.fromEntries(
+    createReview(root).items.map((item) => [item.id, item.changedFiles]),
+  )
+  expect(changed).toEqual({
+    'skill:skills/request/SKILL.md': ['src/other.ts', 'src/request.ts'],
+    'skill:skills/retry/SKILL.md': ['src/other.ts'],
+  })
+})
+
+it('reviews a skill whose sources match more files than one command line can hold', () => {
+  const name = 'x'.repeat(200)
+  for (let index = 0; index < 12_000; index++)
+    writeFileSync(join(root, `src/${name}${index}.ts`), 'export {}\n')
+  git('add', '.')
+  git('commit', '-qm', 'many sources')
+  write('src/request.ts', 'export const attempts = 4\n')
+
+  const item = createReview(root).items[0]!
+  expect(item.changedFiles).toHaveLength(12_001)
+  expect(item.changedFiles).toContain('src/request.ts')
+})
+
+it('records a frozen report without changing it', () => {
+  const report = JSON.parse(JSON.stringify(createReview(root)))
+  for (const item of report.items) {
+    item.outcome = 'no-change'
+    item.reason = 'Compared the source with the documented request behavior.'
+    item.evidence = 'src/request.ts'
+    Object.freeze(item)
+  }
+  Object.freeze(report.items)
+  Object.freeze(report)
+
+  expect(recordReview(root, report)).toBe(1)
+  expect(report.items[0].evidence).toBe('src/request.ts')
+  expect(
+    JSON.parse(readFileSync(join(root, '.intent/review-state.json'), 'utf8'))
+      .items['skill:skills/request/SKILL.md'].evidence,
+  ).toEqual(['src/request.ts'])
+})
+
+it.each([
+  ['malformed JSON', '{', /not valid JSON/],
+  [
+    'a record with no outcome',
+    JSON.stringify({
+      schemaVersion: 1,
+      baseline: 'a'.repeat(40),
+      items: { 'skill:skills/request/SKILL.md': { reason: 'done' } },
+    }),
+    /record "skill:skills\/request\/SKILL.md" needs a fingerprint/,
+  ],
+  [
+    'a record whose fingerprint does not match its snapshot',
+    JSON.stringify({
+      schemaVersion: 1,
+      baseline: 'a'.repeat(40),
+      items: {
+        'skill:skills/request/SKILL.md': {
+          fingerprint: 'b'.repeat(64),
+          snapshot: {},
+          head: 'a'.repeat(40),
+          outcome: 'no-change',
+          reason: 'done',
+          evidence: ['src/request.ts'],
+        },
+      },
+    }),
+    /record "skill:skills\/request\/SKILL.md" does not match its recorded snapshot/,
+  ],
+])('names the cause of invalid review state: %s', (_name, state, message) => {
+  write('.intent/review-state.json', state)
+  expect(() => createReview(root)).toThrow(message)
+  expect(() => createReview(root)).toThrow(/Invalid review state at/)
+})
+
+it('says that Git is missing instead of blaming the repository', () => {
+  const noGit = mkdtempSync(join(tmpdir(), 'intent-review-nogit-'))
+  vi.stubEnv('PATH', noGit)
+  try {
+    expect(() => createReview(root)).toThrow(/Git was not found/)
+  } finally {
+    vi.unstubAllEnvs()
+    rmSync(noGit, { recursive: true, force: true })
+  }
+})
+
+it('says that a repository without commits needs one', () => {
+  const empty = mkdtempSync(join(tmpdir(), 'intent-review-empty-'))
+  try {
+    execFileSync('git', ['-c', 'core.fsmonitor=false', 'init', '-q'], {
+      cwd: empty,
+    })
+    expect(() => createReview(empty)).toThrow(/no commits yet/)
+  } finally {
+    rmSync(empty, { recursive: true, force: true })
+  }
+})
+
+it('reports invalid frontmatter instead of missing source paths', () => {
+  write(
+    'skills/request/SKILL.md',
+    '---\nname: request\nname: duplicate\ndescription: Request safely\nsources: [acme/library:src/**/*.ts]\n---\nUse request.\n',
+  )
+
+  const problems = createReview(root).items[0]!.problems
+  expect(problems).toHaveLength(1)
+  expect(problems[0]).toMatch(
+    /^Invalid frontmatter in skills\/request\/SKILL\.md: Map keys must be unique/,
+  )
+})
+
+it('tracks only the named file when a source path contains glob brackets', () => {
+  write('src/routes/[id].ts', 'export const id = 1\n')
+  write('src/routes/i.ts', 'export const i = 1\n')
+  write('src/routes/d.ts', 'export const d = 1\n')
+  skill(['acme/library:src/routes/[id].ts'])
+  git('add', '.')
+  git('commit', '-qm', 'routes')
+
+  const item = createReview(root).items[0]!
+  expect(
+    Object.keys(item.snapshot).filter((path) => path.startsWith('src/')),
+  ).toEqual(['src/routes/[id].ts'])
+  expect(item.problems).toEqual([])
+
+  write('src/routes/i.ts', 'export const i = 2\n')
+  expect(createReview(root).items[0]!.changedFiles).not.toContain(
+    'src/routes/i.ts',
+  )
+})
