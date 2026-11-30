@@ -30,6 +30,27 @@ describe('exclude matching — package level (backward compatible)', () => {
   })
 })
 
+describe('exclude matching — wildcard semantics', () => {
+  it('matches a line terminator with a wildcard', () => {
+    const matchers = compileExcludePatterns(['a*'])
+    expect(isPackageExcluded('a\nb', matchers)).toBe(true)
+    expect(isPackageExcluded('a\u2028b', matchers)).toBe(true)
+  })
+
+  it('rejects a long name that satisfies every part of a many-star pattern except the last', () => {
+    const matchers = compileExcludePatterns(['*a*a*a*a*a*a*b'])
+    expect(isPackageExcluded('a'.repeat(100), matchers)).toBe(false)
+  })
+
+  it('matches the parts of a many-star pattern in order without overlap', () => {
+    const matchers = compileExcludePatterns(['ab*bc*cd'])
+    expect(isPackageExcluded('ab-bc-cd', matchers)).toBe(true)
+    expect(isPackageExcluded('abbccd', matchers)).toBe(true)
+    expect(isPackageExcluded('abcd', matchers)).toBe(false)
+    expect(isPackageExcluded('ab-cd-bc', matchers)).toBe(false)
+  })
+})
+
 describe('exclude matching — skill level', () => {
   it('excludes a single named skill without removing the package', () => {
     const matchers = compileExcludePatterns(['@scope/pkg#search-params'])
@@ -91,21 +112,36 @@ describe('exclude matching — #* whole-package shortcut', () => {
 })
 
 describe('exclude matching — degenerate patterns are safe no-ops', () => {
-  it('treats an empty skill segment (pkg#) as a no-op, not whole-package', () => {
-    const matchers = compileExcludePatterns(['@scope/pkg#'])
-    expect(isPackageExcluded('@scope/pkg', matchers)).toBe(false)
-    expect(isSkillExcluded('@scope/pkg', 'routing', matchers)).toBe(false)
-  })
-
-  it('treats an empty package segment (#skill) as matching no real package', () => {
-    const matchers = compileExcludePatterns(['#search-params'])
-    expect(isSkillExcluded('@scope/pkg', 'search-params', matchers)).toBe(false)
-  })
-
   it('keeps the skill after the first # when the name has multiple #', () => {
     const matchers = compileExcludePatterns(['@scope/pkg#a#b'])
     expect(isSkillExcluded('@scope/pkg', 'a#b', matchers)).toBe(true)
     expect(isSkillExcluded('@scope/pkg', 'a', matchers)).toBe(false)
+  })
+})
+
+describe('exclude matching — malformed patterns are rejected', () => {
+  it('rejects an empty skill segment (pkg#)', () => {
+    expect(() => compileExcludePatterns(['@scope/pkg#'])).toThrow(
+      'Intent exclude pattern "@scope/pkg#" is invalid: skill name is empty.',
+    )
+  })
+
+  it('rejects an empty package segment (#skill)', () => {
+    expect(() => compileExcludePatterns(['#search-params'])).toThrow(
+      'Intent exclude pattern "#search-params" is invalid: package name is empty.',
+    )
+  })
+
+  it('rejects whitespace inside the skill segment', () => {
+    expect(() => compileExcludePatterns(['@scope/pkg# core'])).toThrow(
+      'Intent exclude pattern "@scope/pkg# core" is invalid: skill names cannot contain whitespace.',
+    )
+  })
+
+  it('rejects a source-kind prefix, which excludes never use', () => {
+    expect(() => compileExcludePatterns(['workspace:foo'])).toThrow(
+      'Intent exclude pattern "workspace:foo" is invalid: package names cannot contain ":".',
+    )
   })
 })
 

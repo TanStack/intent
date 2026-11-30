@@ -7,6 +7,7 @@ import { resolveProjectContext } from '../core/project-context.js'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
 import { resolveWorkspacePackages } from '../core/workspace-patterns.js'
 import { errorMessage, isRecord } from '../shared/guards.js'
+import { isWithinOrEqual } from '../shared/paths.js'
 import { parseFrontmatter, readScalarField } from '../shared/frontmatter.js'
 import type TS from 'typescript'
 import type { IntentFsCache } from '../discovery/fs-cache.js'
@@ -498,7 +499,7 @@ function checkSkillLinks(
   const absolute = resolve(root, file)
   for (const { target, path, line } of skillLinks(content, fences)) {
     const resolved = resolve(dirname(absolute), path)
-    const outside = relative(packageDir, resolved).startsWith('..')
+    const outside = !isWithinOrEqual(resolved, packageDir)
     if (outside || !existsSync(resolved))
       findings.push({
         file,

@@ -132,16 +132,48 @@ export function packageNotListedRefusal(
   }
 }
 
+function skillExcludedRefusal(
+  use: string,
+  packageName: string,
+  skillName: string,
+): LoadRefusal {
+  return {
+    code: 'skill-excluded',
+    message: `Cannot load skill use "${use}": skill "${packageName}#${skillName}" is excluded by Intent configuration.`,
+  }
+}
+
+// `name` or `@scope/name`. Any other slash makes the name a path: the load
+// fast path joins it under node_modules and reaches a directory that no
+// allowlist or exclude entry names.
+function hasNpmPackageNameShape(packageName: string): boolean {
+  const segments = packageName.split('/')
+  const expectedSegmentCount = packageName.startsWith('@') ? 2 : 1
+  return (
+    segments.length === expectedSegmentCount &&
+    segments.every(
+      (segment) =>
+        segment !== '' && !segment.startsWith('.') && !segment.includes('\\'),
+    )
+  )
+}
+
+interface LoadPolicy {
+  config: SkillSourcesConfig
+  excludeMatchers: Array<ExcludeMatcher>
+}
+
 export function checkLoadAllowed(
   use: string,
   parsed: SkillUse,
-  params: {
-    config: SkillSourcesConfig
-    excludeMatchers: Array<ExcludeMatcher>
-  },
+  params: LoadPolicy,
 ): LoadRefusal | null {
   const { config, excludeMatchers } = params
   const { packageName, skillName } = parsed
+
+  if (!hasNpmPackageNameShape(packageName)) {
+    return packageNotListedRefusal(use, packageName)
+  }
 
   if (isPackageExcluded(packageName, excludeMatchers)) {
     return {
@@ -150,18 +182,42 @@ export function checkLoadAllowed(
     }
   }
 
-  // Name-only pre-check: kind isn't known yet at this point in the load path.
-  // A late, kind-aware isSourcePermitted call happens once resolution reveals
-  // the actual kind (see intent-core.ts).
-  if (!isSourcePermitted(config, packageName, undefined, skillName)) {
+  // Package-only pre-check: the source kind and the skill's listed name are
+  // not known until resolution, and the caller may have typed an alias.
+  // checkResolvedLoadAllowed makes the final decision on the resolved skill.
+  if (!isSourcePermitted(config, packageName)) {
     return packageNotListedRefusal(use, packageName)
   }
 
   if (isSkillExcluded(packageName, skillName, excludeMatchers)) {
-    return {
-      code: 'skill-excluded',
-      message: `Cannot load skill use "${use}": skill "${packageName}#${skillName}" is excluded by Intent configuration.`,
-    }
+    return skillExcludedRefusal(use, packageName, skillName)
+  }
+
+  return null
+}
+
+interface ResolvedLoadTarget {
+  packageName: string
+  skillName: string
+  kind: 'npm' | 'workspace'
+}
+
+// Decides on the name `list` shows for the skill, so an alias is permitted
+// and excluded exactly when the skill it resolves to is.
+export function checkResolvedLoadAllowed(
+  use: string,
+  resolved: ResolvedLoadTarget,
+  params: LoadPolicy,
+): LoadRefusal | null {
+  const { config, excludeMatchers } = params
+  const { packageName, skillName, kind } = resolved
+
+  if (!isSourcePermitted(config, packageName, kind, skillName)) {
+    return packageNotListedRefusal(use, packageName)
+  }
+
+  if (isSkillExcluded(packageName, skillName, excludeMatchers)) {
+    return skillExcludedRefusal(use, packageName, skillName)
   }
 
   return null
@@ -215,10 +271,19 @@ export function applySourcePolicy(
       continue
     }
 
-    const skills = pkg.skills.filter(
-      (skill) =>
-        sourcePolicy.permits(pkg.name, pkg.kind, skill.name) &&
-        !isSkillExcluded(pkg.name, skill.name, excludeMatchers),
+    const permittedSkills = pkg.skills.filter((skill) =>
+      sourcePolicy.permits(pkg.name, pkg.kind, skill.name),
+    )
+    // An exact entry permits one skill, not its package. When no skill of
+    // the package is permitted, the package is as unlisted as one that no
+    // entry names. Only an explicit allowlist can reach this state.
+    if (permittedSkills.length === 0 && pkg.skills.length > 0) {
+      hiddenSources.push({ name: pkg.name, skillCount: pkg.skills.length })
+      continue
+    }
+
+    const skills = permittedSkills.filter(
+      (skill) => !isSkillExcluded(pkg.name, skill.name, excludeMatchers),
     )
     packages.push(
       skills.length === pkg.skills.length ? pkg : { ...pkg, skills },
@@ -284,6 +349,7 @@ interface PolicedScan {
   hiddenSourceCount: number
   hiddenSources: Array<IntentHiddenSourceSummary>
   scan: ScanResult
+  scanRoot: string
   excludePatterns: Array<string>
   droppedNames: Array<string>
 }
@@ -301,7 +367,10 @@ export function scanForPolicedIntents(params: {
   const context = params.context ?? resolveProjectContext({ cwd, fsCache })
   const audience = detectIntentAudience(coreOptions.audience)
   const cachedScanOptions = { ...scanOptions, fsCache }
-  const scanResult = scanForIntents(cwd, cachedScanOptions)
+  // Scanned from the root that policy and the load fast path use, so a
+  // subdirectory without its own package.json sees the same packages.
+  const scanRoot = context.packageRoot ?? cwd
+  const scanResult = scanForIntents(scanRoot, cachedScanOptions)
   const config = params.config ?? readSkillSourcesConfig(cwd, context, fsCache)
   const excludePatterns =
     params.excludePatterns ??
@@ -336,6 +405,7 @@ export function scanForPolicedIntents(params: {
         survivingNames.has(conflict.packageName),
       ),
     },
+    scanRoot,
     excludePatterns,
     droppedNames,
   }

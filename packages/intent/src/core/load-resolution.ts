@@ -222,11 +222,17 @@ export function resolveSkillUseFastPath(
   fsCache: IntentFsCache,
 ): FastPathResolveResult | null {
   if (options.globalOnly) return null
-  if (
-    findPnpFileInDir(cwd) ||
-    (context.workspaceRoot && findPnpFileInDir(context.workspaceRoot))
-  ) {
-    return null
+
+  // A Yarn PnP project resolves packages through its runtime, which only the
+  // full scan loads. The runtime sits at a project root, and from a
+  // subdirectory that root is the owning package, not cwd.
+  const projectRootDirs = new Set([
+    cwd,
+    context.packageRoot,
+    context.workspaceRoot,
+  ])
+  for (const dir of projectRootDirs) {
+    if (dir && findPnpFileInDir(dir)) return null
   }
 
   const directResolved = resolveFromPackageRoots(

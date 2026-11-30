@@ -1439,6 +1439,35 @@ describe('scanForIntents', () => {
     expect(result.stats.packageJsonReadCount).toBeLessThan(10)
   })
 
+  it('classifies a linked workspace member as workspace when the root is under a symlinked directory', () => {
+    const realProject = createDir(root, 'real')
+    const linkedProject = join(root, 'linked')
+    writeJson(join(realProject, 'package.json'), {
+      name: 'workspace-root',
+      private: true,
+      workspaces: ['packages/*'],
+    })
+    const libDir = createDir(realProject, 'packages', 'lib')
+    writeJson(join(libDir, 'package.json'), {
+      name: 'lib',
+      version: '1.0.0',
+      intent: { version: 1, repo: 'example/lib', docs: 'docs/' },
+    })
+    writeSkillMd(createDir(libDir, 'skills', 'core'), {
+      name: 'core',
+      description: 'Lib core',
+    })
+    createDir(realProject, 'node_modules')
+    symlinkSync(libDir, join(realProject, 'node_modules', 'lib'), 'dir')
+    symlinkSync(realProject, linkedProject, 'dir')
+
+    const result = scanForIntents(linkedProject)
+
+    expect(result.packages.map((pkg) => [pkg.name, pkg.kind])).toEqual([
+      ['lib', 'workspace'],
+    ])
+  })
+
   it('does not crawl package source trees during nested node_modules discovery', () => {
     writeJson(join(root, 'package.json'), {
       name: 'app',

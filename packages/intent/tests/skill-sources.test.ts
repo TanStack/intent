@@ -307,6 +307,38 @@ describe('parseSkillSources — id validation', () => {
     ])
   })
 
+  it('reports whitespace after "#" as a skill-name problem', () => {
+    const error = expectParseError(['foo#a b'])
+    expect(error.issues).toEqual([
+      { raw: 'foo#a b', message: 'skill names cannot contain whitespace.' },
+    ])
+  })
+
+  it('does not read a colon after "#" as a source prefix', () => {
+    expect(parseSkillSources(['@tanstack/query#a:b'])).toEqual({
+      mode: 'explicit',
+      sources: [
+        {
+          raw: '@tanstack/query#a:b',
+          id: '@tanstack/query',
+          kind: 'npm',
+          skill: 'a:b',
+        },
+      ],
+    })
+  })
+
+  it('rejects an overly long package pattern', () => {
+    const pattern = '@scope/*'.padEnd(201, 'x')
+    const error = expectParseError([pattern])
+    expect(error.issues).toEqual([
+      {
+        raw: pattern,
+        message: 'package pattern is too long: 201 characters. Maximum is 200.',
+      },
+    ])
+  })
+
   it('rejects internal whitespace in a package name', () => {
     const error = expectParseError(['a b'])
     expect(error.issues[0]?.message).toContain('cannot contain whitespace')

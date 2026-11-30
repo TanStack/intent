@@ -1,6 +1,8 @@
 // Static-discovery invariant: this module only inspects strings. It never
 // resolves, requires, or executes any discovered package.
 
+const MAX_PACKAGE_PATTERN_LENGTH = 200
+
 type SkillSource = { raw: string; kind: 'npm' | 'workspace' } & (
   { id: string; skill?: string } | { pattern: string }
 )
@@ -126,15 +128,14 @@ function parseEntry(
   raw: string,
   trimmed: string,
 ): SkillSource | SkillSourceIssue {
-  const colon = trimmed.indexOf(':')
+  // A source prefix sits in the package part. The part after "#" is a skill
+  // name, where a colon is not a prefix separator.
+  const hashIndex = trimmed.indexOf('#')
+  const packagePart = hashIndex === -1 ? trimmed : trimmed.slice(0, hashIndex)
+  const colon = packagePart.indexOf(':')
 
   // npm names cannot contain ':', so a colon-free entry is unambiguously npm.
-  if (colon === -1) {
-    const invalid = validateId(trimmed)
-    if (invalid)
-      return { raw, message: `Invalid npm source "${trimmed}": ${invalid}` }
-    return packageSource(raw, trimmed, 'npm')
-  }
+  if (colon === -1) return packageSource(raw, trimmed, 'npm')
 
   const prefix = trimmed.slice(0, colon)
   const rest = trimmed.slice(colon + 1).trim()
@@ -145,13 +146,6 @@ function parseEntry(
         return {
           raw,
           message: `Workspace source "${trimmed}" is missing a package name.`,
-        }
-      }
-      const invalid = validateId(rest)
-      if (invalid) {
-        return {
-          raw,
-          message: `Invalid workspace source "${trimmed}": ${invalid}`,
         }
       }
       return packageSource(raw, rest, 'workspace')
@@ -176,9 +170,19 @@ function packageSource(
 ): SkillSource | SkillSourceIssue {
   const hashIndex = selector.indexOf('#')
   if (hashIndex === -1) {
-    return selector.includes('*')
-      ? { raw, pattern: selector, kind }
-      : { raw, id: selector, kind }
+    const invalid = validateId(selector)
+    if (invalid) {
+      const entry = raw.trim()
+      return { raw, message: `Invalid ${kind} source "${entry}": ${invalid}` }
+    }
+    if (!selector.includes('*')) return { raw, id: selector, kind }
+    if (selector.length > MAX_PACKAGE_PATTERN_LENGTH) {
+      return {
+        raw,
+        message: `package pattern is too long: ${selector.length} characters. Maximum is ${MAX_PACKAGE_PATTERN_LENGTH}.`,
+      }
+    }
+    return { raw, pattern: selector, kind }
   }
 
   const id = selector.slice(0, hashIndex)
@@ -193,10 +197,19 @@ function packageSource(
   }
   const invalidSkill = validateSkill(skill)
   if (invalidSkill) return { raw, message: invalidSkill }
+  if (skill.includes('#')) {
+    return { raw, message: 'skill names cannot contain "#".' }
+  }
+  if (skill.includes('*')) {
+    return { raw, message: 'exact skill selectors cannot contain "*".' }
+  }
   return { raw, id, kind, skill }
 }
 
-function validateId(id: string): string | null {
+// validateId and validateSkill hold the rules every selector follows, in
+// intent.skills and in intent.exclude. A rule for one list only (no "*" in an
+// exact selector) stays with that list.
+export function validateId(id: string): string | null {
   if (id === '') return 'package name is empty.'
   if (/\s/.test(id)) {
     return 'package names cannot contain whitespace.'
@@ -207,11 +220,9 @@ function validateId(id: string): string | null {
   return null
 }
 
-function validateSkill(skill: string): string | null {
+export function validateSkill(skill: string): string | null {
   if (skill === '') return 'skill name is empty.'
   if (/\s/.test(skill)) return 'skill names cannot contain whitespace.'
-  if (skill.includes('#')) return 'skill names cannot contain "#".'
-  if (skill.includes('*')) return 'exact skill selectors cannot contain "*".'
   return null
 }
 

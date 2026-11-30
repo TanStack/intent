@@ -1,8 +1,9 @@
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import { isRecord, stringArray } from '../shared/guards.js'
 import { isWithinOrEqual } from '../shared/paths.js'
 import { getPackageShortName } from '../skills/use.js'
 import { readPackageJson } from './package-json.js'
+import { validateId, validateSkill } from './skill-sources.js'
 import type { ProjectContext } from './project-context.js'
 import type { IntentCoreOptions } from './types.js'
 import type { IntentFsCache } from '../discovery/fs-cache.js'
@@ -27,7 +28,23 @@ function readPackageExcludes(
   fsCache?: IntentFsCache,
 ): Array<string> {
   const intent = readPackageJson(dir, fsCache)?.intent
-  return isRecord(intent) ? normalizeExcludePatterns(intent.exclude) : []
+  if (!isRecord(intent)) return []
+
+  // A null exclude is read as not declared, as a null intent.skills is. Any
+  // other shape was meant to restrict something, so it must not read as empty.
+  const exclude = intent.exclude
+  if (exclude === undefined || exclude === null) return []
+  if (
+    !Array.isArray(exclude) ||
+    exclude.some((entry) => typeof entry !== 'string')
+  ) {
+    const manifestPath = join(dir, 'package.json')
+    throw new Error(
+      `Invalid Intent policy manifest ${manifestPath}: intent.exclude must be an array of strings.`,
+    )
+  }
+
+  return normalizeExcludePatterns(exclude)
 }
 
 export function getConfigDirs(
@@ -79,24 +96,47 @@ function assertPatternLength(pattern: string): void {
   }
 }
 
-function globToRegExp(pattern: string): RegExp {
-  const source = pattern
-    .replace(/\*+/g, '*')
-    .split('*')
-    .map((part) => part.replace(/[\\^$+?.()|[\]{}]/g, '\\$&'))
-    .join('.*')
-  return new RegExp(`^${source}$`)
+function assertValidSegment(pattern: string, invalid: string | null): void {
+  if (invalid) {
+    throw new Error(
+      `Intent exclude pattern "${pattern}" is invalid: ${invalid}`,
+    )
+  }
 }
 
+// Matched without a RegExp: a pattern of several `.*` backtracks for seconds
+// on a long name that almost matches, and `.` does not match a line terminator.
 export function compileWildcardPattern(
   segment: string,
 ): (value: string) => boolean {
-  if (!segment.includes('*')) {
+  const firstStar = segment.indexOf('*')
+  if (firstStar === -1) {
     return (value) => value === segment
   }
 
-  const regex = globToRegExp(segment)
-  return (value) => regex.test(value)
+  const lastStar = segment.lastIndexOf('*')
+  const prefix = segment.slice(0, firstStar)
+  const suffix = segment.slice(lastStar + 1)
+  const middleParts = segment
+    .slice(firstStar + 1, lastStar)
+    .split('*')
+    .filter(Boolean)
+
+  return (value) => {
+    const suffixStart = value.length - suffix.length
+    if (suffixStart < prefix.length) return false
+    if (!value.startsWith(prefix) || !value.endsWith(suffix)) return false
+
+    // Taking the leftmost occurrence of each part leaves the most room for
+    // the parts after it, so one pass decides the match.
+    let searchFrom = prefix.length
+    for (const part of middleParts) {
+      const partStart = value.indexOf(part, searchFrom)
+      if (partStart === -1) return false
+      searchFrom = partStart + part.length
+    }
+    return searchFrom <= suffixStart
+  }
 }
 
 export function compileExcludePatterns(
@@ -107,11 +147,16 @@ export function compileExcludePatterns(
 
     const hashIndex = pattern.indexOf('#')
     if (hashIndex === -1) {
+      const invalidPackage = validateId(pattern)
+      assertValidSegment(pattern, invalidPackage)
       return { pattern, matchesPackage: compileWildcardPattern(pattern) }
     }
 
     const packageSegment = pattern.slice(0, hashIndex)
     const skillSegment = pattern.slice(hashIndex + 1)
+    const invalidSegment =
+      validateId(packageSegment) ?? validateSkill(skillSegment)
+    assertValidSegment(pattern, invalidSegment)
 
     if (skillSegment.replace(/\*+/g, '*') === '*') {
       return {

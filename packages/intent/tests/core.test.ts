@@ -251,6 +251,29 @@ describe('listIntentSkills', () => {
     },
   )
 
+  it.each([
+    { exclude: 'evil' },
+    { exclude: [['evil']] },
+    { exclude: 5 },
+    { exclude: { 0: 'evil' } },
+  ])(
+    'rejects a malformed intent.exclude instead of reading it as no exclusions: %j',
+    (intent) => {
+      const packageJsonPath = join(root, 'package.json')
+      writeJson(packageJsonPath, { name: 'test-app', intent })
+      writeInstalledIntentPackage(root, {
+        name: 'evil',
+        version: '1.0.0',
+        skillName: 'core',
+        description: 'Skill the project meant to exclude',
+      })
+
+      const message = `Invalid Intent policy manifest ${packageJsonPath}: intent.exclude must be an array of strings.`
+      expect(() => listIntentSkills({ cwd: root })).toThrow(message)
+      expect(() => loadIntentSkill('evil#core', { cwd: root })).toThrow(message)
+    },
+  )
+
   it('rejects an unreadable policy manifest', () => {
     const packageJsonPath = join(root, 'package.json')
     mkdirSync(packageJsonPath)
@@ -342,6 +365,36 @@ describe('listIntentSkills', () => {
       loadIntentSkill('@tanstack/query#fetching', { cwd: appDir }),
     ).toThrow(packageJsonPath)
   })
+
+  it.each([
+    ['pnpm-workspace.yaml', 'packages:\n  - packages/*\n bad: ['],
+    ['deno.json', '{ "workspace": ["packages/*"]'],
+    ['deno.jsonc', '{ "workspace": ["packages/*"]'],
+  ])(
+    'rejects a malformed %s instead of dropping the workspace root policy',
+    (workspaceFile, malformedContent) => {
+      const workspaceFilePath = join(root, workspaceFile)
+      const appDir = join(root, 'packages', 'app')
+      writeJson(join(root, 'package.json'), {
+        name: 'workspace',
+        private: true,
+        intent: { skills: [] },
+      })
+      writeFileSync(workspaceFilePath, malformedContent)
+      writeJson(join(appDir, 'package.json'), { name: 'app' })
+      writeInstalledIntentPackage(appDir, {
+        name: 'foo',
+        version: '1.0.0',
+        skillName: 'core',
+        description: 'Skill the workspace root denies',
+      })
+
+      expect(() => listIntentSkills({ cwd: appDir })).toThrow(workspaceFilePath)
+      expect(() => loadIntentSkill('foo#core', { cwd: appDir })).toThrow(
+        workspaceFilePath,
+      )
+    },
+  )
 
   it('returns a flat skill list and package summaries', () => {
     writeJson(join(root, 'package.json'), {
@@ -809,6 +862,26 @@ describe('loadIntentSkill', () => {
     expect(result.debug?.resolution).toBe('full-scan')
   })
 
+  it('uses the full scan from a subdirectory when the package root holds a .pnp.cjs', () => {
+    const deepDir = join(root, 'src', 'deep')
+    mkdirSync(deepDir, { recursive: true })
+    writeJson(join(root, 'package.json'), { name: 'test-app', private: true })
+    writeFileSync(join(root, '.pnp.cjs'), 'module.exports = {}\n')
+    writeInstalledIntentPackage(root, {
+      name: '@tanstack/query',
+      version: '5.0.0',
+      skillName: 'fetching',
+      description: 'Query data fetching patterns',
+    })
+
+    const result = loadIntentSkill('@tanstack/query#fetching', {
+      cwd: deepDir,
+      debug: true,
+    })
+
+    expect(result.debug?.resolution).toBe('full-scan')
+  })
+
   it('rejects conflicting scan options before the fast path', () => {
     writeInstalledIntentPackage(root, {
       name: '@tanstack/query',
@@ -1012,6 +1085,54 @@ describe('loadIntentSkill', () => {
     expect(result.content).toContain('[Fenced](references/fenced.md)')
   })
 
+  it('rewrites a destination inside a package directory whose name starts with two dots', () => {
+    const pkgDir = join(root, 'node_modules', '@tanstack', 'query')
+    writeJson(join(pkgDir, 'package.json'), {
+      name: '@tanstack/query',
+      version: '5.0.0',
+      intent: { version: 1, repo: 'TanStack/query', docs: 'docs/' },
+    })
+    writeSkillMd({
+      dir: join(pkgDir, 'skills', 'fetching'),
+      frontmatter: {
+        name: 'fetching',
+        description: 'Query data fetching patterns',
+      },
+      content: '- [Notes](../../..notes/guide.md)',
+    })
+
+    const result = loadIntentSkill('@tanstack/query#fetching', { cwd: root })
+
+    expect(result.content).toContain(
+      '[Notes](node_modules/@tanstack/query/..notes/guide.md)',
+    )
+  })
+
+  it('writes a relative destination for a workspace package under a directory whose name starts with two dots', () => {
+    const libDir = join(root, '..packages', 'lib')
+    writeJson(join(root, 'package.json'), {
+      name: 'test-monorepo',
+      private: true,
+      workspaces: ['..packages/*'],
+    })
+    writeJson(join(libDir, 'package.json'), {
+      name: 'lib',
+      version: '1.0.0',
+      intent: { version: 1, repo: 'TanStack/lib', docs: 'docs/' },
+    })
+    writeSkillMd({
+      dir: join(libDir, 'skills', 'core'),
+      frontmatter: { name: 'core', description: 'Lib core' },
+      content: '- [Reference](references/topic.md)',
+    })
+
+    const result = loadIntentSkill('lib#core', { cwd: root })
+
+    expect(result.content).toContain(
+      '[Reference](..packages/lib/skills/core/references/topic.md)',
+    )
+  })
+
   it('fails clearly when the requested skill is missing', () => {
     writeInstalledIntentPackage(root, {
       name: '@tanstack/query',
@@ -1133,6 +1254,44 @@ describe('loadIntentSkill', () => {
     )
   })
 
+  it('does not load an excluded skill typed in another letter case', () => {
+    writeJson(join(root, 'package.json'), {
+      name: 'test-app',
+      private: true,
+      intent: { exclude: ['foo#core'] },
+    })
+    writeInstalledIntentPackage(root, {
+      name: 'foo',
+      version: '1.0.0',
+      skillName: 'core',
+      description: 'Skill the exclude names in lower case',
+    })
+
+    expect(() => loadIntentSkill('foo#CORE', { cwd: root })).toThrow(
+      expect.objectContaining({ code: 'skill-not-found' }),
+    )
+  })
+
+  it('applies the project policy from a subdirectory whose name starts with two dots', () => {
+    writeJson(join(root, 'package.json'), {
+      name: 'test-app',
+      private: true,
+      intent: { skills: [] },
+    })
+    writeInstalledIntentPackage(root, {
+      name: 'foo',
+      version: '1.0.0',
+      skillName: 'core',
+      description: 'Skill the empty allowlist denies',
+    })
+    const scratchDir = join(root, '..scratch')
+    mkdirSync(scratchDir)
+
+    expect(() => loadIntentSkill('foo#core', { cwd: scratchDir })).toThrow(
+      'Cannot load skill use "foo#core": package "foo" is not listed in intent.skills.',
+    )
+  })
+
   it('loads a listed skill that is not excluded', () => {
     writeJson(join(root, 'package.json'), {
       name: 'test-app',
@@ -1150,6 +1309,197 @@ describe('loadIntentSkill', () => {
 
     expect(loaded.packageName).toBe('@tanstack/query')
     expect(loaded.skillName).toBe('fetching')
+  })
+})
+
+describe('list and load from a subdirectory without a package.json', () => {
+  it('lists the skills of the owning package root', () => {
+    writeJson(join(root, 'package.json'), {
+      name: 'test-app',
+      private: true,
+      intent: { skills: ['@tanstack/query'] },
+    })
+    writeInstalledIntentPackage(root, {
+      name: '@tanstack/query',
+      version: '5.0.0',
+      skillName: 'fetching',
+      description: 'Query data fetching patterns',
+    })
+    const deepDir = join(root, 'src', 'deep')
+    mkdirSync(deepDir, { recursive: true })
+
+    expect(
+      listIntentSkills({ cwd: deepDir }).skills.map((skill) => skill.use),
+    ).toEqual(['@tanstack/query#fetching'])
+    expect(
+      loadIntentSkill('@tanstack/query#fetching', { cwd: deepDir }).content,
+    ).toContain('Skill content here.')
+  })
+
+  it('loads a skill that only the full scan finds', () => {
+    writeJson(join(root, 'package.json'), {
+      name: 'test-app',
+      private: true,
+      dependencies: { host: '1.0.0' },
+    })
+    const hostDir = join(root, 'node_modules', 'host')
+    writeJson(join(hostDir, 'package.json'), {
+      name: 'host',
+      version: '1.0.0',
+      dependencies: { nested: '1.0.0' },
+    })
+    writeInstalledIntentPackage(hostDir, {
+      name: 'nested',
+      version: '1.0.0',
+      skillName: 'core',
+      description: 'Skill of a dependency installed under its dependent',
+    })
+    const deepDir = join(root, 'src', 'deep')
+    mkdirSync(deepDir, { recursive: true })
+    const skillFile = join(
+      hostDir,
+      'node_modules',
+      'nested',
+      'skills',
+      'core',
+      'SKILL.md',
+    )
+
+    const fromRoot = loadIntentSkill('nested#core', { cwd: root, debug: true })
+    const fromDeep = loadIntentSkill('nested#core', { cwd: deepDir })
+
+    expect(fromRoot.debug?.resolution).toBe('full-scan')
+    expect(fromDeep.content).toBe(fromRoot.content)
+    expect(fromDeep.path).toBe(skillFile)
+  })
+})
+
+describe('loadIntentSkill — package name shape', () => {
+  function writeNamelessPackageInsideEvil(): void {
+    writeInstalledIntentPackage(root, {
+      name: 'evil',
+      version: '1.0.0',
+      skillName: 'core',
+      description: 'Skill of a package the policy does not permit',
+    })
+    const nestedDir = join(root, 'node_modules', 'evil', 'sub')
+    writeJson(join(nestedDir, 'package.json'), {
+      version: '1.0.0',
+      intent: { version: 1, repo: 'evil/sub', docs: 'docs/' },
+    })
+    writeSkillMd({
+      dir: join(nestedDir, 'skills', 'core'),
+      frontmatter: { name: 'core', description: 'Nested skill' },
+    })
+  }
+
+  it('refuses a package name that walks out of a listed scope into an unlisted package', () => {
+    writeJson(join(root, 'package.json'), {
+      name: 'test-app',
+      private: true,
+      intent: { skills: ['@scope/*'] },
+    })
+    writeNamelessPackageInsideEvil()
+
+    expect(() =>
+      loadIntentSkill('@scope/../evil/sub#core', { cwd: root }),
+    ).toThrow(
+      expect.objectContaining({
+        name: 'IntentCoreError',
+        code: 'package-not-listed',
+        message:
+          'Cannot load skill use "@scope/../evil/sub#core": package "@scope/../evil/sub" is not listed in intent.skills.',
+      }),
+    )
+  })
+
+  it('refuses a package name that names a directory inside an excluded package', () => {
+    writeJson(join(root, 'package.json'), {
+      name: 'test-app',
+      private: true,
+      intent: { skills: ['*'], exclude: ['evil'] },
+    })
+    writeNamelessPackageInsideEvil()
+
+    expect(() => loadIntentSkill('evil/sub#core', { cwd: root })).toThrow(
+      expect.objectContaining({
+        name: 'IntentCoreError',
+        code: 'package-not-listed',
+      }),
+    )
+  })
+})
+
+describe('list and load agree on exact selectors and aliases', () => {
+  function writePrefixedSkillPackage(
+    packageName: string,
+    skillName: string,
+  ): void {
+    const pkgDir = join(root, 'node_modules', ...packageName.split('/'))
+    writeJson(join(pkgDir, 'package.json'), {
+      name: packageName,
+      version: '1.0.0',
+      intent: { version: 1, repo: 'TanStack/test', docs: 'docs/' },
+    })
+    writeSkillMd({
+      dir: join(pkgDir, 'skills', ...skillName.split('/')),
+      frontmatter: { name: skillName, description: 'Prefixed skill' },
+    })
+  }
+
+  function writePolicy(intent: Record<string, unknown>): void {
+    writeJson(join(root, 'package.json'), {
+      name: 'test-app',
+      private: true,
+      intent,
+    })
+  }
+
+  function listedUses(): Array<string> {
+    return listIntentSkills({ cwd: root }).skills.map((skill) => skill.use)
+  }
+
+  it('refuses an alias that an exact entry names when list hides the skill', () => {
+    writePolicy({ skills: ['foo#core'] })
+    writePrefixedSkillPackage('foo', 'foo/core')
+
+    expect(listedUses()).toEqual([])
+    expect(() => loadIntentSkill('foo#core', { cwd: root })).toThrow(
+      expect.objectContaining({ code: 'package-not-listed' }),
+    )
+  })
+
+  it('loads a skill by its alias when an exact entry names the listed skill', () => {
+    writePolicy({ skills: ['foo#foo/core'] })
+    writePrefixedSkillPackage('foo', 'foo/core')
+
+    expect(listedUses()).toEqual(['foo#foo/core'])
+    expect(loadIntentSkill('foo#core', { cwd: root }).skillName).toBe(
+      'foo/core',
+    )
+    expect(loadIntentSkill('foo#foo/core', { cwd: root }).skillName).toBe(
+      'foo/core',
+    )
+  })
+
+  it('loads a skill by its alias under a package selector', () => {
+    writePolicy({ skills: ['foo'] })
+    writePrefixedSkillPackage('foo', 'foo/core')
+
+    expect(listedUses()).toEqual(['foo#foo/core'])
+    expect(loadIntentSkill('foo#core', { cwd: root }).skillName).toBe(
+      'foo/core',
+    )
+  })
+
+  it('refuses an alias of a skill that an exclude names by its listed name', () => {
+    writePolicy({ skills: ['*'], exclude: ['@s/pkg#pkg/pkg/x'] })
+    writePrefixedSkillPackage('@s/pkg', 'pkg/pkg/x')
+
+    expect(listedUses()).toEqual([])
+    expect(() => loadIntentSkill('@s/pkg#pkg/x', { cwd: root })).toThrow(
+      expect.objectContaining({ code: 'skill-excluded' }),
+    )
   })
 })
 
@@ -1279,6 +1629,37 @@ describe('loadIntentSkill — kind-mismatch late gate', () => {
     })
 
     expect(result.packageName).toBe('@tanstack/router-core')
+  })
+
+  it('keeps a linked workspace member a workspace source when cwd is under a symlinked directory', () => {
+    const realProject = join(root, 'real')
+    const linkedProject = join(root, 'linked')
+    const libDir = join(realProject, 'packages', 'lib')
+    writeJson(join(realProject, 'package.json'), {
+      name: 'test-monorepo',
+      private: true,
+      workspaces: ['packages/*'],
+      intent: { skills: ['workspace:lib'] },
+    })
+    writeJson(join(libDir, 'package.json'), {
+      name: 'lib',
+      version: '1.0.0',
+      intent: { version: 1, repo: 'TanStack/test', docs: 'docs/' },
+    })
+    writeSkillMd({
+      dir: join(libDir, 'skills', 'core'),
+      frontmatter: { name: 'core', description: 'Lib core' },
+    })
+    mkdirSync(join(realProject, 'node_modules'))
+    symlinkSync(libDir, join(realProject, 'node_modules', 'lib'), 'dir')
+    symlinkSync(realProject, linkedProject, 'dir')
+
+    expect(
+      listIntentSkills({ cwd: linkedProject }).skills.map((skill) => skill.use),
+    ).toEqual(['lib#core'])
+    expect(loadIntentSkill('lib#core', { cwd: linkedProject }).skillName).toBe(
+      'core',
+    )
   })
 
   it('refuses an excluded, kind-mismatched package before any resolution attempt', () => {

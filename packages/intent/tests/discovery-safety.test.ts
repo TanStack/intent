@@ -14,7 +14,11 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import { main } from '../src/cli.js'
-import { listIntentSkills, loadIntentSkill } from '../src/core/index.js'
+import {
+  IntentCoreError,
+  listIntentSkills,
+  loadIntentSkill,
+} from '../src/core/index.js'
 import { scanForIntents } from '../src/discovery/scanner.js'
 import { buildIntentSkillsBlock } from '../src/commands/install/guidance.js'
 import { formatRuntimeSkillLookupComment } from '../src/skills/paths.js'
@@ -389,6 +393,47 @@ describe('discovered metadata containment', () => {
     expect(
       loadIntentSkill(`${packageName}#core`, { cwd: root }).content,
     ).toContain('Skill body.')
+  })
+
+  it('lists and loads a skill directory symlinked inside the package', () => {
+    const skillsDir = join(packageRoot(), 'skills')
+    write(join(skillsDir, 'core', 'SKILL.md'), skillFile('Internal'))
+    symlinkSync(join(skillsDir, 'core'), join(skillsDir, 'linked'), 'junction')
+
+    const listedNames = listIntentSkills({ cwd: root }).skills.map(
+      (skill) => skill.skillName,
+    )
+    expect(listedNames.sort()).toEqual(['core', 'linked'])
+    expect(
+      loadIntentSkill(`${packageName}#linked`, { cwd: root }).content,
+    ).toContain('Skill body.')
+  })
+
+  it('does not list or load a skill directory symlinked to outside the package', () => {
+    const outsideDir = join(root, 'outside')
+    const skillsDir = join(packageRoot(), 'skills')
+    write(join(outsideDir, 'SKILL.md'), skillFile('EXTERNAL_METADATA_SENTINEL'))
+    mkdirSync(skillsDir, { recursive: true })
+    symlinkSync(outsideDir, join(skillsDir, 'linked'), 'junction')
+
+    const listed = listIntentSkills({ cwd: root })
+    expect(listed.skills).toEqual([])
+    expect(JSON.stringify(listed)).not.toContain('EXTERNAL_METADATA_SENTINEL')
+    expect(() =>
+      loadIntentSkill(`${packageName}#linked`, { cwd: root }),
+    ).toThrow(IntentCoreError)
+  })
+
+  it('lists each skill once when a directory link leads back into the skills tree', () => {
+    const skillsDir = join(packageRoot(), 'skills')
+    write(join(skillsDir, 'core', 'SKILL.md'), skillFile('Internal'))
+    symlinkSync(skillsDir, join(skillsDir, 'core', 'up'), 'junction')
+    symlinkSync(packageRoot(), join(skillsDir, 'package'), 'junction')
+
+    const listedNames = listIntentSkills({ cwd: root }).skills.map(
+      (skill) => skill.skillName,
+    )
+    expect(listedNames).toEqual(['core'])
   })
 
   it.each([packageName, '@scope/hidden"source'])(

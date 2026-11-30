@@ -226,7 +226,7 @@ function inferOwningPackage(
   const { packageRoot } = resolveProjectContext({ cwd: process.cwd() })
   if (!packageRoot || packageRoot === root) return undefined
   const owner = relative(root, packageRoot).replaceAll('\\', '/')
-  if (!owner || owner.startsWith('..')) return undefined
+  if (!owner || owner === '..' || owner.startsWith('../')) return undefined
   return owner
 }
 
