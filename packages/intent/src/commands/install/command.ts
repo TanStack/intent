@@ -22,11 +22,19 @@ import {
 import { setupInitialPermissions } from './permissions.js'
 import type { GlobalScanFlags } from '../support.js'
 import type { IntentCoreOptions } from '../../core/index.js'
-import type { ScanResult } from '../../shared/types.js'
+import type { PackageManager, ScanResult } from '../../shared/types.js'
 import type { GuidanceNamespace } from './guidance.js'
 import type { PermissionPrompts, PermissionSetupResult } from './permissions.js'
 
-export const INSTALL_PROMPT = `You are an AI assistant helping a developer set up skill-to-task mappings for their project.
+function buildInstallPrompt(packageManager: PackageManager): string {
+  const listCommand = formatIntentCommand(packageManager, 'list')
+  const listGlobalCommand = formatIntentCommand(packageManager, 'list --global')
+  const loadCommand = formatIntentCommand(
+    packageManager,
+    'load @scope/package#skill-name',
+  )
+
+  return `You are an AI assistant helping a developer set up skill-to-task mappings for their project.
 
 Goal: create or update one agent config file with an intent-skills mapping block.
 
@@ -51,11 +59,11 @@ Follow these steps in order:
    - If not found: continue to step 2.
 
 2. DISCOVER AVAILABLE SKILLS
-   Run: \`npm exec --no -- intent list\`
+   Run: \`${listCommand}\`
    This scans project-local node_modules by default and outputs each package and skill's name,
    description, and source.
    If the user explicitly wants globally installed skills included, run:
-   \`npm exec --no -- intent list --global\`
+   \`${listGlobalCommand}\`
    This works best in Node-compatible environments (npm, pnpm, Bun, or Deno npm interop
    with node_modules enabled).
    If no skills are found, do not create a config file. Report: "No intent-enabled skills found."
@@ -73,7 +81,7 @@ Follow these steps in order:
    - Include slash-named sub-skills when no parent mapping exists, or when they describe distinct user tasks.
    - If the proposed block would exceed 12 mappings, show the full discovered list and ask which packages
      or skill groups to include before writing.
-   - Add one fallback note telling the agent to run \`npm exec --no -- intent list\` for less common local skills.
+   - Add one fallback note telling the agent to run \`${listCommand}\` for less common local skills.
 
    Based on the repository scan and the coverage rule, propose the skill-to-task mappings.
    For each one explain:
@@ -98,7 +106,7 @@ Follow these steps in order:
 # TanStack Intent - before editing files, run the matching guidance command.
 tanstackIntent:
   - id: "@scope/package#skill-name"
-    run: "npm exec --no -- intent load @scope/package#skill-name"
+    run: "${loadCommand}"
     for: "describe the task or code area here"
 <!-- intent-skills:end -->
 
@@ -128,6 +136,7 @@ tanstackIntent:
    - Whether it was created, updated, or already contained a valid block
    - The number of mappings
    - The verification result`
+}
 
 export interface InstallCommandOptions extends GlobalScanFlags {
   maintainer?: boolean
@@ -284,7 +293,8 @@ export async function runInstallCommand(
         '--print-prompt cannot be combined with --map, --dry-run, --global, or --global-only.',
       )
     }
-    console.log(INSTALL_PROMPT)
+    const prompt = buildInstallPrompt(detectPackageManager())
+    console.log(prompt)
     return
   }
 

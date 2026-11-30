@@ -14,7 +14,6 @@ import { dirname, join, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as discovery from '../src/discovery/scanner.js'
-import { INSTALL_PROMPT } from '../src/commands/install/command.js'
 import { isMainModule, main } from '../src/cli.js'
 import { runValidateCommand } from '../src/commands/validate.js'
 import { permissionPrompts } from './fixtures/permissions.js'
@@ -310,11 +309,15 @@ describe('cli commands', () => {
   })
 
   it('prints the install prompt', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-print-prompt-'))
+    tempDirs.push(root)
+    writeFileSync(join(root, 'package-lock.json'), '')
+    process.chdir(root)
+
     const exitCode = await main(['install', '--print-prompt'])
     const output = String(logSpy.mock.calls[0]?.[0])
 
     expect(exitCode).toBe(0)
-    expect(logSpy).toHaveBeenCalledWith(INSTALL_PROMPT)
     expect(output).toContain('tanstackIntent:')
     expect(output).toContain('  - id: "@scope/package#skill-name"')
     expect(output).toContain(
@@ -323,6 +326,24 @@ describe('cli commands', () => {
     expect(output).toContain('    for: "describe the task or code area here"')
     expect(output).not.toContain('skills:\n  - when:')
     expect(output).not.toContain('use: "@scope/package#skill-name"')
+  })
+
+  it('prints the install prompt with the runner of the project package manager', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-print-prompt-pnpm-'))
+    tempDirs.push(root)
+    writeFileSync(join(root, 'pnpm-lock.yaml'), '')
+    process.chdir(root)
+
+    const exitCode = await main(['install', '--print-prompt'])
+    const output = String(logSpy.mock.calls[0]?.[0])
+
+    expect(exitCode).toBe(0)
+    expect(output).toContain('Run: `pnpm exec intent list`')
+    expect(output).toContain('`pnpm exec intent list --global`')
+    expect(output).toContain(
+      '    run: "pnpm exec intent load @scope/package#skill-name"',
+    )
+    expect(output).not.toContain('npm exec --no')
   })
 
   it('lists excludes when none are configured', async () => {
@@ -1195,6 +1216,49 @@ describe('cli commands', () => {
     expect(existsSync(join(root, '.claude', 'settings.json'))).toBe(false)
   })
 
+  it('exits 1 when an agent named in --agents is skipped', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-hooks-skipped-'))
+    tempDirs.push(root)
+    process.chdir(root)
+
+    const exitCode = await main([
+      'hooks',
+      'install',
+      '--agents',
+      'copilot',
+      '--scope',
+      'project',
+    ])
+
+    expect(exitCode).toBe(1)
+    expect(logSpy.mock.calls.flat().join('\n')).toContain(
+      'Skipped Intent hooks for copilot',
+    )
+    expect(errorSpy).toHaveBeenCalledWith(
+      'Intent hooks were not installed for: copilot.',
+    )
+  })
+
+  it('exits 0 when --agents all skips an agent that does not support the scope', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-hooks-all-skip-'))
+    tempDirs.push(root)
+    process.chdir(root)
+
+    const exitCode = await main([
+      'hooks',
+      'install',
+      '--agents',
+      'all',
+      '--scope',
+      'project',
+    ])
+
+    expect(exitCode).toBe(0)
+    expect(logSpy.mock.calls.flat().join('\n')).toContain(
+      'Skipped Intent hooks for copilot',
+    )
+  })
+
   it('writes install mappings with --map and is idempotent', async () => {
     const root = mkdtempSync(join(realTmpdir, 'intent-cli-install-map-'))
     const isolatedGlobalRoot = mkdtempSync(
@@ -1835,7 +1899,7 @@ describe('cli commands', () => {
 
   it.each([
     ['pnpm-lock.yaml', 'pnpm exec intent'],
-    ['yarn.lock', 'yarn exec intent'],
+    ['yarn.lock', 'yarn --silent exec -- intent'],
     ['bun.lock', 'bunx --no-install --package @tanstack/intent intent'],
   ])(
     'prints %s load commands for human list output',

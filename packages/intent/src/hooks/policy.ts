@@ -13,7 +13,7 @@ export const GATE_DENY_REASON =
 // may come before the runner. `list` and `load` must be whole words, and
 // options before the skill of a load are skipped.
 export const INTENT_INVOCATION_PATTERN =
-  /(?:^|&&|\|\||;|\|)\s*(?:[A-Za-z_]\w*=[^\s|;&]*\s+)*((?:bunx\s+--no-install\s+--package\s+@tanstack\/intent\s+intent)|(?:npm\s+exec\s+--no\s+--\s+intent)|(?:yarn\s+exec\s+intent)|(?:bunx\s+@tanstack\/intent(?:@latest)?)|(?:pnpm\s+exec\s+intent)|(?:pnpm\s+dlx\s+@tanstack\/intent(?:@latest)?)|(?:npx\s+@tanstack\/intent(?:@latest)?)|(?:yarn\s+dlx\s+@tanstack\/intent(?:@latest)?)|(?:(?:[^\s|;&]*[\\/])?intent))\s+(list|load)(?![\w-])(?:\s+-[^\s|;&]*)*(?:\s+([^\s|;&]+))?/im
+  /(?:^|&&|\|\||;|\|)\s*(?:[A-Za-z_]\w*=[^\s|;&]*\s+)*((?:bunx\s+--no-install\s+--package\s+@tanstack\/intent\s+intent)|(?:npm\s+exec\s+--no\s+--\s+intent)|(?:yarn\s+(?:--silent\s+)?exec\s+(?:--\s+)?intent)|(?:bunx\s+@tanstack\/intent(?:@latest)?)|(?:pnpm\s+exec\s+intent)|(?:pnpm\s+dlx\s+@tanstack\/intent(?:@latest)?)|(?:npx\s+@tanstack\/intent(?:@latest)?)|(?:yarn\s+dlx\s+@tanstack\/intent(?:@latest)?)|(?:(?:[^\s|;&]*[\\/])?intent))\s+(list|load)(?![\w-])(?:\s+-[^\s|;&]*)*(?:\s+([^\s|;&]+))?/im
 
 export function parseIntentInvocation(
   command: unknown,

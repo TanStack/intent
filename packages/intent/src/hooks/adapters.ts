@@ -71,7 +71,7 @@ export const HOOK_AGENT_ADAPTERS: Record<HookAgent, HookAgentAdapter> = {
     supportedScopes: new Set(['user']),
     paths: (_scope, { copilotHome, homeDir }) => ({
       configPath: join(
-        copilotHome ?? join(homeDir, '.copilot'),
+        copilotHome || join(homeDir, '.copilot'),
         'hooks',
         'hooks.json',
       ),

@@ -83,6 +83,18 @@ describe('intent hook policy', () => {
     })
   })
 
+  it('parses the Yarn runner that passes every argument to intent', () => {
+    expect(
+      parseIntentInvocation('yarn --silent exec -- intent list --json'),
+    ).toEqual({ action: 'list' })
+    expect(
+      parseIntentInvocation('yarn --silent exec -- intent load @tanstack/x#y'),
+    ).toEqual({ action: 'load', skillUse: '@tanstack/x#y' })
+    expect(parseIntentInvocation('yarn exec intent list')).toEqual({
+      action: 'list',
+    })
+  })
+
   it('lists the edit tools gated per agent', () => {
     expect(EDIT_TOOLS_BY_AGENT.copilot.has('Write')).toBe(true)
     expect(EDIT_TOOLS_BY_AGENT.claude.has('Edit')).toBe(true)

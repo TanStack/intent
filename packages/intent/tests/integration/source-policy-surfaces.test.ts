@@ -287,6 +287,8 @@ describe('source policy — all four surfaces filter excluded and unlisted', () 
     )
     const hookResult = spawnSync(process.execPath, [hookPath], {
       encoding: 'utf8',
+      // The hook keeps session state under the temp folder: keep it in the test root.
+      env: { ...process.env, TMPDIR: root, TEMP: root, TMP: root },
       input: JSON.stringify({
         cwd: root,
         hook_event_name: 'SessionStart',
