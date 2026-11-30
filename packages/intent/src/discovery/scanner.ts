@@ -264,24 +264,6 @@ function readSkillEntry(
   }
 }
 
-// On a case-insensitive disk a hint typed in another letter case reaches the
-// directory, but list and policy know the skill by the directory's own name.
-// Such a hint is not a hit, and the package's full listing decides instead.
-function hintNamesRealDirectory(
-  childDir: string,
-  hint: string,
-  readFs: ReadFs,
-): boolean {
-  const typedSegments = hint.split('/')
-  const typedSuffix = `${sep}${typedSegments.join(sep)}`
-  try {
-    const realChildDir = readFs.realpathSync.native(childDir)
-    return realChildDir.endsWith(typedSuffix)
-  } catch {
-    return false
-  }
-}
-
 function discoverSkillByNameHint(
   skillsDir: string,
   packageName: string,
@@ -299,7 +281,6 @@ function discoverSkillByNameHint(
 
     const { childDir, skillFile } = resolvedHint
     if (!readFs.existsSync(skillFile)) continue
-    if (!hintNamesRealDirectory(childDir, hint, readFs)) continue
 
     if (includeMetadata) {
       realPackageRoot ??= resolveRealPackageRoot(skillsDir, readFs)

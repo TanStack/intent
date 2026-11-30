@@ -1,4 +1,4 @@
-import { resolve } from 'node:path'
+import { resolve, sep } from 'node:path'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
 import { detectIntentAudience } from '../shared/environment.js'
 import { resolveRealRoot } from '../shared/fs-identity.js'
@@ -77,6 +77,12 @@ function toScanScope(options: IntentCoreOptions): ScanScope {
 }
 
 function resolveCoreCwd(options: IntentCoreOptions): string {
+  // POSIX getcwd() returns a path with no symbolic link in it. Only a cwd
+  // that a caller passes, or any cwd on Windows, needs its real path found.
+  if (options.cwd === undefined && process.platform !== 'win32') {
+    return process.cwd()
+  }
+
   const requestedCwd = resolve(process.cwd(), options.cwd ?? process.cwd())
   return resolveRealRoot(requestedCwd)
 }
@@ -202,6 +208,17 @@ function toResolvedIntentSkill(
   }
 }
 
+// On a case-insensitive disk a skill name typed in another letter case reaches
+// the skill file, but list and policy know the skill by its directory's own
+// name. Such a fast-path hit is dropped and the full listing decides. The real
+// path is the one the containment check already resolved, so this costs no
+// filesystem call; a SKILL.md that is itself a symlink also takes the listing.
+function realPathNamesSkill(realSkillFile: string, skillName: string): boolean {
+  const skillSegments = skillName.split('/')
+  const typedSuffix = `${sep}${skillSegments.join(sep)}${sep}SKILL.md`
+  return realSkillFile.endsWith(typedSuffix)
+}
+
 function createLoadedSkillDebug({
   cwd,
   excludes,
@@ -285,7 +302,7 @@ function resolveIntentSkillInCwd(
     if (lateRefusal) {
       throw new IntentCoreError(lateRefusal.code, lateRefusal.message)
     }
-    return toResolvedIntentSkill(
+    const fastPathSkill = toResolvedIntentSkill(
       cwd,
       use,
       fastPathResolved,
@@ -301,6 +318,14 @@ function resolveIntentSkillInCwd(
           })
         : undefined,
     )
+    if (
+      realPathNamesSkill(
+        fastPathSkill.realResolvedPath,
+        fastPathResolved.skillName,
+      )
+    ) {
+      return fastPathSkill
+    }
   }
 
   const {
