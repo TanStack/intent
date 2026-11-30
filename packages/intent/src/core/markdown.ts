@@ -90,16 +90,25 @@ function findClosingBracket(text: string, start: number): number {
   return -1
 }
 
+// The characters that can end or nest a bare destination. Jumping between
+// them keeps the scan to one regex match per stop, not one per character.
+const bareDestinationStop = /[\\()\s]/g
+
 // A bare destination runs to whitespace, to the `)` that closes its link, or
 // to the end of the text, and its own parentheses pair up. Returns -1 when
 // they do not.
 function findBareDestinationEnd(text: string, start: number): number {
   let depth = 0
+  bareDestinationStop.lastIndex = start
 
-  for (let index = start; index < text.length; index++) {
-    const char = text[index]!
+  for (;;) {
+    const stop = bareDestinationStop.exec(text)
+    if (!stop) break
+
+    const index = stop.index
+    const char = stop[0]
     if (char === '\\') {
-      index++
+      bareDestinationStop.lastIndex = index + 2
       continue
     }
     if (char === '(') {
@@ -111,7 +120,7 @@ function findBareDestinationEnd(text: string, start: number): number {
       depth--
       continue
     }
-    if (/\s/.test(char)) return depth === 0 ? index : -1
+    return depth === 0 ? index : -1
   }
 
   return depth === 0 ? text.length : -1
