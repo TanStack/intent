@@ -303,7 +303,13 @@ it('reviews and checks a repository whose tracked AGENTS alias was set up', asyn
   )
 })
 
-it.each(['.git/config', 'node_modules/instructions.md', 'missing.md'])(
+it.each([
+  '.git/config',
+  // A case-insensitive disk opens this as `.git/config`.
+  '.GIT/config',
+  'node_modules/instructions.md',
+  'missing.md',
+])(
   'rejects an instruction alias to %s before any setup writes',
   async (target) => {
     if (target.startsWith('node_modules'))

@@ -4170,6 +4170,20 @@ describe('cli commands', () => {
       )
     })
 
+    it('reads a link inside an inline code span as code, not as a link', async () => {
+      writeReferenceFixture({
+        body: 'Call `handlers[name](event)`. See `[retries](references/retries.md)` for details.',
+        references: { 'references/retries.md': '# Retries\n' },
+      })
+
+      expect(await main(['validate'])).toBe(1)
+      const errors = errorSpy.mock.calls.flat().join('\n')
+      expect(errors).toContain('Validation failed with 1 error(s)')
+      expect(errors).toContain(
+        `${retries}: Not linked from SKILL.md — add a direct relative Markdown link such as [retries](references/retries.md) so an agent can find it`,
+      )
+    })
+
     it('rejects a reference file linked only from another reference', async () => {
       writeReferenceFixture({
         body: linked,

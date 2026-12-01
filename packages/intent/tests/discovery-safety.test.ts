@@ -406,6 +406,22 @@ describe('discovered metadata containment', () => {
     ).toBe(false)
   })
 
+  it('names each skipped skill file in its warning', () => {
+    const outside = join(root, 'outside', 'SKILL.md')
+    const firstLink = join(packageRoot(), 'skills', 'core', 'SKILL.md')
+    const secondLink = join(packageRoot(), 'skills', 'extra', 'SKILL.md')
+    write(outside, skillFile('External'))
+    for (const link of [firstLink, secondLink]) {
+      mkdirSync(dirname(link), { recursive: true })
+      symlinkSync(outside, link)
+    }
+
+    const { warnings } = scanForIntents(root)
+    expect(warnings).toHaveLength(2)
+    expect(warnings.some((warning) => warning.includes(firstLink))).toBe(true)
+    expect(warnings.some((warning) => warning.includes(secondLink))).toBe(true)
+  })
+
   it('keeps in-package skill symlinks loadable', () => {
     const target = join(packageRoot(), 'references', 'core.md')
     const link = join(packageRoot(), 'skills', 'core', 'SKILL.md')

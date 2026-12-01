@@ -47,27 +47,22 @@ function detectPackageManagerInDir(
 
 export function detectPackageManager(
   cwd = process.cwd(),
-  extraDirs: Array<string | null | undefined> = [],
   fsCache = createIntentFsCache(),
 ): PackageManager {
-  const seen = new Set<string>()
-  const startDirs = [cwd, ...extraDirs].filter((dir): dir is string =>
-    Boolean(dir),
-  )
+  let dir = resolve(cwd)
+  let prev: string | undefined
 
-  for (const startDir of startDirs) {
-    let dir = resolve(startDir)
+  while (dir !== prev) {
+    const packageManager = detectPackageManagerInDir(dir, fsCache)
+    if (packageManager) return packageManager
 
-    while (!seen.has(dir)) {
-      seen.add(dir)
+    // A checkout directory or a worktree .git file bounds the project, as in
+    // findWorkspaceRoot: a lockfile above it belongs to something else.
+    const gitEntry = join(dir, '.git')
+    if (existsSync(gitEntry)) break
 
-      const packageManager = detectPackageManagerInDir(dir, fsCache)
-      if (packageManager) return packageManager
-
-      const next = dirname(dir)
-      if (next === dir) break
-      dir = next
-    }
+    prev = dir
+    dir = dirname(dir)
   }
 
   return 'unknown'

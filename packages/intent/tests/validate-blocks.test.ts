@@ -300,6 +300,38 @@ describe.each(['TypeScript 6', 'TypeScript 7'])('with %s', (compiler) => {
     })
   })
 
+  it('checks a fence indented under a list item and a fence inside a blockquote', async () => {
+    skill(
+      [
+        '1. Call it with a number:',
+        '',
+        '    ```ts',
+        "    import { retry } from '@acme/client'",
+        "    retry(() => fetchItems(), { max: 'many' })",
+        '    ```',
+        '',
+        '> ```ts',
+        "> import { retry } from '@acme/client'",
+        "> retry(() => fetchItems(), { max: 'lots' })",
+        '> ```',
+        '',
+      ].join('\n'),
+    )
+    expect(await check()).toMatchObject({
+      blocks: 2,
+      findings: [
+        expect.objectContaining({
+          line: 12,
+          message: expect.stringContaining('TS2322'),
+        }),
+        expect.objectContaining({
+          line: 17,
+          message: expect.stringContaining('TS2322'),
+        }),
+      ],
+    })
+  })
+
   it('reports a removed option, a missing export, and a broken example with the skill line', async () => {
     skill(
       [
@@ -810,6 +842,92 @@ it('checks prose links without loading TypeScript', async () => {
     expect.objectContaining({ message: 'Link target not found: missing.md' }),
   ])
   expect(existsSync(join(root, 'typescript-loaded'))).toBe(false)
+})
+
+it('reads links with brackets in the text, a single-quoted title, and a percent-encoded path', async () => {
+  write('skills/retries/my notes.md', '# Notes\n')
+  skill(
+    [
+      'See [the [1] notes](references/gone.md).',
+      "See [notes](references/lost.md 'Notes').",
+      'See [notes](my%20notes.md).',
+      'See [![diagram](assets/none.png)](references/none.md).',
+      '',
+    ].join('\n'),
+  )
+  expect((await check()).findings).toEqual([
+    expect.objectContaining({
+      line: 8,
+      message: 'Link target not found: references/gone.md',
+    }),
+    expect.objectContaining({
+      line: 9,
+      message: 'Link target not found: references/lost.md',
+    }),
+    expect.objectContaining({
+      line: 11,
+      message: 'Link target not found: references/none.md',
+    }),
+    expect.objectContaining({
+      line: 11,
+      message: 'Link target not found: assets/none.png',
+    }),
+  ])
+})
+
+it('does not let a lone backtick hide a link in the next list item', async () => {
+  skill('- Leave a 5` gap.\n- See [missing](missing.md) and `retry`.\n')
+  expect((await check()).findings).toEqual([
+    expect.objectContaining({
+      line: 9,
+      message: 'Link target not found: missing.md',
+    }),
+  ])
+})
+
+it('leaves a fence inside an indented code block unchecked', async () => {
+  skill(
+    [
+      'Indent a fence by four spaces to show it as code:',
+      '',
+      '    ```ts',
+      "    import { retry } from '@acme/client'",
+      "    retry(() => fetchItems(), { max: 'many' })",
+      '    ```',
+      '',
+    ].join('\n'),
+  )
+  expect(await check()).toMatchObject({ blocks: 0, findings: [] })
+})
+
+it('ends an unclosed fence with its list item and checks the links after it', async () => {
+  skill(
+    [
+      '- Start with:',
+      '',
+      '    ```ts',
+      '    const count = 1',
+      '',
+      'See [missing](missing.md).',
+      '',
+    ].join('\n'),
+  )
+  expect(await check()).toMatchObject({
+    blocks: 1,
+    findings: [{ line: 13, message: 'Link target not found: missing.md' }],
+  })
+})
+
+it('ends an unclosed fence with its blockquote and checks the links after it', async () => {
+  skill(
+    ['> ```ts', '> const count = 1', '', 'See [missing](missing.md).', ''].join(
+      '\n',
+    ),
+  )
+  expect(await check()).toMatchObject({
+    blocks: 1,
+    findings: [{ line: 11, message: 'Link target not found: missing.md' }],
+  })
 })
 
 it('rejects links that leave the package, even when the target exists', async () => {

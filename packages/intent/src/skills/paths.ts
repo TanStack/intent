@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs'
 import { join, relative, win32 } from 'node:path'
 import { toPosixPath } from '../shared/paths.js'
 import { formatIntentCommand } from '../shared/command-runner.js'
@@ -9,22 +8,27 @@ export function isAbsolutePath(path: string): boolean {
   return win32.isAbsolute(path)
 }
 
-export function rewriteSkillLoadPaths({
-  packageName,
-  packageRoot,
-  projectRoot,
-  skills,
-}: {
+interface SkillLoadPathRewrite {
+  getFsIdentity: (path: string) => string
   packageName: string
   packageRoot: string
   projectRoot: string
   skills: Array<SkillEntry>
-}): void {
-  const topLevelPackageRoot =
-    packageName !== '' ? join(projectRoot, 'node_modules', packageName) : ''
+}
+
+export function rewriteSkillLoadPaths({
+  getFsIdentity,
+  packageName,
+  packageRoot,
+  projectRoot,
+  skills,
+}: SkillLoadPathRewrite): void {
+  const topLevelPackageRoot = join(projectRoot, 'node_modules', packageName)
+  // The top-level entry is a stable path for this package only when it is the
+  // same install: a different copy with the same name can sit there.
   const hasStableSymlink =
-    topLevelPackageRoot !== '' &&
-    (packageRoot === topLevelPackageRoot || existsSync(topLevelPackageRoot))
+    packageRoot === topLevelPackageRoot ||
+    getFsIdentity(topLevelPackageRoot) === getFsIdentity(packageRoot)
 
   for (const skill of skills) {
     if (hasStableSymlink) {

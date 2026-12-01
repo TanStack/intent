@@ -1,5 +1,5 @@
 import { join, relative, sep } from 'node:path'
-import { isRecord, stringArray } from '../shared/guards.js'
+import { errorMessage, isRecord, stringArray } from '../shared/guards.js'
 import { rewriteSkillLoadPaths } from '../skills/paths.js'
 import { listNodeModulesPackageDirs } from '../shared/node-modules.js'
 import { compareVersions, normalizeVersion } from '../shared/version.js'
@@ -15,6 +15,12 @@ function isLocalToProject(dirPath: string, projectRoot: string): boolean {
   return (
     dirPath.startsWith(projectRoot + sep) ||
     dirPath.startsWith(projectRoot + '/')
+  )
+}
+
+function declaresUnsupportedIntentVersion(intent: unknown): boolean {
+  return (
+    isRecord(intent) && intent.version !== undefined && intent.version !== 1
   )
 }
 
@@ -37,6 +43,18 @@ function validateIntentField(intent: unknown): IntentConfig | null {
   }
 }
 
+const GITHUB_REPOSITORY_PREFIX =
+  /^(?:github:|git@github\.com:|(?:https?|git|ssh):\/\/(?:git@)?github\.com\/)/
+
+// Every spelling of one GitHub repository gives the same `owner/name`, whether
+// `repository` is a string or an object. Another host keeps its URL.
+function normalizeRepository(repositoryUrl: string): string {
+  return repositoryUrl
+    .replace(/^git\+/, '')
+    .replace(/\.git$/, '')
+    .replace(GITHUB_REPOSITORY_PREFIX, '')
+}
+
 /**
  * Derive an IntentConfig from standard package.json fields when no explicit
  * `intent` field is present. A package with a `skills/` directory signals
@@ -47,15 +65,11 @@ function deriveIntentConfig(
   pkgJson: Record<string, unknown>,
 ): IntentConfig | null {
   const { repository } = pkgJson
-  let repo: string | null = null
-  if (typeof repository === 'string') {
-    repo = repository
-  } else if (isRecord(repository) && typeof repository.url === 'string') {
-    repo = repository.url
-      .replace(/^git\+/, '')
-      .replace(/\.git$/, '')
-      .replace(/^https?:\/\/github\.com\//, '')
-  }
+  const repositoryUrl = isRecord(repository) ? repository.url : repository
+  const repo =
+    typeof repositoryUrl === 'string'
+      ? normalizeRepository(repositoryUrl)
+      : null
 
   const docs =
     typeof pkgJson.homepage === 'string' ? pkgJson.homepage : undefined
@@ -76,7 +90,11 @@ function deriveIntentConfig(
 }
 
 function getPackageDepth(packageRoot: string, projectRoot: string): number {
-  return relative(projectRoot, packageRoot).split(sep).length
+  const segments = relative(projectRoot, packageRoot).split(sep)
+  // A scope directory is part of the package's place in node_modules, not a
+  // nesting level: `node_modules/@scope/pkg` is as shallow as `node_modules/pkg`.
+  const isInScopeDir = segments.at(-2)?.startsWith('@') === true
+  return isInScopeDir ? segments.length - 1 : segments.length
 }
 
 function comparePackageVersions(a: string, b: string): number {
@@ -90,6 +108,22 @@ function comparePackageVersions(a: string, b: string): number {
   }
 
   return compareVersions(versionA, versionB)
+}
+
+function shouldReplacePackage(
+  existing: IntentPackage,
+  candidate: IntentPackage,
+  projectRoot: string,
+): boolean {
+  // Documented precedence: a local copy wins over a global copy of the same
+  // package, whatever their versions and paths.
+  if (candidate.source !== existing.source) return candidate.source === 'local'
+
+  const existingDepth = getPackageDepth(existing.packageRoot, projectRoot)
+  const candidateDepth = getPackageDepth(candidate.packageRoot, projectRoot)
+  if (candidateDepth !== existingDepth) return candidateDepth < existingDepth
+
+  return comparePackageVersions(candidate.version, existing.version) > 0
 }
 
 interface PackageRegistrarOptions {
@@ -108,6 +142,11 @@ export function createPackageRegistrar(opts: PackageRegistrarOptions) {
   const attemptedDirs = new Set<string>()
   const scannedNodeModulesDirs = new Set<string>()
 
+  function warnUnreadableDir(dir: string, error: unknown): void {
+    const reason = errorMessage(error)
+    opts.warnings.push(`Could not read directory ${dir}: ${reason}`)
+  }
+
   function scanNodeModulesDir(
     nodeModulesDir: string,
     source: IntentPackage['source'] = 'local',
@@ -116,8 +155,12 @@ export function createPackageRegistrar(opts: PackageRegistrarOptions) {
     if (scannedNodeModulesDirs.has(key)) return
     scannedNodeModulesDirs.add(key)
 
-    for (const dirPath of listNodeModulesPackageDirs(nodeModulesDir)) {
-      tryRegister(dirPath, 'unknown', source)
+    const packageDirs = listNodeModulesPackageDirs(
+      nodeModulesDir,
+      warnUnreadableDir,
+    )
+    for (const dirPath of packageDirs) {
+      tryRegister(dirPath, null, source)
     }
   }
 
@@ -132,7 +175,7 @@ export function createPackageRegistrar(opts: PackageRegistrarOptions) {
 
   function tryRegister(
     dirPath: string,
-    fallbackName: string,
+    fallbackName: string | null,
     source: IntentPackage['source'] = 'local',
   ): boolean {
     if (attemptedDirs.has(dirPath)) return false
@@ -155,9 +198,29 @@ export function createPackageRegistrar(opts: PackageRegistrarOptions) {
       return false
     }
 
-    const name = typeof pkgJson.name === 'string' ? pkgJson.name : fallbackName
+    const declaredName =
+      typeof pkgJson.name === 'string' && pkgJson.name.trim() !== ''
+        ? pkgJson.name
+        : null
+    const name = declaredName ?? fallbackName
+    if (name === null) {
+      opts.warnings.push(
+        `Skipped the package at ${dirPath}: its package.json has no name`,
+      )
+      return false
+    }
+
     const version =
       typeof pkgJson.version === 'string' ? pkgJson.version : '0.0.0'
+    // An explicit version other than 1 is a format this release cannot read.
+    // Deriving a config from `repository` instead would hide that.
+    if (declaresUnsupportedIntentVersion(pkgJson.intent)) {
+      opts.warnings.push(
+        `${name} declares an unsupported "intent.version" in package.json (only version 1 is supported)`,
+      )
+      return false
+    }
+
     const intent =
       validateIntentField(pkgJson.intent) ?? deriveIntentConfig(pkgJson)
     if (!intent) {
@@ -171,6 +234,7 @@ export function createPackageRegistrar(opts: PackageRegistrarOptions) {
 
     if (isLocalToProject(dirPath, opts.projectRoot)) {
       rewriteSkillLoadPaths({
+        getFsIdentity: fsCache.getFsIdentity,
         packageName: name,
         packageRoot: dirPath,
         projectRoot: opts.projectRoot,
@@ -198,20 +262,7 @@ export function createPackageRegistrar(opts: PackageRegistrarOptions) {
     opts.rememberVariant(existing)
     opts.rememberVariant(candidate)
 
-    const existingDepth = getPackageDepth(
-      existing.packageRoot,
-      opts.projectRoot,
-    )
-    const candidateDepth = getPackageDepth(
-      candidate.packageRoot,
-      opts.projectRoot,
-    )
-    const shouldReplace =
-      candidateDepth < existingDepth ||
-      (candidateDepth === existingDepth &&
-        comparePackageVersions(candidate.version, existing.version) > 0)
-
-    if (shouldReplace) {
+    if (shouldReplacePackage(existing, candidate, opts.projectRoot)) {
       opts.packages[existingIndex] = candidate
     }
 

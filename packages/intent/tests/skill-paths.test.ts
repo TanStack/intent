@@ -1,7 +1,14 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { createIntentFsCache } from '../src/discovery/fs-cache.js'
 import {
   formatRuntimeSkillLookupComment,
   isAbsolutePath,
@@ -18,7 +25,9 @@ afterEach(() => {
 })
 
 function tempRoot(): string {
-  const root = mkdtempSync(join(tmpdir(), 'intent-skill-paths-'))
+  const tempDir = mkdtempSync(join(tmpdir(), 'intent-skill-paths-'))
+  // Real path: a link's identity is its real path, so the root must be one too.
+  const root = realpathSync(tempDir)
   tempDirs.push(root)
   return root
 }
@@ -50,6 +59,7 @@ describe('skill path helpers', () => {
     const skills = [skill(skillPath)]
 
     rewriteSkillLoadPaths({
+      getFsIdentity: createIntentFsCache().getFsIdentity,
       packageName: '@tanstack/query',
       packageRoot,
       projectRoot: root,
@@ -77,6 +87,7 @@ describe('skill path helpers', () => {
     const skills = [skill(skillPath)]
 
     rewriteSkillLoadPaths({
+      getFsIdentity: createIntentFsCache().getFsIdentity,
       packageName: '@tanstack/query',
       packageRoot,
       projectRoot: root,
@@ -86,6 +97,59 @@ describe('skill path helpers', () => {
     expect(skills[0]!.path).toContain('node_modules/.pnpm/')
     expect(skills[0]!.path).not.toBe(
       'node_modules/@tanstack/query/skills/core/SKILL.md',
+    )
+  })
+
+  it('uses the stable node_modules load path when the top-level entry links to the same install', () => {
+    const root = tempRoot()
+    const packageRoot = join(root, 'packages', 'query')
+    const skillPath = join(packageRoot, 'skills', 'core', 'SKILL.md')
+    mkdirSync(join(packageRoot, 'skills', 'core'), { recursive: true })
+    mkdirSync(join(root, 'node_modules', '@tanstack'), { recursive: true })
+    symlinkSync(
+      packageRoot,
+      join(root, 'node_modules', '@tanstack', 'query'),
+      'dir',
+    )
+    const skills = [skill(skillPath)]
+
+    rewriteSkillLoadPaths({
+      getFsIdentity: createIntentFsCache().getFsIdentity,
+      packageName: '@tanstack/query',
+      packageRoot,
+      projectRoot: root,
+      skills,
+    })
+
+    expect(skills[0]!.path).toBe(
+      'node_modules/@tanstack/query/skills/core/SKILL.md',
+    )
+  })
+
+  it('keeps the package path when the top-level entry is a different install', () => {
+    const root = tempRoot()
+    const packageRoot = join(
+      root,
+      'node_modules',
+      'host',
+      'node_modules',
+      'pkg',
+    )
+    const skillPath = join(packageRoot, 'skills', 'core', 'SKILL.md')
+    mkdirSync(join(packageRoot, 'skills', 'core'), { recursive: true })
+    mkdirSync(join(root, 'node_modules', 'pkg'), { recursive: true })
+    const skills = [skill(skillPath)]
+
+    rewriteSkillLoadPaths({
+      getFsIdentity: createIntentFsCache().getFsIdentity,
+      packageName: 'pkg',
+      packageRoot,
+      projectRoot: root,
+      skills,
+    })
+
+    expect(skills[0]!.path).toBe(
+      'node_modules/host/node_modules/pkg/skills/core/SKILL.md',
     )
   })
 

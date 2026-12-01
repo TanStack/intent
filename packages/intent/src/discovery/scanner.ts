@@ -313,12 +313,25 @@ function discoverSkills(
   warnings: Array<string>,
 ): Array<SkillEntry> {
   const readFs = fsCache.getReadFs()
-  const skillFiles = fsCache.findSkillFiles(skillsDir)
+  const skillFiles = fsCache.findSkillFilesReporting(
+    skillsDir,
+    (dir, error) => {
+      const reason = errorMessage(error)
+      warnings.push(
+        `Could not read directory ${dir} in "${packageName}": ${reason}`,
+      )
+    },
+  )
   const realPackageRoot =
     skillFiles.length > 0 ? resolveRealPackageRoot(skillsDir, readFs) : null
   return skillFiles.flatMap((skillFile): Array<SkillEntry> => {
     const childDir = dirname(skillFile)
-    if (childDir === skillsDir) return []
+    if (childDir === skillsDir) {
+      warnings.push(
+        `Skipped ${skillFile} in "${packageName}": a skill must be at skills/<name>/SKILL.md`,
+      )
+      return []
+    }
     const skill = readSkillEntry(
       skillsDir,
       realPackageRoot,
@@ -328,7 +341,7 @@ function discoverSkills(
     )
     if (!skill) {
       warnings.push(
-        `Skipped unreadable or out-of-package skill metadata for "${packageName}".`,
+        `Skipped unreadable or out-of-package skill metadata for "${packageName}": ${skillFile}`,
       )
       return []
     }
@@ -496,11 +509,7 @@ export function scanForIntents(
   const fsCache =
     (options as ScanOptionsWithFsCache).fsCache ?? createIntentFsCache()
   const workspaceRoot = findWorkspaceRoot(projectRoot, fsCache)
-  const packageManager = detectPackageManager(
-    projectRoot,
-    [workspaceRoot],
-    fsCache,
-  )
+  const packageManager = detectPackageManager(projectRoot, fsCache)
   const nodeModulesDir = join(projectRoot, 'node_modules')
   const explicitGlobalNodeModules =
     process.env.INTENT_GLOBAL_NODE_MODULES?.trim() || null
@@ -685,19 +694,8 @@ export function scanForIntents(
       break
     case 'global':
       scanGlobalPackages()
+      walkKnownPackages()
       break
-  }
-
-  if (!nodeModules.local.exists && !nodeModules.global.exists) {
-    return {
-      packageManager,
-      packages,
-      warnings,
-      notices: [],
-      conflicts,
-      nodeModules,
-      stats: fsCache.getStats(),
-    }
   }
 
   for (const pkg of packages) {

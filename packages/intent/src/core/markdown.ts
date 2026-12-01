@@ -54,13 +54,27 @@ interface MarkdownDestinationRewriteContext {
   rewrittenDestinations: Map<string, string>
 }
 
-function findClosingBracket(line: string, start: number): number {
+// Matches at any backtick: the whole code span when a run of the same length
+// closes it, otherwise only the opening run, which is then literal text.
+const codeSpanOrBackticks = /(`+)(?!`)(?:[\s\S]*?(?<!`)\1(?!`))?/y
+
+function skipBackticks(text: string, start: number): number {
+  codeSpanOrBackticks.lastIndex = start
+  codeSpanOrBackticks.test(text)
+  return codeSpanOrBackticks.lastIndex
+}
+
+function findClosingBracket(text: string, start: number): number {
   let depth = 0
 
-  for (let index = start; index < line.length; index++) {
-    const char = line[index]!
+  for (let index = start; index < text.length; index++) {
+    const char = text[index]!
     if (char === '\\') {
       index++
+      continue
+    }
+    if (char === '`') {
+      index = skipBackticks(text, index) - 1
       continue
     }
     if (char === '[') {
@@ -76,29 +90,25 @@ function findClosingBracket(line: string, start: number): number {
   return -1
 }
 
-function findClosingParen(line: string, start: number): number {
-  for (let index = start; index < line.length; index++) {
-    const char = line[index]!
-    if (char === '\\') {
-      index++
-      continue
-    }
-    if (char === ')') return index
-  }
+// The characters that can end or nest a bare destination. Jumping between
+// them keeps the scan to one regex match per stop, not one per character.
+const bareDestinationStop = /[\\()\s]/g
 
-  return -1
-}
-
-function readBareDestination(
-  line: string,
-  start: number,
-): { destinationEnd: number; endParen: number } | null {
+// A bare destination runs to whitespace, to the `)` that closes its link, or
+// to the end of the text, and its own parentheses pair up. Returns -1 when
+// they do not.
+function findBareDestinationEnd(text: string, start: number): number {
   let depth = 0
+  bareDestinationStop.lastIndex = start
 
-  for (let index = start; index < line.length; index++) {
-    const char = line[index]!
+  for (;;) {
+    const stop = bareDestinationStop.exec(text)
+    if (!stop) break
+
+    const index = stop.index
+    const char = stop[0]
     if (char === '\\') {
-      index++
+      bareDestinationStop.lastIndex = index + 2
       continue
     }
     if (char === '(') {
@@ -106,63 +116,88 @@ function readBareDestination(
       continue
     }
     if (char === ')') {
-      if (depth === 0) {
-        return { destinationEnd: index, endParen: index }
-      }
+      if (depth === 0) return index
       depth--
       continue
     }
-    if (/\s/.test(char) && depth === 0) {
-      const endParen = findClosingParen(line, index)
-      if (endParen === -1) return null
-      return { destinationEnd: index, endParen }
-    }
+    return depth === 0 ? index : -1
   }
 
-  return null
+  return depth === 0 ? text.length : -1
 }
 
-function readMarkdownDestination(
-  line: string,
-  start: number,
-): {
+// What may follow an inline destination: an optional title, then the `)`.
+// Anything else means the brackets and parentheses are prose, not a link.
+const inlineLinkTail =
+  /(?:\s+(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)))?\s*\)/y
+
+// `[label]:` at the start of a line, up to its destination, which may stand
+// on the next line. A footnote (`[^1]: text`) has the same shape and is not a
+// definition.
+const referenceDefinitionOpening =
+  /^ {0,3}\[(?!\^)(?:\\.|[^\\[\]])+\]:[ \t]*(?:\r?\n[ \t]*)?/my
+
+// What may follow a definition's destination: an optional title, then the end
+// of the line.
+const referenceDefinitionTail =
+  /(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*(?:\r?\n|$)/y
+
+interface LinkDestination {
   destination: string
   destinationStart: number
   destinationEnd: number
-  endParen: number
-} | null {
+  angled: boolean
+  linkEnd: number
+}
+
+// `tail` is the sticky pattern for what must follow the destination.
+function readLinkDestination(
+  text: string,
+  start: number,
+  tail: RegExp,
+): LinkDestination | null {
   let cursor = start
-  while (cursor < line.length && /\s/.test(line[cursor]!)) cursor++
+  while (cursor < text.length && /\s/.test(text[cursor]!)) cursor++
 
-  if (line[cursor] === '<') {
-    const destinationStart = cursor + 1
-    const destinationEnd = line.indexOf('>', destinationStart)
-    if (destinationEnd === -1) return null
-    const endParen = findClosingParen(line, destinationEnd + 1)
-    if (endParen === -1) return null
-    return {
-      destination: line.slice(destinationStart, destinationEnd),
-      destinationStart,
-      destinationEnd,
-      endParen,
-    }
-  }
+  const angled = text[cursor] === '<'
+  const destinationStart = angled ? cursor + 1 : cursor
+  const destinationEnd = angled
+    ? text.indexOf('>', destinationStart)
+    : findBareDestinationEnd(text, destinationStart)
+  if (destinationEnd === -1) return null
 
-  const read = readBareDestination(line, cursor)
-  if (!read) return null
+  const destination = text.slice(destinationStart, destinationEnd)
+  if (angled && destination.includes('\n')) return null
+
+  tail.lastIndex = angled ? destinationEnd + 1 : destinationEnd
+  if (!tail.test(text)) return null
 
   return {
-    destination: line.slice(cursor, read.destinationEnd),
-    destinationStart: cursor,
-    destinationEnd: read.destinationEnd,
-    endParen: read.endParen,
+    destination,
+    destinationStart,
+    destinationEnd,
+    angled,
+    linkEnd: tail.lastIndex,
   }
 }
 
-function getCodeFenceMarker(line: string): '`' | '~' | null {
-  const match = line.match(/^\s*(`{3,}|~{3,})/)
-  const marker = match?.[1]?.[0]
-  return marker === '`' || marker === '~' ? marker : null
+// A code span or a link never runs past the block it is in. A blank line or
+// an ATX heading is a block of its own; a list item starts a new one.
+const oneLineBlock = /^\s*$|^ {0,3}#{1,6}(?:[ \t]|$)/
+const listItemStart = /^\s*(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/
+
+interface FenceLine {
+  marker: string
+  info: string
+}
+
+function readFenceLine(line: string): FenceLine | null {
+  const match = /^\s*(`{3,}|~{3,})/.exec(line)
+  const marker = match?.[1]
+  if (!match || !marker) return null
+
+  const info = line.slice(match[0].length).trim()
+  return { marker, info }
 }
 
 function rewriteMarkdownDestination({
@@ -207,81 +242,128 @@ function rewriteMarkdownDestination({
   return rewritten
 }
 
-function rewriteMarkdownLineDestinations({
-  context,
-  line,
-}: {
+interface LinkDestinationRewriteRequest {
   context: MarkdownDestinationRewriteContext
-  line: string
-}): string {
-  if (!line.includes('[')) return line
+  text: string
+  link: LinkDestination
+}
 
+// The text from `link.destinationStart` to `link.linkEnd`, with the
+// destination rewritten.
+function rewriteLinkDestination({
+  context,
+  text,
+  link,
+}: LinkDestinationRewriteRequest): string {
+  const rewritten = rewriteMarkdownDestination({
+    context,
+    destination: link.destination,
+  })
+  const closing = text.slice(link.destinationEnd, link.linkEnd)
+  if (link.angled || rewritten === link.destination) return rewritten + closing
+
+  // A rewritten path can hold a space or an unpaired parenthesis (from a
+  // directory name), and then it is only a destination inside `<...>`.
+  const bareEnd = findBareDestinationEnd(rewritten, 0)
+  return bareEnd === rewritten.length
+    ? rewritten + closing
+    : `<${rewritten}>${closing}`
+}
+
+interface InlineRewriteRequest {
+  context: MarkdownDestinationRewriteContext
+  text: string
+}
+
+function rewriteInlineDestinations({
+  context,
+  text,
+}: InlineRewriteRequest): string {
   let output = ''
   let cursor = 0
 
-  while (cursor < line.length) {
-    const nextCodeStart = line.indexOf('`', cursor)
-    const nextLinkStart = line.indexOf('[', cursor)
+  while (cursor < text.length) {
+    const nextCodeStart = text.indexOf('`', cursor)
+    const nextLinkStart = text.indexOf('[', cursor)
 
     if (nextLinkStart === -1) {
-      output += line.slice(cursor)
+      output += text.slice(cursor)
       break
     }
 
     if (nextCodeStart !== -1 && nextCodeStart < nextLinkStart) {
-      output += line.slice(cursor, nextCodeStart)
-      cursor = nextCodeStart
-      const codeStart = cursor
-      while (cursor < line.length && line[cursor] === '`') cursor++
-      const marker = line.slice(codeStart, cursor)
-      const codeEnd = line.indexOf(marker, cursor)
-      if (codeEnd === -1) {
-        output += line.slice(codeStart)
-        break
-      }
-      output += line.slice(codeStart, codeEnd + marker.length)
-      cursor = codeEnd + marker.length
+      const codeEnd = skipBackticks(text, nextCodeStart)
+      output += text.slice(cursor, codeEnd)
+      cursor = codeEnd
       continue
     }
 
-    const linkStart =
-      nextLinkStart > 0 && line[nextLinkStart - 1] === '!'
-        ? nextLinkStart - 1
-        : nextLinkStart
-    output += line.slice(cursor, linkStart)
-
-    const labelStart = nextLinkStart
-    const labelEnd = findClosingBracket(line, labelStart)
-    if (labelEnd === -1) {
-      output += line.slice(linkStart)
-      break
-    }
-
-    if (line[labelEnd + 1] !== '(') {
-      output += line.slice(linkStart, nextLinkStart + 1)
-      cursor = nextLinkStart + 1
+    const labelStart = nextLinkStart + 1
+    const labelEnd = findClosingBracket(text, nextLinkStart)
+    const link =
+      labelEnd !== -1 && text[labelEnd + 1] === '('
+        ? readLinkDestination(text, labelEnd + 2, inlineLinkTail)
+        : null
+    if (!link) {
+      // This bracket is prose; a link can still start right after it.
+      output += text.slice(cursor, labelStart)
+      cursor = labelStart
       continue
     }
 
-    const destination = readMarkdownDestination(line, labelEnd + 2)
-    if (!destination) {
-      output += line.slice(linkStart, nextLinkStart + 1)
-      cursor = nextLinkStart + 1
-      continue
-    }
-
-    const rewritten = rewriteMarkdownDestination({
-      context,
-      destination: destination.destination,
-    })
+    // A label can hold an image with a destination of its own.
+    const label = text.slice(labelStart, labelEnd)
+    const rewrittenLabel = rewriteInlineDestinations({ context, text: label })
+    const rewrittenDestination = rewriteLinkDestination({ context, text, link })
     output +=
-      line.slice(linkStart, destination.destinationStart) +
-      rewritten +
-      line.slice(destination.destinationEnd, destination.endParen + 1)
-    cursor = destination.endParen + 1
+      text.slice(cursor, labelStart) +
+      rewrittenLabel +
+      text.slice(labelEnd, link.destinationStart) +
+      rewrittenDestination
+    cursor = link.linkEnd
   }
 
   return output
+}
+
+interface ParagraphRewriteRequest {
+  context: MarkdownDestinationRewriteContext
+  paragraph: string
+}
+
+function rewriteParagraphDestinations({
+  context,
+  paragraph,
+}: ParagraphRewriteRequest): string {
+  if (!paragraph.includes('[')) return paragraph
+
+  // Reference definitions stand only at the start of a paragraph; the same
+  // text after prose is prose.
+  let output = ''
+  let cursor = 0
+  for (;;) {
+    referenceDefinitionOpening.lastIndex = cursor
+    if (!referenceDefinitionOpening.test(paragraph)) break
+
+    const link = readLinkDestination(
+      paragraph,
+      referenceDefinitionOpening.lastIndex,
+      referenceDefinitionTail,
+    )
+    if (!link) break
+
+    const rewrittenDestination = rewriteLinkDestination({
+      context,
+      text: paragraph,
+      link,
+    })
+    output +=
+      paragraph.slice(cursor, link.destinationStart) + rewrittenDestination
+    cursor = link.linkEnd
+  }
+
+  const prose = paragraph.slice(cursor)
+  return output + rewriteInlineDestinations({ context, text: prose })
 }
 
 export function rewriteLoadedSkillMarkdownDestinations({
@@ -301,33 +383,49 @@ export function rewriteLoadedSkillMarkdownDestinations({
     skillDir: dirname(skillFilePath),
     rewrittenDestinations: new Map(),
   }
-  let inFence: '`' | '~' | null = null
-  const parts = content.split(/(\r?\n)/)
+  let openFence: string | null = null
+  // Prose lines of the block being read. A code span or a link can run over
+  // several of them, so they are rewritten together.
+  let paragraph = ''
   let output = ''
+  const takeRewrittenParagraph = (): string => {
+    const rewritten = rewriteParagraphDestinations({ context, paragraph })
+    paragraph = ''
+    return rewritten
+  }
+  const parts = content.split(/(\r?\n)/)
 
   for (let index = 0; index < parts.length; index += 2) {
     const line = parts[index] ?? ''
     const newline = parts[index + 1] ?? ''
-    const marker = getCodeFenceMarker(line)
+    const fence = readFenceLine(line)
 
-    if (inFence) {
+    if (openFence !== null) {
       output += line + newline
-      if (marker === inFence) inFence = null
+      // A fence is a run of one character, so this holds only for a run of
+      // the opening character that is at least as long as the opening run.
+      const closesFence =
+        fence !== null &&
+        fence.info === '' &&
+        fence.marker.startsWith(openFence)
+      if (closesFence) openFence = null
       continue
     }
 
-    if (marker) {
-      inFence = marker
-      output += line + newline
+    if (fence) {
+      output += takeRewrittenParagraph() + line + newline
+      openFence = fence.marker
       continue
     }
 
-    output +=
-      rewriteMarkdownLineDestinations({
-        context,
-        line,
-      }) + newline
+    const isOneLineBlock = oneLineBlock.test(line)
+    if (isOneLineBlock || listItemStart.test(line)) {
+      output += takeRewrittenParagraph()
+    }
+    paragraph += line + newline
+    if (isOneLineBlock) output += takeRewrittenParagraph()
   }
 
+  output += takeRewrittenParagraph()
   return output
 }

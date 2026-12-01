@@ -1,7 +1,18 @@
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { runValidateCommand } from '../src/commands/validate.js'
 import { findSkillFiles } from '../src/shared/skill-files.js'
+
+// chmod cannot take read access away on Windows or from the root user.
+const cannotDenyRead = process.platform === 'win32' || process.getuid?.() === 0
 
 const META_DIR = join(__dirname, '..', 'meta')
 
@@ -17,6 +28,26 @@ describe('shipped meta-skills', () => {
       'tree-generator',
     ])
   })
+
+  it.skipIf(cannotDenyRead)(
+    'returns the readable skill files and does not throw when a directory cannot be read',
+    () => {
+      const root = mkdtempSync(join(tmpdir(), 'intent-skill-files-'))
+      const openDir = join(root, 'open')
+      const lockedDir = join(root, 'locked')
+      for (const dir of [openDir, lockedDir]) {
+        mkdirSync(dir)
+        writeFileSync(join(dir, 'SKILL.md'), '---\nname: x\n---\n')
+      }
+      chmodSync(lockedDir, 0o000)
+      try {
+        expect(findSkillFiles(root)).toEqual([join(openDir, 'SKILL.md')])
+      } finally {
+        chmodSync(lockedDir, 0o755)
+        rmSync(root, { recursive: true, force: true })
+      }
+    },
+  )
 
   it('passes the same validator used by library maintainers', async () => {
     await runValidateCommand(META_DIR)

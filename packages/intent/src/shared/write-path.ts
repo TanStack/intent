@@ -10,9 +10,11 @@ export function repositoryWritePath(root: string, path: string): string {
     const local = relative(base, target)
     if (
       isAbsolute(local) ||
-      local
-        .split(sep)
-        .some((part) => ['..', '.git', 'node_modules'].includes(part))
+      local.split(sep).some((part) => {
+        // A case-insensitive disk opens `.GIT` as `.git`.
+        const lowerCasedPart = part.toLowerCase()
+        return ['..', '.git', 'node_modules'].includes(lowerCasedPart)
+      })
     )
       throw new Error(`Unsafe repository write path: ${path}`)
     return local

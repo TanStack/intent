@@ -4,18 +4,22 @@ import { isWithinOrEqual } from './paths.js'
 import type { Dirent } from 'node:fs'
 import type { ReadFs } from './fs-identity.js'
 
+export type UnreadableSkillDirHandler = (dir: string, error: unknown) => void
+
 /**
  * Recursively find all SKILL.md files under a directory. A symlinked
  * directory is walked like a real one, as a symlinked SKILL.md is returned
  * like a real one; a caller that reads a file checks that it stays inside
- * its package.
+ * its package. A directory that cannot be read is skipped; `onUnreadableDir`
+ * is told about it, and without one the skip is silent.
  */
 export function findSkillFiles(
   dir: string,
   fs: ReadFs = nodeReadFs,
+  onUnreadableDir?: UnreadableSkillDirHandler,
 ): Array<string> {
   const files: Array<string> = []
-  collectSkillFiles(dir, fs, files, [])
+  collectSkillFiles(dir, fs, files, [], onUnreadableDir)
   return files
 }
 
@@ -52,18 +56,24 @@ function collectSkillFiles(
   fs: ReadFs,
   files: Array<string>,
   linkOrigins: Array<string>,
+  onUnreadableDir?: UnreadableSkillDirHandler,
 ): void {
   let entries: Array<Dirent<string>>
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true, encoding: 'utf8' })
-  } catch {
+  } catch (error) {
+    // A missing directory holds no skills. Any other failure hides skills that
+    // exist, so the handler is told. The walk never throws: the skills that can
+    // be read are still returned.
+    const code = (error as NodeJS.ErrnoException).code
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') onUnreadableDir?.(dir, error)
     return
   }
 
   for (const entry of entries) {
     const fullPath = join(dir, entry.name)
     if (entry.isDirectory()) {
-      collectSkillFiles(fullPath, fs, files, linkOrigins)
+      collectSkillFiles(fullPath, fs, files, linkOrigins, onUnreadableDir)
     } else if (entry.name === 'SKILL.md') {
       files.push(fullPath)
     } else if (entry.isSymbolicLink()) {
@@ -74,7 +84,13 @@ function collectSkillFiles(
         linkOrigins,
       )
       if (originsBelowLink) {
-        collectSkillFiles(fullPath, fs, files, originsBelowLink)
+        collectSkillFiles(
+          fullPath,
+          fs,
+          files,
+          originsBelowLink,
+          onUnreadableDir,
+        )
       }
     }
   }
