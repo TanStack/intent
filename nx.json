@@ -21,7 +21,7 @@
     "production": [
       "default",
       "!{projectRoot}/tests/**/*",
-      "!{projectRoot}/eslint.config.js"
+      "!{projectRoot}/oxlint.config.ts"
     ],
     "intentWorkflows": [
       "{workspaceRoot}/.github/workflows/check-skills.yml",
@@ -51,10 +51,15 @@
         "intentWorkflows"
       ]
     },
-    "test:eslint": {
+    "test:oxlint": {
       "cache": true,
       "dependsOn": ["^build"],
-      "inputs": ["default", "^production", "{workspaceRoot}/eslint.config.js"]
+      "inputs": [
+        "default",
+        "^production",
+        "{workspaceRoot}/oxlint.config.ts",
+        "{workspaceRoot}/scripts/oxlint-plugin.ts"
+      ]
     },
     "test:types": {
       "cache": true,

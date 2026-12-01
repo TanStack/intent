@@ -48,6 +48,6 @@
     "test:integration": "vitest run tests/integration/",
     "test:distribution": "pnpm run build && vitest run tests/integration/distribution-installers.test.ts",
     "test:types": "node ../../node_modules/typescript/bin/tsc --noEmit",
-    "test:eslint": "eslint ."
+    "test:oxlint": "oxlint ."
   }
 }

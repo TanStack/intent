@@ -140,7 +140,7 @@ function loadPnpApi(root: string): LoadedPnp | null {
   const readFs: ReadFs = requireFromHere('node:fs')
 
   try {
-    // eslint-disable-next-line no-restricted-syntax -- sanctioned PnP runtime load
+    // oxlint-disable-next-line intent/no-restricted-syntax -- sanctioned PnP runtime load
     const pnpModule = requireFromHere(pnpPath) as PnpApi
     if (typeof pnpModule.setup === 'function') {
       pnpModule.setup()

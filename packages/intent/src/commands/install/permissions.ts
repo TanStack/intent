@@ -16,7 +16,7 @@ import {
 } from '../../core/source-policy.js'
 import { resolveProjectContext } from '../../core/project-context.js'
 // Permission setup and review must show unpoliced candidates for human selection.
-// eslint-disable-next-line no-restricted-imports
+// oxlint-disable-next-line no-restricted-imports
 import { scanForIntents } from '../../discovery/scanner.js'
 import {
   ALLOW_ALL_NOTICE,
