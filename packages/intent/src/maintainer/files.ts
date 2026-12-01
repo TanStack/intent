@@ -56,24 +56,41 @@ export function writeChanges(root: string, changes: Array<FileChange>): void {
   }
 }
 
+function readLockOwner(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8').trim() || 'no owner recorded'
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
+function acquireLock(path: string): number {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return openSync(path, 'wx')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      // The holder can release between our open and our read. One more open
+      // decides whether the lock is free; a killed command leaves its lock
+      // behind, and the recorded owner lets a person judge whether that
+      // process still runs.
+      const owner = readLockOwner(path)
+      if (owner === undefined && attempt === 1) continue
+      throw new Error(
+        `Another maintainer command holds .intent/maintainer.lock (${owner ?? 'no owner recorded'}). Wait for it to finish; remove the lock only after confirming that process has stopped.`,
+      )
+    }
+  }
+}
+
 export async function withMaintainerLock(
   root: string,
   action: () => void | Promise<void>,
 ): Promise<void> {
   const path = projectPath(root, '.intent/maintainer.lock')
   mkdirSync(dirname(path), { recursive: true })
-  let fd: number
-  try {
-    fd = openSync(path, 'wx')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    // A killed command leaves its lock behind; the recorded owner lets a
-    // person judge whether that process still runs.
-    const owner = readFileSync(path, 'utf8').trim() || 'no owner recorded'
-    throw new Error(
-      `Another maintainer command holds .intent/maintainer.lock (${owner}). Wait for it to finish; remove the lock only after confirming that process has stopped.`,
-    )
-  }
+  const fd = acquireLock(path)
   try {
     const started = new Date().toISOString()
     writeSync(fd, `pid ${process.pid}, started ${started}\n`)

@@ -281,13 +281,21 @@ export function planDistribution(
   const config = readDistribution(tree) ?? { mode: 'none' as const }
   const changes: Array<FileChange> = []
   const commands: Array<string> = []
+  const problems: Array<string> = []
   if (config.mode === 'none' && !config.name)
-    return { changes, commands, mode: config.mode }
+    return { changes, commands, mode: config.mode, problems }
   const { name, repository } = config
   const selected = config.mode === 'repo' ? config.skills! : []
-  const exported = selected.map((selectedName) =>
-    exportedSkill(project, entries, selected, selectedName),
-  )
+  const exported: Array<ExportedSkill> = []
+  for (const selectedName of selected) {
+    try {
+      exported.push(exportedSkill(project, entries, selected, selectedName))
+    } catch (error) {
+      problems.push(errorMessage(error))
+    }
+  }
+  // No distribution file is planned from a partial selection.
+  if (problems.length) return { changes, commands, mode: config.mode, problems }
   const paths = exported.map((skill) => `./${dirname(skill.path)}`)
   for (const directory of ['.claude-plugin', '.cursor-plugin']) {
     const pluginPath = `${directory}/plugin.json`
@@ -421,5 +429,5 @@ export function planDistribution(
       `/plugin install ${name}@${String(marketplaceName)}`,
     )
   }
-  return { changes, commands, mode: config.mode }
+  return { changes, commands, mode: config.mode, problems }
 }

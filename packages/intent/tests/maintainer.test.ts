@@ -18,6 +18,26 @@ import { main } from '../src/cli.js'
 import { withMaintainerLock } from '../src/maintainer/files.js'
 import { createReview } from '../src/review/review.js'
 import { repositoryWritePath } from '../src/shared/write-path.js'
+import type * as NodeFs from 'node:fs'
+
+// Lets a test release the maintainer lock at the moment the next command
+// reads its owner, the window between a failed exclusive open and that read.
+const lockRelease = vi.hoisted(() => ({ onRead: false }))
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeFs>()
+  return {
+    ...actual,
+    readFileSync: (...args: Parameters<typeof actual.readFileSync>) => {
+      const path = String(args[0])
+      if (lockRelease.onRead && path.endsWith('maintainer.lock')) {
+        lockRelease.onRead = false
+        actual.rmSync(path)
+      }
+      return actual.readFileSync(...args)
+    },
+  }
+})
 
 // These tests run maintainer commands against real Git repositories.
 vi.setConfig({ testTimeout: 30_000 })
@@ -1642,4 +1662,102 @@ it('names the owning package in a problem line', async () => {
   expect(status).toContain(
     'Missing skill: skills/setup/SKILL.md in packages/react',
   )
+})
+
+it('reports every other problem when a distribution skill is not ready, and still fails', async () => {
+  write(
+    'package.json',
+    '{"name":"library","version":"1.0.0","repository":"https://github.com/acme/library"}\n',
+  )
+  expect(await main(['maintainer', 'setup'])).toBe(0)
+  for (const name of ['alpha', 'gamma'])
+    expect(await addRootSkill(name)).toBe(0)
+  write(
+    'skills/alpha/SKILL.md',
+    '---\nname: alpha\ndescription: Use alpha.\nsources: [package.json]\n---\nAuthored guidance.\n',
+  )
+  expect(
+    await main([
+      'maintainer',
+      'setup',
+      '--distribution',
+      'repo',
+      '--skill',
+      'alpha',
+    ]),
+  ).toBe(0)
+  rmSync(join(root, 'skills/alpha/SKILL.md'))
+  write('skills/gamma/SKILL.md', '---\nname: gamma\n---\nGuidance.\n')
+  vi.mocked(console.log).mockClear()
+  expect(await main(['maintainer', 'status', '--json'])).toBe(1)
+  const status = JSON.parse(String(vi.mocked(console.log).mock.calls[0]![0]))
+  expect(status.problems).toEqual(
+    expect.arrayContaining([
+      'Distribution skill is missing: alpha',
+      'Invalid skill frontmatter: skills/gamma/SKILL.md',
+    ]),
+  )
+  vi.mocked(console.log).mockClear()
+  expect(await main(['maintainer', 'check'])).toBe(1)
+  const report = vi.mocked(console.log).mock.calls.flat().join('\n')
+  expect(report).toContain('Distribution skill is missing: alpha')
+  expect(report).toContain('Invalid skill frontmatter: skills/gamma/SKILL.md')
+  expect(await main(['maintainer', 'sync'])).toBe(1)
+})
+
+it('keeps a prerequisite when the SKILL.md that requires it cannot be parsed', async () => {
+  expect(await main(['maintainer', 'setup'])).toBe(0)
+  expect(await addRootSkill('guide')).toBe(0)
+  expect(await addRootSkill('other', ['--requires', 'guide'])).toBe(0)
+  write('skills/other/SKILL.md', '---\nname: [unclosed\n---\nGuidance.\n')
+  expect(await main(['maintainer', 'remove', 'guide'])).toBe(1)
+  expect(lastError()).toContain('Skill guide is required by other.')
+  expect(
+    parse(read('skills/_artifacts/skill_tree.yaml')).skills[0].status,
+  ).toBeUndefined()
+})
+
+it('reports a repeated --unchanged flag instead of a missing reason', async () => {
+  expect(await main(['maintainer', 'setup'])).toBe(0)
+  expect(
+    await main([
+      'maintainer',
+      'review',
+      '--unchanged',
+      'a',
+      '--unchanged',
+      'b',
+    ]),
+  ).toBe(1)
+  expect(lastError()).toBe(
+    '--unchanged takes one value, but it was given more than once.',
+  )
+})
+
+it('qualifies a legacy domain map row when a second package registers the same slug', async () => {
+  write('pnpm-workspace.yaml', 'packages:\n  - packages/*\n')
+  write('packages/core/package.json', '{"name":"@library/core"}\n')
+  write('packages/react/package.json', '{"name":"@library/react"}\n')
+  expect(await main(['maintainer', 'setup', '--distribution', 'none'])).toBe(0)
+  expect(await addPackageSkill('packages/core', 'table-state')).toBe(0)
+  const map = parse(read('_artifacts/domain_map.yaml'))
+  delete map.skills[0].packages
+  write('_artifacts/domain_map.yaml', stringify(map))
+  expect(await addPackageSkill('packages/react', 'table-state')).toBe(0)
+  expect(parse(read('_artifacts/domain_map.yaml')).skills).toEqual([
+    expect.objectContaining({ packages: ['@library/core'] }),
+    expect.objectContaining({ packages: ['@library/react'] }),
+  ])
+  vi.mocked(console.log).mockClear()
+  expect(await main(['maintainer', 'status', '--json'])).toBe(0)
+  const status = JSON.parse(String(vi.mocked(console.log).mock.calls[0]![0]))
+  expect(status.problems.join('\n')).not.toContain('reconcile')
+})
+
+it('takes the maintainer lock when its holder releases it during the owner read', async () => {
+  expect(await main(['maintainer', 'setup'])).toBe(0)
+  write('.intent/maintainer.lock', 'pid 1, started 2000-01-01T00:00:00.000Z\n')
+  lockRelease.onRead = true
+  expect(await main(['maintainer', 'sync'])).toBe(0)
+  expect(existsSync(join(root, '.intent/maintainer.lock'))).toBe(false)
 })
