@@ -443,6 +443,27 @@ describe('cli commands', () => {
     expect(output).toContain('- @tanstack/router#experimental-*')
   })
 
+  it('lists skills from a package.json with a comment and a trailing comma', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-list-jsonc-'))
+    tempDirs.push(root)
+    writeFileSync(
+      join(root, 'package.json'),
+      '{\n  // kept by hand\n  "name": "app",\n  "private": true,\n}\n',
+    )
+    process.chdir(root)
+
+    const addExitCode = await main(['exclude', 'add', '*#draft-*'])
+    logSpy.mockClear()
+    const listExitCode = await main(['list', '--json'])
+
+    expect(addExitCode).toBe(0)
+    expect(errorSpy.mock.calls.flat().join('\n')).not.toContain('invalid JSON')
+    expect(listExitCode).toBe(0)
+    expect(JSON.parse(String(logSpy.mock.calls.at(-1)?.[0]))).toMatchObject({
+      skills: [],
+    })
+  })
+
   it('removes an exclude pattern', async () => {
     const root = mkdtempSync(join(realTmpdir, 'intent-cli-exclude-remove-'))
     tempDirs.push(root)
@@ -1641,6 +1662,48 @@ describe('cli commands', () => {
     expect(readFileSync(sharedRulesPath, 'utf8')).toBe('Shared rules\n')
   })
 
+  it('installs the mapping when another agent config path is a directory', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-install-dir-'))
+    tempDirs.push(root)
+    writeInstalledIntentPackage(root, {
+      name: '@tanstack/query',
+      version: '5.0.0',
+      skillName: 'fetching',
+      description: 'Query data fetching patterns',
+    })
+    writeFileSync(
+      join(root, 'AGENTS.md'),
+      '<!-- intent-skills:start -->\nold\n<!-- intent-skills:end -->\n',
+    )
+    mkdirSync(join(root, '.cursorrules'))
+    process.chdir(root)
+
+    const exitCode = await main(['install', '--map'])
+
+    expect(exitCode).toBe(0)
+    expect(readFileSync(join(root, 'AGENTS.md'), 'utf8')).toContain(
+      '@tanstack/query#fetching',
+    )
+  })
+
+  it('writes the Yarn 2 runner into the guidance of a Yarn 2 project', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-install-yarn-'))
+    tempDirs.push(root)
+    writeJson(join(root, 'package.json'), {
+      name: 'app',
+      packageManager: 'yarn@4.18.1',
+      intent: { skills: [] },
+    })
+    process.chdir(root)
+
+    const exitCode = await main(['install'])
+    const guidance = readFileSync(join(root, 'AGENTS.md'), 'utf8')
+
+    expect(exitCode).toBe(0)
+    expect(guidance).toContain('`yarn exec intent list`')
+    expect(guidance).not.toContain('--silent')
+  })
+
   it('removes scaffold in favor of the maintainer workflow', async () => {
     expect(await main(['scaffold'])).toBe(1)
     expect(getHelpOutput()).toContain('maintainer')
@@ -1669,6 +1732,24 @@ describe('cli commands', () => {
     expect(pkg.keywords).toContain('tanstack-intent')
     expect(pkg.files).toBeUndefined()
     expect(output).toContain('Added keywords: "tanstack-intent"')
+  })
+
+  it('refuses to edit a package.json with a duplicate keywords key', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-edit-duplicate-'))
+    tempDirs.push(root)
+    const packageJsonPath = join(root, 'package.json')
+    const source =
+      '{\n  "name": "pkg",\n  "keywords": ["a"],\n  "keywords": ["b"]\n}\n'
+    writeFileSync(packageJsonPath, source)
+    process.chdir(root)
+
+    const exitCode = await main(['edit-package-json'])
+
+    expect(exitCode).toBe(1)
+    expect(errorSpy.mock.calls.flat().join('\n')).toContain(
+      '"keywords" appears more than once',
+    )
+    expect(readFileSync(packageJsonPath, 'utf8')).toBe(source)
   })
 
   it.each(['setup-github-actions', 'setup'])(

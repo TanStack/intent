@@ -116,6 +116,9 @@ function permissionPackages(
   return packages.map((pkg) => {
     const selector = selectorForPackage(pkg)
     const id = terminalSafeText(selector)
+    // A rule saved from cleaned text would name a different package or skill
+    // than the real one, so a changed name is never selectable.
+    const isIdChanged = id !== selector
     const skills = [...pkg.skills].sort((left, right) =>
       compareText(left.name, right.name),
     )
@@ -124,11 +127,14 @@ function permissionPackages(
       version: terminalSafeText(pkg.version),
       skills: skills.map((skill) => {
         const name = terminalSafeText(skill.name)
+        const isNameChanged = name !== skill.name
         return {
           id: `${id}#${name}`,
           name,
           description: terminalSafeText(skill.description),
           excluded:
+            isIdChanged ||
+            isNameChanged ||
             isPackageExcluded(pkg.name, excludes) ||
             isSkillExcluded(pkg.name, skill.name, excludes),
         }

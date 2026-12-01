@@ -1233,6 +1233,53 @@ describe('hook installer settings files', () => {
     },
   )
 
+  it.each([
+    [
+      'a yarn@4 packageManager field',
+      { 'package.json': '{"packageManager":"yarn@4.18.1"}' },
+      'yarn exec intent list --json --no-notices',
+    ],
+    [
+      'a .yarnrc.yml file',
+      { 'yarn.lock': '', '.yarnrc.yml': 'nodeLinker: node-modules\n' },
+      'yarn exec intent list --json --no-notices',
+    ],
+    [
+      'a .pnp.cjs file',
+      { 'yarn.lock': '', '.pnp.cjs': '' },
+      'yarn exec intent list --json --no-notices',
+    ],
+    [
+      'a Yarn 1 lockfile',
+      { 'yarn.lock': '# yarn lockfile v1\n' },
+      'yarn --silent exec -- intent list --json --no-notices',
+    ],
+    [
+      'a yarn@1 packageManager field next to a .yarnrc.yml',
+      {
+        'package.json': '{"packageManager":"yarn@1.22.22"}',
+        '.yarnrc.yml': '',
+      },
+      'yarn --silent exec -- intent list --json --no-notices',
+    ],
+  ])(
+    'writes the runner that %s needs into the hook script',
+    (_label, files, expectedCommand) => {
+      const root = tempRoot('intent-hooks-yarn-runner-')
+      for (const [name, content] of Object.entries(files)) {
+        writeFileSync(join(root, name), content)
+      }
+
+      runInstallHooks({ agents: 'claude', root, scope: 'project' })
+
+      const script = readFileSync(
+        join(root, '.intent', 'hooks', 'intent-claude-gate.mjs'),
+        'utf8',
+      )
+      expect(script).toContain(`"${expectedCommand}"`)
+    },
+  )
+
   it('runs the npm runner for user scope whatever the project uses', () => {
     const root = tempRoot('intent-hooks-user-runner-root-')
     const homeDir = tempRoot('intent-hooks-user-runner-home-')

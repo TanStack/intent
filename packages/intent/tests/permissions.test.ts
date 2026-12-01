@@ -157,8 +157,8 @@ describe('interactive permission selection', () => {
     }
   })
 
-  it('passes names, versions, and descriptions to the picker without terminal control characters', async () => {
-    const hostile = packageCandidate('pkg\u0007', 'npm', ['\u001b[2Jcore'])
+  it('passes versions and descriptions to the picker without terminal control characters', async () => {
+    const hostile = packageCandidate('pkg', 'npm', ['core'])
     hostile.version = '1.0.0\u001b[1A'
     for (const skill of hostile.skills) {
       // Removing only complete sequences leaves the second ESC in place.
@@ -181,6 +181,20 @@ describe('interactive permission selection', () => {
           },
         ],
       },
+    ])
+  })
+
+  it('shows a skill as unavailable when its name changes in the picker', async () => {
+    const pkg = packageCandidate('pkg', 'npm', ['two  words', 'plain'])
+    for (const skill of pkg.skills) skill.description = 'Fetch\u001b[31m red'
+    const permissionPrompts = prompts({ selection: null })
+
+    await configure({ packages: [pkg], permissionPrompts })
+
+    const [group] = permissionPrompts.groups
+    expect(group?.skills.map(({ id, excluded }) => [id, excluded])).toEqual([
+      ['pkg#plain', false],
+      ['pkg#two words', true],
     ])
   })
 

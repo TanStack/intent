@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { formatIntentCommand } from '../../shared/command-runner.js'
@@ -7,6 +7,7 @@ import { errorMessage } from '../../shared/guards.js'
 import { writeChanges } from '../../maintainer/files.js'
 import { isGeneratedMappingSkill } from '../../skills/categories.js'
 import { formatSkillUse } from '../../skills/use.js'
+import type { IntentRunner } from '../../shared/command-runner.js'
 import type { FileChange } from '../../maintainer/files.js'
 import type { ScanResult, SkillEntry } from '../../shared/types.js'
 
@@ -266,7 +267,7 @@ export function buildIntentSkillsBlock(
 }
 
 export function buildIntentSkillGuidanceBlock(
-  packageManager: ScanResult['packageManager'] = 'unknown',
+  packageManager: IntentRunner = 'unknown',
 ): IntentSkillsBlockResult {
   const listCommand = formatIntentCommand(packageManager, 'list')
   const loadCommand = formatIntentCommand(
@@ -293,7 +294,7 @@ export function buildIntentSkillGuidanceBlock(
 }
 
 export function buildMaintainerGuidanceBlock(
-  packageManager: ScanResult['packageManager'] = 'unknown',
+  packageManager: IntentRunner = 'unknown',
 ): IntentSkillsBlockResult {
   const command = formatIntentCommand(packageManager, 'meta generate-skill')
   const reviewCommand = formatIntentCommand(
@@ -376,7 +377,8 @@ export function findOtherManagedBlockFiles(
   for (const file of SUPPORTED_AGENT_CONFIG_FILES) {
     const filePath = join(root, file)
     // A link to the target is the file that was updated, not a second copy.
-    if (!existsSync(filePath) || realpathSync(filePath) === target) continue
+    const isFile = statSync(filePath, { throwIfNoEntry: false })?.isFile()
+    if (!isFile || realpathSync(filePath) === target) continue
 
     const content = readFileSync(filePath, 'utf8')
     if (readManagedBlock(content, namespace).managedBlock) otherFiles.push(file)

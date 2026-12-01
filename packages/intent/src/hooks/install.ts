@@ -20,7 +20,7 @@ import {
   parse,
   printParseErrorCode,
 } from 'jsonc-parser'
-import { detectPackageManager } from '../discovery/package-manager.js'
+import { detectIntentRunner } from '../discovery/package-manager.js'
 import { fail } from '../shared/cli-error.js'
 import { formatIntentCommand } from '../shared/command-runner.js'
 import { isRecord } from '../shared/guards.js'
@@ -448,8 +448,7 @@ function planAgentHook({
   })
   // One user-scope script serves every project, so no project's package
   // manager applies to it.
-  const packageManager =
-    scope === 'user' ? 'unknown' : detectPackageManager(root)
+  const packageManager = scope === 'user' ? 'unknown' : detectIntentRunner(root)
   const catalogCommand = formatIntentCommand(
     packageManager,
     'list --json --no-notices',
