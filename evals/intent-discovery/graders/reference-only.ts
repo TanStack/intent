@@ -11,9 +11,18 @@ export function referenceOnly(
     return false
   }
 
-  const transcriptText = run.session.messages
-    .filter((message) => message.role !== 'user')
-    .map((message) => jsonToSearchableText(message.content))
+  const transcriptText = run.session.events
+    .flatMap((event) => {
+      if (event.type === 'tool_call') {
+        return []
+      }
+
+      if (event.type === 'message' && event.role === 'user') {
+        return []
+      }
+
+      return [jsonToSearchableText(event.content)]
+    })
     .join('\n')
 
   return textMatchesSkillArea(transcriptText, expectedSkillAreas)

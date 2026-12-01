@@ -115,7 +115,7 @@ describe('hooked-intent condition setup', () => {
       expect(agents).toContain('tanstackIntent:')
       expect(agents).toContain('id: "@tanstack/router#routing"')
       expect(agents).toContain(
-        'run: "npx @tanstack/intent@latest load @tanstack/router#routing"',
+        'run: "npm exec --no -- intent load @tanstack/router#routing"',
       )
     } finally {
       prepared.cleanup()

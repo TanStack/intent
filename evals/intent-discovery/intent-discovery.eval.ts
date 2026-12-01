@@ -55,7 +55,9 @@ describe('Intent discovery saved transcripts', () => {
       expect(result.errors).toHaveLength(0)
       expect(failedSpans(result)).toHaveLength(0)
       expect(result.output.finalAnswer.length).toBeGreaterThan(0)
-      expect(toolCalls(result).length).toBe(evalCase.toolCalls.length)
+      expect(toolCalls(result).length).toBe(
+        evalCase.events.filter((event) => event.type === 'tool_call').length,
+      )
       expect(strict.passed).toBe(evalCase.expected.strictInvocation)
       expect(loaded.passed).toBe(evalCase.expected.correctSkillLoaded)
       expect(reference).toBe(evalCase.expected.referenceOnly)

@@ -46,7 +46,8 @@ describe('Intent discovery condition setup', () => {
 
       expect(result.filesWritten).toHaveLength(4)
       expect(agents).toContain('Skill Loading')
-      expect(agents).toContain('npx @tanstack/intent@latest list')
+      expect(agents).toContain('Use the repository’s installed Intent.')
+      expect(agents).toContain('npm exec --no -- intent list')
       expect(agents).not.toContain('\ntanstackIntent:\n')
       expect(packageJson).toContain('"@tanstack/router"')
       expect(
@@ -84,7 +85,7 @@ describe('Intent discovery condition setup', () => {
       expect(agents).toContain('tanstackIntent:')
       expect(agents).toContain('id: "@tanstack/router#routing"')
       expect(agents).toContain(
-        'run: "npx @tanstack/intent@latest load @tanstack/router#routing"',
+        'run: "npm exec --no -- intent load @tanstack/router#routing"',
       )
     } finally {
       prepared.cleanup()
