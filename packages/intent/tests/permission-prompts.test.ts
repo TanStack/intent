@@ -144,6 +144,41 @@ describe('skill enablement', () => {
     }
   })
 
+  it('labels a skill whose name cannot be shown as unavailable for that reason, not as excluded', async () => {
+    const unshowablePkg: PermissionPackage = {
+      id: 'pkg',
+      version: '1.0.0',
+      skills: [
+        {
+          id: 'pkg#two words',
+          name: 'two words',
+          description: 'Guidance',
+          excluded: true,
+          unshowable: true,
+        },
+      ],
+    }
+    const api = runtime()
+    api.select.mockResolvedValueOnce('inspect').mockResolvedValueOnce('skills')
+    api.autocomplete
+      .mockResolvedValueOnce(unshowablePkg.skills[0])
+      .mockResolvedValueOnce('back')
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      await createPermissionPrompts(api).selectPermissions([unshowablePkg])
+      const option = api.autocomplete.mock.calls[0]?.[0].options[1]
+      expect(option.label).toBe(
+        'pkg#two words (name holds characters that cannot be shown or saved)',
+      )
+      expect(option.hint).not.toContain('intent.exclude')
+      expect(output.mock.calls.flat().join('\n')).not.toContain(
+        'excluded by intent.exclude',
+      )
+    } finally {
+      output.mockRestore()
+    }
+  })
+
   it('keeps update limitations optional without adding an approval prompt', async () => {
     const api = runtime()
     api.select.mockResolvedValueOnce('access').mockResolvedValueOnce('packages')

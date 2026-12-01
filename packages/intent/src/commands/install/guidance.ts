@@ -250,11 +250,7 @@ export function buildIntentSkillsBlock(
       if (!isGeneratedMappingSkill(skill)) continue
 
       mappingCount++
-      const mappingLines = formatMappingLines(
-        packageManager,
-        pkg.name,
-        skill,
-      )
+      const mappingLines = formatMappingLines(packageManager, pkg.name, skill)
       lines.push(...mappingLines)
     }
   }
