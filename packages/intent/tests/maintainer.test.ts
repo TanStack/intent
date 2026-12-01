@@ -17,6 +17,7 @@ import { parse, stringify } from 'yaml'
 import { main } from '../src/cli.js'
 import { withMaintainerLock } from '../src/maintainer/files.js'
 import { createReview } from '../src/review/review.js'
+import { repositoryWritePath } from '../src/shared/write-path.js'
 
 // These tests run maintainer commands against real Git repositories.
 vi.setConfig({ testTimeout: 30_000 })
@@ -323,6 +324,16 @@ it.each([
     else expect(existsSync(join(root, target))).toBe(false)
   },
 )
+
+it.each([
+  '.GIT/config',
+  'Node_Modules/instructions.md',
+  'a/.Git/hooks/pre-commit',
+])('rejects the write path %s by its case-folded components', (path) => {
+  expect(() => repositoryWritePath(root, join(root, path))).toThrow(
+    'Unsafe repository write path',
+  )
+})
 
 it('can select an existing skill for distribution during first setup', async () => {
   write(

@@ -145,8 +145,10 @@ function comparePrerelease(
     // A longer identifier list wins once every shared identifier matches.
     if (left === undefined) return -1
     if (right === undefined) return 1
-    const result = compareIdentifiers(left, right)
-    if (result !== 0) return result
+    // semver moves on only when the identifiers are identical, so two
+    // different numbers that compare equal end the comparison as equal.
+    if (left === right) continue
+    return compareIdentifiers(left, right)
   }
   return 0
 }
