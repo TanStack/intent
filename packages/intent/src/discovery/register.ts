@@ -91,10 +91,10 @@ function deriveIntentConfig(
 
 function getPackageDepth(packageRoot: string, projectRoot: string): number {
   const segments = relative(projectRoot, packageRoot).split(sep)
-  // A scope directory is part of the package's place in node_modules, not a
-  // nesting level: `node_modules/@scope/pkg` is as shallow as `node_modules/pkg`.
-  const isInScopeDir = segments.at(-2)?.startsWith('@') === true
-  return isInScopeDir ? segments.length - 1 : segments.length
+  // A scope directory is part of a package's place in node_modules, not a
+  // nesting level: `node_modules/@scope/pkg` is as shallow as `node_modules/pkg`,
+  // at any depth of nesting.
+  return segments.filter((segment) => !segment.startsWith('@')).length
 }
 
 function comparePackageVersions(a: string, b: string): number {

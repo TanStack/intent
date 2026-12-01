@@ -1,6 +1,9 @@
 import type { PackageManager } from './types.js'
 
-const runnerByPackageManager: Record<PackageManager, string> = {
+/** A package manager, with Yarn 2 and later told apart from Yarn 1. */
+export type IntentRunner = PackageManager | 'yarn-berry'
+
+const runnerByPackageManager: Record<IntentRunner, string> = {
   bun: 'bunx --no-install --package @tanstack/intent intent',
   npm: 'npm exec --no -- intent',
   pnpm: 'pnpm exec intent',
@@ -8,11 +11,14 @@ const runnerByPackageManager: Record<PackageManager, string> = {
   // Yarn 1 prints a banner and a "Done" line on stdout unless --silent is set,
   // and takes --json for itself unless the arguments follow `--`.
   yarn: 'yarn --silent exec -- intent',
+  // Yarn 2 and later reject --silent for exec, print no banner, and pass the
+  // arguments after the command name to the program.
+  'yarn-berry': 'yarn exec intent',
 }
 
 /** Use argument arrays for discovered identifiers; strings are trusted templates. */
 export function formatIntentCommand(
-  packageManager: PackageManager,
+  packageManager: IntentRunner,
   args: string | ReadonlyArray<string>,
 ): string {
   const command = runnerByPackageManager[packageManager]

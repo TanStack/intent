@@ -37,6 +37,8 @@ function ruleCoversSkill(
   )
 }
 
+const unshowableReason = 'name holds characters that cannot be shown or saved'
+
 function descriptionHint(description: string): string {
   const text = description.replace(/\s+/g, ' ').trim()
   return text.length > 120 ? `${text.slice(0, 117)}...` : text
@@ -171,17 +173,19 @@ export function createPermissionPrompts(
                 .flatMap((pkg) => pkg.skills)
                 .map((entry) => ({
                   value: entry,
-                  label: `${entry.id}${entry.excluded ? ' (excluded)' : ''}`,
-                  hint: entry.excluded
-                    ? 'Unavailable because of intent.exclude'
-                    : descriptionHint(entry.description),
+                  label: `${entry.id}${entry.unshowable ? ` (${unshowableReason})` : entry.excluded ? ' (excluded)' : ''}`,
+                  hint: entry.unshowable
+                    ? 'Unavailable until the name is renamed in its package'
+                    : entry.excluded
+                      ? 'Unavailable because of intent.exclude'
+                      : descriptionHint(entry.description),
                 })),
             ],
           })
           if (canceled(skill)) return null
           if (skill === 'back') break
           console.log(
-            `\n${skill.id}${skill.excluded ? ' — excluded by intent.exclude' : ''}`,
+            `\n${skill.id}${skill.unshowable ? ` — ${unshowableReason}` : skill.excluded ? ' — excluded by intent.exclude' : ''}`,
           )
           console.log(skill.description)
         }

@@ -157,8 +157,8 @@ describe('interactive permission selection', () => {
     }
   })
 
-  it('passes names, versions, and descriptions to the picker without terminal control characters', async () => {
-    const hostile = packageCandidate('pkg\u0007', 'npm', ['\u001b[2Jcore'])
+  it('passes versions and descriptions to the picker without terminal control characters', async () => {
+    const hostile = packageCandidate('pkg', 'npm', ['core'])
     hostile.version = '1.0.0\u001b[1A'
     for (const skill of hostile.skills) {
       // Removing only complete sequences leaves the second ESC in place.
@@ -182,6 +182,67 @@ describe('interactive permission selection', () => {
         ],
       },
     ])
+  })
+
+  it('shows a skill as unavailable when its name changes in the picker', async () => {
+    const pkg = packageCandidate('pkg', 'npm', ['two  words', 'plain'])
+    for (const skill of pkg.skills) skill.description = 'Fetch\u001b[31m red'
+    const permissionPrompts = prompts({ selection: null })
+
+    await configure({ packages: [pkg], permissionPrompts })
+
+    const [group] = permissionPrompts.groups
+    expect(group?.skills.map(({ id, excluded }) => [id, excluded])).toEqual([
+      ['pkg#plain', false],
+      ['pkg#two words', true],
+    ])
+  })
+
+  it('counts only skills named by intent.exclude as excluded when a skill name changes in the picker', async () => {
+    const pkg = packageCandidate('pkg', 'npm', [
+      'two  words',
+      'blocked',
+      'plain',
+    ])
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const permissionPrompts = prompts({ selection: null })
+
+    try {
+      await configure({
+        packages: [pkg],
+        exclude: ['pkg#blocked'],
+        permissionPrompts,
+      })
+
+      const printed = output.mock.calls.flat().join('\n')
+      expect(printed).toContain('1 skill excluded by intent.exclude.')
+      expect(printed).not.toContain('2 skills excluded')
+      const [group] = permissionPrompts.groups
+      expect(
+        group?.skills.map(({ id, unshowable }) => [id, unshowable]),
+      ).toEqual([
+        ['pkg#blocked', undefined],
+        ['pkg#plain', undefined],
+        ['pkg#two words', true],
+      ])
+    } finally {
+      output.mockRestore()
+    }
+  })
+
+  it('does not blame intent.exclude when every skill name changes in the picker', async () => {
+    const pkg = packageCandidate('pkg', 'npm', ['two  words'])
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {})
+
+    try {
+      await configure({ packages: [pkg] })
+
+      expect(output.mock.calls.flat().join('\n')).not.toContain(
+        'excluded by intent.exclude',
+      )
+    } finally {
+      output.mockRestore()
+    }
   })
 
   it('orders packages, skills, and saved rules the same way when the machine locale is Czech', async () => {

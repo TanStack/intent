@@ -3,12 +3,14 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { runValidateCommand } from '../src/commands/validate.js'
+import { nodeReadFs } from '../src/shared/fs-identity.js'
 import { findSkillFiles } from '../src/shared/skill-files.js'
 
 // chmod cannot take read access away on Windows or from the root user.
@@ -48,6 +50,55 @@ describe('shipped meta-skills', () => {
       }
     },
   )
+
+  it('walks each real directory once when links branch and rejoin', () => {
+    const root = mkdtempSync(join(tmpdir(), 'intent-skill-files-'))
+    const depth = 4
+    try {
+      // Every level holds two links to the next level, so the paths to the
+      // last level double with each step down.
+      mkdirSync(join(root, 'skills'))
+      for (let level = 0; level <= depth; level++) {
+        mkdirSync(join(root, `level${level}`))
+      }
+      writeFileSync(
+        join(root, `level${depth}`, 'SKILL.md'),
+        '---\nname: x\n---\n',
+      )
+      for (let level = 0; level < depth; level++) {
+        for (const name of ['a', 'b']) {
+          symlinkSync(
+            join(root, `level${level + 1}`),
+            join(root, `level${level}`, name),
+            'junction',
+          )
+        }
+      }
+      symlinkSync(
+        join(root, 'level0'),
+        join(root, 'skills', 'entry'),
+        'junction',
+      )
+
+      const entered: Array<string> = []
+      const recordingFs = {
+        ...nodeReadFs,
+        readdirSync: ((dir: string, ...rest: Array<unknown>) => {
+          entered.push(nodeReadFs.realpathSync.native(dir))
+          return (
+            nodeReadFs.readdirSync as (...args: Array<unknown>) => unknown
+          )(dir, ...rest)
+        }) as typeof nodeReadFs.readdirSync,
+      }
+
+      const files = findSkillFiles(join(root, 'skills'), recordingFs)
+
+      expect(files).toHaveLength(1)
+      expect(new Set(entered).size).toBe(entered.length)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
 
   it('passes the same validator used by library maintainers', async () => {
     await runValidateCommand(META_DIR)

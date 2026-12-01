@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { errorMessage, isRecord, stringArray } from '../shared/guards.js'
+import type { Dirent } from 'node:fs'
 import type {
   IntentArtifactCoverageIgnore,
   IntentArtifactFile,
@@ -170,7 +171,17 @@ function readArtifactDirs(
   const ignoredPackages: Array<IntentArtifactCoverageIgnore> = []
 
   for (const dir of artifactDirs) {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    let entries: Array<Dirent>
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch (err) {
+      warnings.push({
+        artifactPath: dir,
+        message: `Could not read artifact directory: ${errorMessage(err)}`,
+      })
+      continue
+    }
+    for (const entry of entries) {
       const kind = detectArtifactKind(entry.name)
       if (!kind) continue
 

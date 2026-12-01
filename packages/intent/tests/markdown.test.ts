@@ -135,4 +135,94 @@ describe('rewriteLoadedSkillMarkdownDestinations', () => {
       }),
     ).toBe('[a](<r)x/pkg/skills/core/docs/a.md>)')
   })
+
+  it('rewrites a reference definition whose title holds escaped quotes', () => {
+    expect(rewrite('[g]: docs/a.md "A \\"quoted\\" title"')).toBe(
+      '[g]: node_modules/pkg/skills/core/docs/a.md "A \\"quoted\\" title"',
+    )
+  })
+
+  it('rewrites the next definition after one whose title is on the next line', () => {
+    expect(
+      rewrite('[first]: docs/a.md\n  "First title"\n[second]: docs/b.md'),
+    ).toBe(
+      '[first]: node_modules/pkg/skills/core/docs/a.md\n  "First title"\n[second]: node_modules/pkg/skills/core/docs/b.md',
+    )
+  })
+
+  it('escapes angle brackets in a rewritten destination that is wrapped in them', () => {
+    const oddPackageRoot = join(cwd, 'a<b > c', 'pkg')
+    const skillFile = join(oddPackageRoot, 'skills', 'core', 'SKILL.md')
+    expect(
+      rewriteLoadedSkillMarkdownDestinations({
+        content: '[a](docs/a.md) [b](<docs/b.md>)',
+        cwd,
+        packageRoot: oddPackageRoot,
+        skillFilePath: skillFile,
+      }),
+    ).toBe(
+      '[a](<a\\<b \\> c/pkg/skills/core/docs/a.md>) [b](<a\\<b \\> c/pkg/skills/core/docs/b.md>)',
+    )
+  })
+
+  it('leaves an escaped bracket and an escaped backtick as text', () => {
+    expect(rewrite('\\[sample](docs/a.md)')).toBe('\\[sample](docs/a.md)')
+    expect(rewrite('Escaped \\` [x](docs/a.md) \\`.')).toBe(
+      'Escaped \\` [x](node_modules/pkg/skills/core/docs/a.md) \\`.',
+    )
+  })
+
+  it('leaves a link inside a quoted fence alone and rewrites the link after it', () => {
+    expect(
+      rewrite(
+        '> ~~~text\n> [sample](docs/a.md)\n> ~~~\n\n[real](docs/b.md)\n\n> ```\n> [in](docs/c.md)\n\n[out](docs/d.md)',
+      ),
+    ).toBe(
+      '> ~~~text\n> [sample](docs/a.md)\n> ~~~\n\n[real](node_modules/pkg/skills/core/docs/b.md)\n\n> ```\n> [in](docs/c.md)\n\n[out](node_modules/pkg/skills/core/docs/d.md)',
+    )
+  })
+
+  it('does not close a fence on a line that ends in a no-break space', () => {
+    expect(
+      rewrite('~~~text\n[keep](docs/a.md)\n~~~\u00a0\n[keep](docs/b.md)'),
+    ).toBe('~~~text\n[keep](docs/a.md)\n~~~\u00a0\n[keep](docs/b.md)')
+  })
+
+  it('does not open a fence on an indented line or a backtick line with a backtick after it', () => {
+    expect(rewrite('    ~~~text\n[a](docs/a.md)')).toBe(
+      '    ~~~text\n[a](node_modules/pkg/skills/core/docs/a.md)',
+    )
+    expect(rewrite('```code``` here\n[a](docs/a.md)')).toBe(
+      '```code``` here\n[a](node_modules/pkg/skills/core/docs/a.md)',
+    )
+  })
+
+  it('opens a fence on the line of its list marker', () => {
+    expect(
+      rewrite('- ~~~text\n  [keep](docs/a.md)\n  ~~~\n\n[a](docs/b.md)'),
+    ).toBe(
+      '- ~~~text\n  [keep](docs/a.md)\n  ~~~\n\n[a](node_modules/pkg/skills/core/docs/b.md)',
+    )
+  })
+
+  it('ends an unclosed fence when its list item ends', () => {
+    expect(rewrite('1. Item\n\n    ~~~text\n\n[real](docs/a.md)')).toBe(
+      '1. Item\n\n    ~~~text\n\n[real](node_modules/pkg/skills/core/docs/a.md)',
+    )
+  })
+
+  it('does not let a numbered line other than 1 interrupt a paragraph', () => {
+    expect(rewrite('Example: `\n2. [sample](docs/a.md)`')).toBe(
+      'Example: `\n2. [sample](docs/a.md)`',
+    )
+    expect(rewrite('1. a `x\n2. [b](docs/a.md) y`')).toBe(
+      '1. a `x\n2. [b](node_modules/pkg/skills/core/docs/a.md) y`',
+    )
+  })
+
+  it('rewrites a link in a block quote after a stray backtick', () => {
+    expect(rewrite('A stray `.\n> [missing](docs/a.md) and `code`.')).toBe(
+      'A stray `.\n> [missing](node_modules/pkg/skills/core/docs/a.md) and `code`.',
+    )
+  })
 })

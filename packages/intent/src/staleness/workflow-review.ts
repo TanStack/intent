@@ -1,5 +1,6 @@
 import { appendFileSync, writeFileSync } from 'node:fs'
 import { formatIntentCommand } from '../shared/command-runner.js'
+import type { IntentRunner } from '../shared/command-runner.js'
 import type { PackageManager, StalenessReport } from '../shared/types.js'
 
 export interface StaleReviewItem {
@@ -97,6 +98,15 @@ export function buildStaleReviewBody(
   items: Array<StaleReviewItem>,
   packageManager: PackageManager = 'npm',
 ): string {
+  return buildStaleReviewBodyForRunner(items, packageManager)
+}
+
+// The exported builder keeps `PackageManager` in its published signature;
+// callers that detect Yarn 2 and later pass the wider runner here.
+function buildStaleReviewBodyForRunner(
+  items: Array<StaleReviewItem>,
+  packageManager: IntentRunner,
+): string {
   const grouped = new Map<string, number>()
   const dataText = (value: string) =>
     value.replace(
@@ -175,6 +185,7 @@ interface WriteStaleReviewWorkflowFilesOptions {
   summaryPath?: string
   reviewItemsPath?: string
   prBodyPath?: string
+  packageManager?: IntentRunner
 }
 
 export function writeStaleReviewWorkflowFiles(
@@ -194,7 +205,8 @@ export function writeStaleReviewWorkflowFiles(
   }
 
   const summary = hasReview
-    ? buildStaleReviewBody(items) + '\n'
+    ? buildStaleReviewBodyForRunner(items, options.packageManager ?? 'npm') +
+      '\n'
     : [
         '### Intent skill review',
         '',

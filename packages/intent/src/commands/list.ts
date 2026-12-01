@@ -1,4 +1,5 @@
 import { detectIntentAudience } from '../shared/environment.js'
+import { detectIntentRunner } from '../discovery/package-manager.js'
 import { formatIntentCommand } from '../shared/command-runner.js'
 import { listIntentSkills } from '../core/index.js'
 import {
@@ -162,6 +163,8 @@ export async function runListCommand(
       ? ['--global']
       : []
 
+  const runner = detectIntentRunner()
+
   console.log(`\nSkills:\n`)
   for (const pkg of result.packages) {
     console.log(`  ${pkg.name}`)
@@ -169,7 +172,7 @@ export async function runListCommand(
       (skillsByPackageRoot.get(pkg.packageRoot) ?? []).map((skill) => ({
         name: skill.skillName,
         description: skill.description,
-        loadCommand: formatIntentCommand(result.packageManager, [
+        loadCommand: formatIntentCommand(runner, [
           'load',
           `${skill.packageName}#${skill.skillName}`,
           ...scopeArgs,

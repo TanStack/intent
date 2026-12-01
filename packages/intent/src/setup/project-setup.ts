@@ -193,6 +193,28 @@ function detectFormatting(content: string): FormattingOptions {
   }
 }
 
+type PackageJsonAddition = {
+  key: 'files' | 'keywords'
+  entry: string
+}
+
+// With a duplicated key the edit lands on the first copy while JSON.parse and
+// npm read the last one, so the added entry would be lost on every run.
+function assertAdditionsRead(
+  content: string,
+  additions: Array<PackageJsonAddition>,
+  pkgPath: string,
+): void {
+  const written = JSON.parse(content) as Record<string, unknown>
+  for (const { key, entry } of additions) {
+    const value = written[key]
+    if (Array.isArray(value) && value.includes(entry)) continue
+    throw new Error(
+      `Cannot update ${pkgPath}: "${key}" appears more than once. Remove the duplicate key, then run the command again.`,
+    )
+  }
+}
+
 export function runEditPackageJson(root: string): EditPackageJsonResult {
   return editPackageJson(root, createIntentFsCache())
 }
@@ -242,6 +264,7 @@ function editPackageJson(
   // endings, and key order of the file stay as the user wrote them.
   const formattingOptions = detectFormatting(raw)
   let content = raw
+  const additions: Array<PackageJsonAddition> = []
 
   if (keywords?.includes('tanstack-intent')) {
     result.alreadyPresent.push('keywords: "tanstack-intent"')
@@ -250,6 +273,7 @@ function editPackageJson(
       formattingOptions,
     })
     content = applyEdits(content, edits)
+    additions.push({ key: 'keywords', entry: 'tanstack-intent' })
     result.added.push('keywords: "tanstack-intent"')
   }
 
@@ -270,10 +294,12 @@ function editPackageJson(
 
       const edits = modify(content, ['files', -1], entry, { formattingOptions })
       content = applyEdits(content, edits)
+      additions.push({ key: 'files', entry })
       result.added.push(`files: "${entry}"`)
     }
   }
 
+  assertAdditionsRead(content, additions, pkgPath)
   if (result.added.length > 0) writeFileSync(pkgPath, content)
 
   for (const a of result.added) console.log(`✓ Added ${a}`)

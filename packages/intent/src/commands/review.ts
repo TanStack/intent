@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createReview, recordReview } from '../review/review.js'
 import { fail, isCliFailure } from '../shared/cli-error.js'
+import { detectIntentRunner } from '../discovery/package-manager.js'
 import { errorMessage, isRecord } from '../shared/guards.js'
 import { writeStaleReviewWorkflowFiles } from '../staleness/workflow-review.js'
 
@@ -76,20 +77,21 @@ export function runReviewCommand(
     }
     const report = createReview(cwd, options.base)
     if (options.githubReview) {
-      writeStaleReviewWorkflowFiles(
-        report.items.map((item) => ({
-          type: reviewItemTypes[item.kind],
-          library: options.packageLabel ?? 'workspace',
-          subject: item.path,
-          reasons: item.problems.length
-            ? item.problems
-            : [
-                item.changedFiles.length
-                  ? `Unreviewed changes: ${item.changedFiles.join(', ')}`
-                  : 'No recorded review for this guidance.',
-              ],
-        })),
-      )
+      const items = report.items.map((item) => ({
+        type: reviewItemTypes[item.kind],
+        library: options.packageLabel ?? 'workspace',
+        subject: item.path,
+        reasons: item.problems.length
+          ? item.problems
+          : [
+              item.changedFiles.length
+                ? `Unreviewed changes: ${item.changedFiles.join(', ')}`
+                : 'No recorded review for this guidance.',
+            ],
+      }))
+      writeStaleReviewWorkflowFiles(items, {
+        packageManager: detectIntentRunner(dir),
+      })
       console.log(`Wrote ${report.items.length} source review item(s).`)
       return
     }
@@ -128,14 +130,17 @@ export function runReviewCommand(
       !options.record &&
       !options.check
     ) {
-      writeStaleReviewWorkflowFiles([
-        {
-          type: 'review-check-failed',
-          library: options.packageLabel ?? 'workspace',
-          subject: 'intent review',
-          reasons: [errorMessage(error)],
-        },
-      ])
+      writeStaleReviewWorkflowFiles(
+        [
+          {
+            type: 'review-check-failed',
+            library: options.packageLabel ?? 'workspace',
+            subject: 'intent review',
+            reasons: [errorMessage(error)],
+          },
+        ],
+        { packageManager: detectIntentRunner(dir) },
+      )
       console.log(
         'Source review failed; wrote a review reminder with the missing evidence.',
       )

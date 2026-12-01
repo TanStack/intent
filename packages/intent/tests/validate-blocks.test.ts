@@ -18,6 +18,7 @@ import {
   describeSkillExamples,
 } from '../src/validate/blocks.js'
 import * as blockChecks from '../src/validate/blocks.js'
+import type TS from 'typescript'
 
 // Typechecking examples against a real package takes longer than a unit test.
 vi.setConfig({ testTimeout: 30_000 })
@@ -330,6 +331,31 @@ describe.each(['TypeScript 6', 'TypeScript 7'])('with %s', (compiler) => {
         }),
       ],
     })
+  })
+
+  it('checks a fence that opens on the line of its list marker', async () => {
+    skill(
+      [
+        '- ```ts',
+        "  import { retry } from '@acme/client'",
+        "  retry(() => fetchItems(), { max: 'many' })",
+        '  ```',
+        '',
+      ].join('\n'),
+    )
+    expect(await check()).toMatchObject({
+      blocks: 1,
+      findings: [{ message: expect.stringContaining('TS2322') }],
+    })
+  })
+
+  it('keeps the code of a quoted fence without a space after the marker as written', async () => {
+    skill(['>```ts', "> const text: 'y' = `", '> x`', '>```', ''].join('\n'))
+    expect((await check()).findings).toEqual([
+      expect.objectContaining({
+        message: expect.stringContaining('"\\nx"'),
+      }),
+    ])
   })
 
   it('reports a removed option, a missing export, and a broken example with the skill line', async () => {
@@ -930,6 +956,64 @@ it('ends an unclosed fence with its blockquote and checks the links after it', a
   })
 })
 
+it('checks a link after a blockquote fence nested in a list item', async () => {
+  skill(
+    [
+      '- Item:',
+      '',
+      '    > ~~~text',
+      '    > example',
+      '> [missing](missing.md)',
+      '',
+    ].join('\n'),
+  )
+  expect((await check()).findings).toEqual([
+    expect.objectContaining({ message: 'Link target not found: missing.md' }),
+  ])
+})
+
+it('checks a link after a fence that follows a list item at indent 2', async () => {
+  skill(['- Item', '', '  ~~~text', '', '[missing](missing.md)', ''].join('\n'))
+  expect((await check()).findings).toEqual([
+    expect.objectContaining({ message: 'Link target not found: missing.md' }),
+  ])
+})
+
+it('checks a link in a block quote after a stray backtick', async () => {
+  skill('A stray `.\n> [missing](missing.md) and `code`.\n')
+  expect((await check()).findings).toEqual([
+    expect.objectContaining({ message: 'Link target not found: missing.md' }),
+  ])
+})
+
+it('does not read an escaped backtick as a code span opener', async () => {
+  skill('Escaped \\` [missing](missing.md) \\`.\n')
+  expect((await check()).findings).toEqual([
+    expect.objectContaining({ message: 'Link target not found: missing.md' }),
+  ])
+})
+
+it('reads a destination with balanced parentheses', async () => {
+  write('skills/retries/docs/a(b).md', '# A\n')
+  skill('See [x](docs/a(b).md).\n')
+  expect((await check()).findings).toEqual([])
+})
+
+it('reads a link whose title holds escaped quotes', async () => {
+  skill('See [x](missing.md "A \\"quoted\\" title").\n')
+  expect((await check()).findings).toEqual([
+    expect.objectContaining({ message: 'Link target not found: missing.md' }),
+  ])
+})
+
+it('reads a destination with spaces inside the parentheses', async () => {
+  skill('See [x]( missing.md ) and [y](other.md ).\n')
+  expect((await check()).findings).toEqual([
+    expect.objectContaining({ message: 'Link target not found: missing.md' }),
+    expect.objectContaining({ message: 'Link target not found: other.md' }),
+  ])
+})
+
 it('rejects links that leave the package, even when the target exists', async () => {
   write('docs/guide.md', '# Guide\n')
   write('packages/client/README.md', '# Client\n')
@@ -1063,6 +1147,74 @@ it('checks examples against a hand-written declaration entry outside a Git check
   expect(vi.mocked(console.error).mock.calls.flat().join('\n')).toContain(
     `${join('skills', 'retries', 'SKILL.md')}:10: TS2554`,
   )
+})
+
+it('never hands a source file built by one compiler to another when a run shares a cache', async () => {
+  const compiler = createRequire(import.meta.url)('typescript') as typeof TS
+  const built: Array<string> = []
+  const otherCompiler: typeof TS = {
+    ...compiler,
+    createSourceFile(...args: Parameters<typeof TS.createSourceFile>) {
+      built.push(args[0])
+      return compiler.createSourceFile(...args)
+    },
+  }
+  const cache = {}
+  const run = (ts: typeof TS) =>
+    checkSkillBlocks(
+      {
+        root,
+        packageDir: root,
+        library: '@acme/client',
+        cache,
+        skills: [
+          {
+            file: 'skills/retries/SKILL.md',
+            content:
+              "```ts\nimport { retry } from '@acme/client'\nretry(async () => 1, { max: 1 })\n```\n",
+          },
+        ],
+      },
+      ts,
+    )
+  await run(compiler)
+  await run(otherCompiler)
+  expect(built.some((path) => path.endsWith('/src/index.ts'))).toBe(true)
+})
+
+it('checks each package against its own workspace when one run shares a cache', async () => {
+  const cache = {}
+  const run = (workspace: string) =>
+    checkSkillBlocks({
+      root: join(root, workspace),
+      packageDir: join(root, workspace, 'packages/client'),
+      library: '@acme/adapter',
+      cache,
+      skills: [
+        {
+          file: 'packages/client/skills/run/SKILL.md',
+          content:
+            "```ts\nimport { openai } from '@acme/adapter'\nopenai()\n```\n",
+        },
+      ],
+    })
+  for (const workspace of ['first', 'second']) {
+    write(`${workspace}/pnpm-workspace.yaml`, 'packages:\n  - packages/*\n')
+    write(
+      `${workspace}/packages/client/package.json`,
+      '{"name":"@acme/client"}\n',
+    )
+    write(`${workspace}/packages/client/src/index.ts`, 'export const a = 1\n')
+  }
+  write('first/packages/other/package.json', '{"name":"@acme/other"}\n')
+  write('first/packages/other/src/index.ts', 'export const other = 1\n')
+  write('second/packages/adapter/package.json', '{"name":"@acme/adapter"}\n')
+  write(
+    'second/packages/adapter/src/index.ts',
+    'export function openai(): void {}\n',
+  )
+  await run('first')
+  expect((await run('second')).findings).toEqual([])
 })
 
 it('checks sibling workspace imports when validate runs from outside the workspace', async () => {

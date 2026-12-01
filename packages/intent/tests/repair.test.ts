@@ -278,6 +278,20 @@ describe.each(['TypeScript 6', 'TypeScript 7'])('with %s', (compiler) => {
     ).toEqual([])
   })
 
+  it('suggests separate examples for a fence in a blockquote, both still in the quote', async () => {
+    const opening = '> ```ts\n'
+    const first = '> // BEFORE\n> const count = 1\n'
+    const second = '> // AFTER\n> const count = 2\n'
+    const content = `${opening}${first}${second}> \`\`\`\n`
+    const result = await planExampleRepairs(root, content)
+    expect(result.content).toBe(
+      `${opening}${first}> \`\`\`\n>\n${opening}${second}> \`\`\`\n`,
+    )
+    expect(
+      (await planExampleRepairs(root, result.content)).suggestions,
+    ).toEqual([])
+  })
+
   it('never applies a code suggestion or creates review state in write mode', async () => {
     const source =
       '---\nname: client\ndescription: Client\n---\n```js\n// BEFORE\nconst value = 1\n// AFTER\nconst value = 2\n```\n'
@@ -432,6 +446,28 @@ it('reports repairs for a directory outside the repository and refuses only to w
   } finally {
     rmSync(outside, { recursive: true, force: true })
   }
+})
+
+it('reports a symlinked SKILL.md under the file that --write repairs', async () => {
+  const source =
+    '---\nname: client\ndescription: Use client.\nlibrary: client\n---\nBody\n'
+  write('shared/client/SKILL.md', source)
+  mkdirSync(join(root, 'skills/client'), { recursive: true })
+  symlinkSync(
+    join(root, 'shared/client/SKILL.md'),
+    join(root, 'skills/client/SKILL.md'),
+  )
+
+  expect(await main(['repair', 'skills', '--json'])).toBe(0)
+  const report = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0])
+  expect(report.repairs).toEqual([
+    expect.objectContaining({ file: 'shared/client/SKILL.md' }),
+  ])
+
+  expect(await main(['repair', 'skills', '--write'])).toBe(0)
+  expect(readFileSync(join(root, 'shared/client/SKILL.md'), 'utf8')).not.toBe(
+    source,
+  )
 })
 
 // Links the TypeScript 7 devDependency in as the fixture's own typescript.

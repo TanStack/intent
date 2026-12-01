@@ -20,7 +20,7 @@ import {
   readDistribution,
 } from '../maintainer/distribution.js'
 import { planSetupGithubActions } from '../setup/index.js'
-import { detectPackageManager } from '../discovery/package-manager.js'
+import { detectIntentRunner } from '../discovery/package-manager.js'
 import { appendGithubSummary, getMetaDir } from './support.js'
 import {
   buildMaintainerGuidanceBlock,
@@ -266,6 +266,13 @@ export async function runMaintainerCommand(
         `--${kebab(key)} is not supported by maintainer ${action}. Run intent maintainer ${action} --help for its options.`,
       )
   }
+  // The parser collects a repeated flag into an array, which the code below
+  // would read as one string.
+  for (const [key, value] of Object.entries(options)) {
+    if (key === '--' || repeatableOptions.includes(key)) continue
+    if (Array.isArray(value))
+      fail(`--${kebab(key)} takes one value, but it was given more than once.`)
+  }
   if (action === 'review') {
     const oneShot =
       options.unchanged !== undefined
@@ -318,13 +325,6 @@ export async function runMaintainerCommand(
     runReviewCommand(undefined, options)
     return
   }
-  // The parser collects a repeated flag into an array, which the code below
-  // would read as one string.
-  for (const [key, value] of Object.entries(options)) {
-    if (key === '--' || repeatableOptions.includes(key)) continue
-    if (Array.isArray(value))
-      fail(`--${kebab(key)} takes one value, but it was given more than once.`)
-  }
   const artifacts =
     options.artifacts === undefined
       ? undefined
@@ -376,7 +376,7 @@ export async function runMaintainerCommand(
           project.artifacts,
         )
         const guidance = planIntentSkillsBlock({
-          ...buildMaintainerGuidanceBlock(detectPackageManager(project.root)),
+          ...buildMaintainerGuidanceBlock(detectIntentRunner(project.root)),
           root: project.root,
           namespace: 'intent-maintainer',
           skipWhenEmpty: false,
@@ -434,6 +434,7 @@ export async function runMaintainerCommand(
         )
       } else {
         const plan = planMaintainerSync(project)
+        failWhenDistributionNotReady(plan.distribution.problems)
         writeChanges(project.root, plan.changes)
         if (plan.changes.length === 0) console.log('Nothing to synchronize.')
         for (const change of plan.changes)
@@ -471,6 +472,7 @@ export async function runMaintainerCommand(
   }
   if (options.json) {
     console.log(JSON.stringify(status, null, 2))
+    failWhenDistributionNotReady(plan.distribution.problems)
     return
   }
   const validatedExamples = new Map<string, string>()
@@ -535,7 +537,15 @@ export async function runMaintainerCommand(
     console.log(
       'Maintainer checks passed. Recorded conclusions still depend on the supplied review evidence.',
     )
+    return
   }
+  failWhenDistributionNotReady(plan.distribution.problems)
+}
+
+// The report lists every problem, but a distribution skill that is not ready
+// still ends the command with a failure, as it did when planning threw.
+function failWhenDistributionNotReady(problems: ReadonlyArray<string>): void {
+  if (problems.length) fail(problems.join('\n'))
 }
 
 // The step summary repeats the console report, so a failing gate is readable

@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { createIntentFsCache } from './fs-cache.js'
+import type { IntentRunner } from '../shared/command-runner.js'
 import type { PackageManager } from '../shared/types.js'
 import type { IntentFsCache } from './fs-cache.js'
 
@@ -45,16 +46,21 @@ function detectPackageManagerInDir(
   return null
 }
 
-export function detectPackageManager(
-  cwd = process.cwd(),
-  fsCache = createIntentFsCache(),
-): PackageManager {
+type PackageManagerLocation = {
+  dir: string | null
+  packageManager: PackageManager
+}
+
+function findPackageManager(
+  cwd: string,
+  fsCache: IntentFsCache,
+): PackageManagerLocation {
   let dir = resolve(cwd)
   let prev: string | undefined
 
   while (dir !== prev) {
     const packageManager = detectPackageManagerInDir(dir, fsCache)
-    if (packageManager) return packageManager
+    if (packageManager) return { dir, packageManager }
 
     // A checkout directory or a worktree .git file bounds the project, as in
     // findWorkspaceRoot: a lockfile above it belongs to something else.
@@ -65,5 +71,34 @@ export function detectPackageManager(
     dir = dirname(dir)
   }
 
-  return 'unknown'
+  return { dir: null, packageManager: 'unknown' }
+}
+
+export function detectPackageManager(
+  cwd = process.cwd(),
+  fsCache = createIntentFsCache(),
+): PackageManager {
+  return findPackageManager(cwd, fsCache).packageManager
+}
+
+// An explicit yarn@N in package.json decides. Without one, a .yarnrc.yml or a
+// .pnp.cjs only exists in a Yarn 2 or later project, and a yarn.lock with the
+// v1 header or no marker stays Yarn 1.
+function isYarnBerryDir(dir: string, fsCache: IntentFsCache): boolean {
+  const field = fsCache.readPackageJson(dir)?.packageManager
+  const major =
+    typeof field === 'string' ? /^yarn@(\d+)/.exec(field)?.[1] : null
+  if (major) return Number(major) >= 2
+  return (
+    existsSync(join(dir, '.yarnrc.yml')) || existsSync(join(dir, '.pnp.cjs'))
+  )
+}
+
+export function detectIntentRunner(
+  cwd = process.cwd(),
+  fsCache = createIntentFsCache(),
+): IntentRunner {
+  const { dir, packageManager } = findPackageManager(cwd, fsCache)
+  if (packageManager !== 'yarn' || dir === null) return packageManager
+  return isYarnBerryDir(dir, fsCache) ? 'yarn-berry' : 'yarn'
 }

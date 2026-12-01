@@ -516,6 +516,24 @@ describe('listIntentSkills', () => {
     ).toThrow('Intent exclude pattern is too long')
   })
 
+  it('names the manifest that holds an invalid exclude pattern', () => {
+    const packageJsonPath = join(root, 'package.json')
+    writeJson(packageJsonPath, {
+      name: 'test-app',
+      intent: { exclude: ['foo#'] },
+    })
+
+    const message = `Invalid Intent policy manifest ${packageJsonPath}: Intent exclude pattern "foo#" is invalid: skill name is empty.`
+    expect(() => listIntentSkills({ cwd: root })).toThrow(message)
+    expect(() => loadIntentSkill('foo#core', { cwd: root })).toThrow(message)
+  })
+
+  it('names the exclude option when it holds an invalid pattern', () => {
+    expect(() => listIntentSkills({ cwd: root, exclude: ['foo#'] })).toThrow(
+      'Invalid Intent exclude option: Intent exclude pattern "foo#" is invalid: skill name is empty.',
+    )
+  })
+
   it('merges root, package, and option excludes', () => {
     const appDir = join(root, 'packages', 'app')
     writeJson(join(root, 'package.json'), {

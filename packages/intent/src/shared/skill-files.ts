@@ -19,7 +19,7 @@ export function findSkillFiles(
   onUnreadableDir?: UnreadableSkillDirHandler,
 ): Array<string> {
   const files: Array<string> = []
-  collectSkillFiles(dir, fs, files, [], onUnreadableDir)
+  collectSkillFiles(dir, fs, files, [], new Set(), onUnreadableDir)
   return files
 }
 
@@ -27,13 +27,15 @@ export function findSkillFiles(
  * Returns the real directories that links were followed from on the way down,
  * `dir` included, or null for a link the walk must not follow: it dangles, or
  * its target holds one of those directories and so leads back to the same
- * link without end.
+ * link without end, or an earlier link of this walk already led there. Links
+ * that branch and rejoin would otherwise walk the target once per path.
  */
 function followDirectoryLink(
   dir: string,
   linkPath: string,
   fs: ReadFs,
   linkOrigins: Array<string>,
+  followedTargets: Set<string>,
 ): Array<string> | null {
   let realDir: string
   let realTarget: string
@@ -48,7 +50,10 @@ function followDirectoryLink(
   const leadsBack = originsBelowLink.some((origin) =>
     isWithinOrEqual(origin, realTarget),
   )
-  return leadsBack ? null : originsBelowLink
+  if (leadsBack || followedTargets.has(realTarget)) return null
+
+  followedTargets.add(realTarget)
+  return originsBelowLink
 }
 
 function collectSkillFiles(
@@ -56,6 +61,7 @@ function collectSkillFiles(
   fs: ReadFs,
   files: Array<string>,
   linkOrigins: Array<string>,
+  followedTargets: Set<string>,
   onUnreadableDir?: UnreadableSkillDirHandler,
 ): void {
   let entries: Array<Dirent<string>>
@@ -73,7 +79,14 @@ function collectSkillFiles(
   for (const entry of entries) {
     const fullPath = join(dir, entry.name)
     if (entry.isDirectory()) {
-      collectSkillFiles(fullPath, fs, files, linkOrigins, onUnreadableDir)
+      collectSkillFiles(
+        fullPath,
+        fs,
+        files,
+        linkOrigins,
+        followedTargets,
+        onUnreadableDir,
+      )
     } else if (entry.name === 'SKILL.md') {
       files.push(fullPath)
     } else if (entry.isSymbolicLink()) {
@@ -82,6 +95,7 @@ function collectSkillFiles(
         fullPath,
         fs,
         linkOrigins,
+        followedTargets,
       )
       if (originsBelowLink) {
         collectSkillFiles(
@@ -89,6 +103,7 @@ function collectSkillFiles(
           fs,
           files,
           originsBelowLink,
+          followedTargets,
           onUnreadableDir,
         )
       }
@@ -103,6 +118,7 @@ function collectSkillFiles(
 export function hasAnySkillFile(
   dir: string,
   linkOrigins: Array<string> = [],
+  followedTargets: Set<string> = new Set(),
 ): boolean {
   let entries: Array<Dirent<string>>
   try {
@@ -117,7 +133,7 @@ export function hasAnySkillFile(
   for (const entry of entries) {
     const fullPath = join(dir, entry.name)
     if (entry.isDirectory()) {
-      if (hasAnySkillFile(fullPath, linkOrigins)) return true
+      if (hasAnySkillFile(fullPath, linkOrigins, followedTargets)) return true
     } else if (entry.name === 'SKILL.md') {
       return true
     } else if (entry.isSymbolicLink()) {
@@ -126,8 +142,12 @@ export function hasAnySkillFile(
         fullPath,
         nodeReadFs,
         linkOrigins,
+        followedTargets,
       )
-      if (originsBelowLink && hasAnySkillFile(fullPath, originsBelowLink)) {
+      if (
+        originsBelowLink &&
+        hasAnySkillFile(fullPath, originsBelowLink, followedTargets)
+      ) {
         return true
       }
     }
