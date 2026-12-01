@@ -1333,6 +1333,63 @@ describe('cli commands', () => {
     )
   })
 
+  it('prints the Yarn 2 and later command in the list tree', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-yarn-berry-'))
+    const isolatedGlobalRoot = mkdtempSync(
+      join(realTmpdir, 'intent-cli-yarn-berry-empty-global-'),
+    )
+    tempDirs.push(root, isolatedGlobalRoot)
+    writeJson(join(root, 'package.json'), {
+      name: 'app',
+      private: true,
+      packageManager: 'yarn@4.18.1',
+    })
+    writeInstalledIntentPackage(root, {
+      name: '@tanstack/query',
+      version: '5.0.0',
+      skillName: 'fetching',
+      description: 'Query data fetching patterns',
+    })
+    process.env.INTENT_GLOBAL_NODE_MODULES = isolatedGlobalRoot
+    process.chdir(root)
+
+    const exitCode = await main(['list'])
+    const output = logSpy.mock.calls.flat().join('\n')
+
+    expect(exitCode).toBe(0)
+    expect(output).toContain('yarn exec intent load @tanstack/query#fetching')
+    expect(output).not.toContain('--silent')
+  })
+
+  it('writes the Yarn 2 and later command in install --map', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-yarn-berry-'))
+    const isolatedGlobalRoot = mkdtempSync(
+      join(realTmpdir, 'intent-cli-yarn-berry-empty-global-'),
+    )
+    tempDirs.push(root, isolatedGlobalRoot)
+    writeJson(join(root, 'package.json'), {
+      name: 'app',
+      private: true,
+      packageManager: 'yarn@4.18.1',
+    })
+    writeInstalledIntentPackage(root, {
+      name: '@tanstack/query',
+      version: '5.0.0',
+      skillName: 'fetching',
+      description: 'Query data fetching patterns',
+    })
+    process.env.INTENT_GLOBAL_NODE_MODULES = isolatedGlobalRoot
+    process.chdir(root)
+
+    const exitCode = await main(['install', '--map'])
+    const content = readFileSync(join(root, 'AGENTS.md'), 'utf8')
+
+    expect(exitCode).toBe(0)
+    expect(content).toContain(
+      'run: "yarn exec intent load @tanstack/query#fetching"',
+    )
+  })
+
   it('writes install mappings with --map and is idempotent', async () => {
     const root = mkdtempSync(join(realTmpdir, 'intent-cli-install-map-'))
     const isolatedGlobalRoot = mkdtempSync(

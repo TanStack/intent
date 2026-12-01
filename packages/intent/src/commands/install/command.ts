@@ -415,8 +415,9 @@ export async function runInstallCommand(
   }
 
   const discovered = await scanIntentsOrFail(coreOptions)
-  const scanResult = skipUnmappableSkills(discovered)
-  const generated = buildIntentSkillsBlock(scanResult)
+  const runner = detectIntentRunner()
+  const scanResult = skipUnmappableSkills(discovered, runner)
+  const generated = buildIntentSkillsBlock(scanResult, runner)
 
   if (options.dryRun) {
     if (generated.mappingCount === 0) {

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createReview, recordReview } from '../review/review.js'
 import { fail, isCliFailure } from '../shared/cli-error.js'
-import { detectPackageManager } from '../discovery/package-manager.js'
+import { detectIntentRunner } from '../discovery/package-manager.js'
 import { errorMessage, isRecord } from '../shared/guards.js'
 import { writeStaleReviewWorkflowFiles } from '../staleness/workflow-review.js'
 
@@ -90,7 +90,7 @@ export function runReviewCommand(
             ],
       }))
       writeStaleReviewWorkflowFiles(items, {
-        packageManager: detectPackageManager(dir),
+        packageManager: detectIntentRunner(dir),
       })
       console.log(`Wrote ${report.items.length} source review item(s).`)
       return
@@ -139,7 +139,7 @@ export function runReviewCommand(
             reasons: [errorMessage(error)],
           },
         ],
-        { packageManager: detectPackageManager(dir) },
+        { packageManager: detectIntentRunner(dir) },
       )
       console.log(
         'Source review failed; wrote a review reminder with the missing evidence.',

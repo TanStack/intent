@@ -20,7 +20,7 @@ import {
   readDistribution,
 } from '../maintainer/distribution.js'
 import { planSetupGithubActions } from '../setup/index.js'
-import { detectPackageManager } from '../discovery/package-manager.js'
+import { detectIntentRunner } from '../discovery/package-manager.js'
 import { appendGithubSummary, getMetaDir } from './support.js'
 import {
   buildMaintainerGuidanceBlock,
@@ -376,7 +376,7 @@ export async function runMaintainerCommand(
           project.artifacts,
         )
         const guidance = planIntentSkillsBlock({
-          ...buildMaintainerGuidanceBlock(detectPackageManager(project.root)),
+          ...buildMaintainerGuidanceBlock(detectIntentRunner(project.root)),
           root: project.root,
           namespace: 'intent-maintainer',
           skipWhenEmpty: false,

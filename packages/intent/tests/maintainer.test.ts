@@ -103,6 +103,18 @@ it('keeps the selected planning directory in the generated CI caller', async () 
   ).toBe('planning records')
 })
 
+it('writes the maintainer guidance with the Yarn 2 and later command', async () => {
+  write(
+    'package.json',
+    '{"name":"library","version":"1.0.0","packageManager":"yarn@4.18.1"}\n',
+  )
+  expect(await main(['maintainer', 'setup', '--distribution', 'none'])).toBe(0)
+  const guidance = read('AGENTS.md')
+  expect(guidance).toContain('`yarn exec intent meta generate-skill`')
+  expect(guidance).toContain('`yarn exec intent maintainer review --json`')
+  expect(guidance).not.toContain('--silent')
+})
+
 it('rejects Actions expressions in the planning directory before setup writes', async () => {
   expect(
     await main([
