@@ -5,22 +5,21 @@
 import { constants, existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
-import { errorMessage, isRecord } from '../shared/guards.js'
-import { isWithinOrEqual, toPosixPath } from '../shared/paths.js'
-import { resolveRealRoot } from '../shared/fs-identity.js'
-import { detectGlobalNodeModules } from '../shared/node-modules.js'
-import { parseFrontmatter, readScalarField } from '../shared/frontmatter.js'
 import {
   findWorkspacePackages,
   findWorkspaceRoot,
   readWorkspacePatterns,
 } from '../core/workspace-patterns.js'
+import { parseFrontmatter, readScalarField } from '../shared/frontmatter.js'
+import { resolveRealRoot } from '../shared/fs-identity.js'
+import { errorMessage, isRecord } from '../shared/guards.js'
+import { detectGlobalNodeModules } from '../shared/node-modules.js'
+import { isWithinOrEqual, toPosixPath } from '../shared/paths.js'
 import { getPackageShortName } from '../skills/use.js'
 import { createIntentFsCache } from './fs-cache.js'
 import { detectPackageManager, findPnpFileInDir } from './package-manager.js'
 import { createPackageRegistrar } from './register.js'
 import { createDependencyWalker } from './walk.js'
-import type { IntentFsCache } from './fs-cache.js'
 import type { ReadFs } from '../shared/fs-identity.js'
 import type {
   InstalledVariant,
@@ -31,6 +30,7 @@ import type {
   SkillEntry,
   VersionConflict,
 } from '../shared/types.js'
+import type { IntentFsCache } from './fs-cache.js'
 
 export type ScanOptionsWithFsCache = ScanOptions & {
   fsCache?: IntentFsCache
@@ -140,7 +140,7 @@ function loadPnpApi(root: string): LoadedPnp | null {
   const readFs: ReadFs = requireFromHere('node:fs')
 
   try {
-    // eslint-disable-next-line no-restricted-syntax -- sanctioned PnP runtime load
+    // oxlint-disable-next-line intent/no-restricted-syntax -- sanctioned PnP runtime load
     const pnpModule = requireFromHere(pnpPath) as PnpApi
     if (typeof pnpModule.setup === 'function') {
       pnpModule.setup()

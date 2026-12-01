@@ -15,9 +15,9 @@ import { parse as parseYaml } from 'yaml'
 import { resolveProjectContext } from '../core/project-context.js'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
 import { recordNames, runGit } from '../maintainer/project.js'
+import { parseFrontmatterResult } from '../shared/frontmatter.js'
 import { errorMessage, isRecord } from '../shared/guards.js'
 import { isDefaultSkillPath } from '../shared/paths.js'
-import { parseFrontmatterResult } from '../shared/frontmatter.js'
 import type { FrontmatterResult } from '../shared/frontmatter.js'
 
 type Snapshot = Record<string, string | null>

@@ -1,9 +1,9 @@
 // @ts-nocheck
 
+import { execSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { execSync } from 'node:child_process'
 
 const rootDir = path.resolve(import.meta.dirname, '..')
 const packagesDir = path.join(rootDir, 'packages')

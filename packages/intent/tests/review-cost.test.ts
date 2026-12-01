@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
-import * as excludes from '../src/core/excludes.js'
 import { selectedPermissionSkills } from '../src/commands/install/permissions.js'
+import * as excludes from '../src/core/excludes.js'
 
 it('compiles permission rules once per selection pass', () => {
   const packages = Array.from({ length: 100 }, (_, i) => ({

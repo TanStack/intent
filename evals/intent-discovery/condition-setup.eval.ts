@@ -2,8 +2,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { applyIntentCondition } from './harness/setup-intent-condition'
 import { prepareFixtureWorkspace } from './harness/prepare-fixture'
+import { applyIntentCondition } from './harness/setup-intent-condition'
 
 describe('Intent discovery condition setup', () => {
   it('leaves no-intent workspaces without Intent guidance', () => {

@@ -1,12 +1,12 @@
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { fail } from '../shared/cli-error.js'
-import { errorMessage } from '../shared/guards.js'
 import {
   compileExcludePatterns,
   getEffectiveExcludePatterns,
 } from '../core/excludes.js'
 import { resolveProjectContext } from '../core/project-context.js'
+import { fail } from '../shared/cli-error.js'
+import { errorMessage } from '../shared/guards.js'
 import {
   preparePackageExcludeUpdate,
   readPackageExcludes,

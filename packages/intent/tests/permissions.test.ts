@@ -9,14 +9,14 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import * as clack from '@clack/prompts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { compileExcludePatterns } from '../src/core/excludes.js'
 import { createPermissionPrompts } from '../src/commands/install/permission-prompts.js'
+import { setupInitialPermissions } from '../src/commands/install/permissions.js'
+import { compileExcludePatterns } from '../src/core/excludes.js'
 import {
   applySourcePolicy,
   isSourcePermitted,
   readSkillSourcesConfig,
 } from '../src/core/source-policy.js'
-import { setupInitialPermissions } from '../src/commands/install/permissions.js'
 import { ALLOW_ALL_NOTICE } from '../src/shared/cli-output.js'
 import {
   permissionPrompts as prompts,

@@ -1,5 +1,5 @@
-import { fail } from '../shared/cli-error.js'
 import { loadIntentSkill, resolveIntentSkill } from '../core/index.js'
+import { fail } from '../shared/cli-error.js'
 import { coreOptionsFromGlobalFlags, printDebugInfo } from './support.js'
 import type { LoadedIntentSkill, ResolvedIntentSkill } from '../core/index.js'
 import type { GlobalScanFlags } from './support.js'

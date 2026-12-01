@@ -8,11 +8,11 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { runStaleCommand } from '../src/commands/stale.js'
 import {
   INTENT_CHECK_SKILLS_WORKFLOW_VERSION,
   getCheckSkillsWorkflowAdvisories,
 } from '../src/commands/support.js'
-import { runStaleCommand } from '../src/commands/stale.js'
 import type { MockInstance } from 'vitest'
 
 describe('runStaleCommand', () => {

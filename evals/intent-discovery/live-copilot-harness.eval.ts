@@ -12,9 +12,9 @@ import { classifyFailure } from './graders/failure-classifier'
 import { referenceOnly } from './graders/reference-only'
 import { strictIntentInvocation } from './graders/strict-invocation'
 import { liveCopilotHarness } from './harness/live-copilot-harness'
+import type { HarnessContext, HarnessRun } from 'vitest-evals'
 import type { IntentDiscoveryTask } from './corpus/tasks'
 import type { LiveCopilotOutput } from './harness/live-copilot-harness'
-import type { HarnessContext, HarnessRun } from 'vitest-evals'
 
 const routerTask = tasks.find(
   (task) => task.id === 'router-current-intent-loads-router',

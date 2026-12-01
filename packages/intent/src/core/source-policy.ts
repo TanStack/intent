@@ -1,7 +1,7 @@
-import { scanForIntents } from '../discovery/scanner.js'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
-import { detectIntentAudience } from '../shared/environment.js'
+import { scanForIntents } from '../discovery/scanner.js'
 import { ALLOW_ALL_NOTICE } from '../shared/cli-output.js'
+import { detectIntentAudience } from '../shared/environment.js'
 import { isRecord } from '../shared/guards.js'
 import {
   compileExcludePatterns,
@@ -13,12 +13,12 @@ import {
   warningMentionsPackage,
 } from './excludes.js'
 import { readPackageJson } from './package-json.js'
-import { parseSkillSources } from './skill-sources.js'
 import { resolveProjectContext } from './project-context.js'
-import type { ScanOptionsWithFsCache } from '../discovery/scanner.js'
+import { parseSkillSources } from './skill-sources.js'
 import type { IntentFsCache } from '../discovery/fs-cache.js'
-import type { SkillUse } from '../skills/use.js'
+import type { ScanOptionsWithFsCache } from '../discovery/scanner.js'
 import type { IntentPackage, ScanResult } from '../shared/types.js'
+import type { SkillUse } from '../skills/use.js'
 import type { ExcludeMatcher } from './excludes.js'
 import type { ProjectContext } from './project-context.js'
 import type { SkillSourcesConfig } from './skill-sources.js'
@@ -41,7 +41,9 @@ interface SourcePolicyOptions {
 }
 
 type LoadRefusalCode =
-  'package-excluded' | 'package-not-listed' | 'skill-excluded'
+  | 'package-excluded'
+  | 'package-not-listed'
+  | 'skill-excluded'
 
 interface LoadRefusal {
   code: LoadRefusalCode

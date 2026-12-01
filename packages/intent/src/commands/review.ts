@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { detectIntentRunner } from '../discovery/package-manager.js'
 import { createReview, recordReview } from '../review/review.js'
 import { fail, isCliFailure } from '../shared/cli-error.js'
-import { detectIntentRunner } from '../discovery/package-manager.js'
 import { errorMessage, isRecord } from '../shared/guards.js'
 import { writeStaleReviewWorkflowFiles } from '../staleness/workflow-review.js'
 

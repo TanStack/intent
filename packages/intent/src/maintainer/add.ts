@@ -3,8 +3,9 @@ import { basename, dirname, join, relative } from 'node:path'
 import { isSeq, stringify } from 'yaml'
 import { resolveProjectContext } from '../core/project-context.js'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
-import { isRecord } from '../shared/guards.js'
 import { parseFrontmatter } from '../shared/frontmatter.js'
+import { isRecord } from '../shared/guards.js'
+import { writeChanges } from './files.js'
 import {
   authoringMarker,
   isActive,
@@ -18,11 +19,10 @@ import {
   skillNamePattern,
   skillPath,
 } from './project.js'
-import { writeChanges } from './files.js'
 import type { Document } from 'yaml'
 import type { IntentFsCache } from '../discovery/fs-cache.js'
-import type { MaintainerProject, MapEntryOwner, SkillEntry } from './project.js'
 import type { FileChange } from './files.js'
+import type { MaintainerProject, MapEntryOwner, SkillEntry } from './project.js'
 
 interface AddSkillOptions {
   package?: string

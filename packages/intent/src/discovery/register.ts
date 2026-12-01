@@ -1,15 +1,15 @@
 import { join, relative, sep } from 'node:path'
 import { errorMessage, isRecord, stringArray } from '../shared/guards.js'
-import { rewriteSkillLoadPaths } from '../skills/paths.js'
 import { listNodeModulesPackageDirs } from '../shared/node-modules.js'
 import { compareVersions, normalizeVersion } from '../shared/version.js'
-import type { IntentFsCache } from './fs-cache.js'
+import { rewriteSkillLoadPaths } from '../skills/paths.js'
 import type {
   IntentConfig,
   IntentPackage,
   NodeModulesScanTarget,
   SkillEntry,
 } from '../shared/types.js'
+import type { IntentFsCache } from './fs-cache.js'
 
 function isLocalToProject(dirPath: string, projectRoot: string): boolean {
   return (

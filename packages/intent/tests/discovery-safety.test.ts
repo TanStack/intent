@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -8,22 +9,21 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import { main } from '../src/cli.js'
+import { buildIntentSkillsBlock } from '../src/commands/install/guidance.js'
 import {
   IntentCoreError,
   listIntentSkills,
   loadIntentSkill,
 } from '../src/core/index.js'
 import { scanForIntents } from '../src/discovery/scanner.js'
-import { buildIntentSkillsBlock } from '../src/commands/install/guidance.js'
-import { formatRuntimeSkillLookupComment } from '../src/skills/paths.js'
-import { nodeReadFs } from '../src/shared/fs-identity.js'
 import { formatIntentCommand } from '../src/shared/command-runner.js'
+import { nodeReadFs } from '../src/shared/fs-identity.js'
+import { formatRuntimeSkillLookupComment } from '../src/skills/paths.js'
 import type { Stats } from 'node:fs'
 
 const packageName = '@scope/library'

@@ -1,19 +1,19 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
 import { applyEdits, modify } from 'jsonc-parser'
-import { repositoryWritePath } from '../shared/write-path.js'
-import { errorMessage, isRecord } from '../shared/guards.js'
-import { writeChanges } from '../maintainer/files.js'
 import { resolveProjectContext } from '../core/project-context.js'
-import { createIntentFsCache } from '../discovery/fs-cache.js'
 import {
   findPackagesWithSkills,
   findWorkspaceRoot,
   readWorkspacePatterns,
 } from '../core/workspace-patterns.js'
+import { createIntentFsCache } from '../discovery/fs-cache.js'
+import { writeChanges } from '../maintainer/files.js'
+import { errorMessage, isRecord } from '../shared/guards.js'
+import { repositoryWritePath } from '../shared/write-path.js'
 import type { FormattingOptions } from 'jsonc-parser'
-import type { FileChange } from '../maintainer/files.js'
 import type { IntentFsCache } from '../discovery/fs-cache.js'
+import type { FileChange } from '../maintainer/files.js'
 
 export interface EditPackageJsonResult {
   added: Array<string>

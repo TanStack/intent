@@ -1,9 +1,9 @@
 import { readFileSync, statSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
+import { parseFrontmatter, readScalarField } from '../shared/frontmatter.js'
 import { errorMessage, isRecord, stringArray } from '../shared/guards.js'
 import { toPosixPath } from '../shared/paths.js'
-import { parseFrontmatter, readScalarField } from '../shared/frontmatter.js'
 import {
   compareVersions,
   normalizeVersion,

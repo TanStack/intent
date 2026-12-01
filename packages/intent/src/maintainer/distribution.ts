@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, relative } from 'node:path'
 import { applyEdits, modify } from 'jsonc-parser'
-import { errorMessage, isRecord } from '../shared/guards.js'
 import { parseFrontmatter } from '../shared/frontmatter.js'
+import { errorMessage, isRecord } from '../shared/guards.js'
 import { stringList } from './add.js'
 import {
   authoringMarker,
@@ -13,8 +13,8 @@ import {
   skillNamePattern,
   skillPath,
 } from './project.js'
-import type { MaintainerProject, SkillEntry } from './project.js'
 import type { FileChange } from './files.js'
+import type { MaintainerProject, SkillEntry } from './project.js'
 
 export interface DistributionOptions {
   distribution?: string

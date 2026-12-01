@@ -1,14 +1,14 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
-import { formatIntentCommand } from '../../shared/command-runner.js'
-import { repositoryWritePath } from '../../shared/write-path.js'
-import { errorMessage } from '../../shared/guards.js'
 import { writeChanges } from '../../maintainer/files.js'
+import { formatIntentCommand } from '../../shared/command-runner.js'
+import { errorMessage } from '../../shared/guards.js'
+import { repositoryWritePath } from '../../shared/write-path.js'
 import { isGeneratedMappingSkill } from '../../skills/categories.js'
 import { formatSkillUse } from '../../skills/use.js'
-import type { IntentRunner } from '../../shared/command-runner.js'
 import type { FileChange } from '../../maintainer/files.js'
+import type { IntentRunner } from '../../shared/command-runner.js'
 import type { ScanResult, SkillEntry } from '../../shared/types.js'
 
 export type GuidanceNamespace = 'intent-skills' | 'intent-maintainer'
@@ -54,7 +54,8 @@ interface WriteIntentSkillsBlockSkippedResult {
 }
 
 type WriteIntentSkillsBlockResult =
-  WriteIntentSkillsBlockFileResult | WriteIntentSkillsBlockSkippedResult
+  | WriteIntentSkillsBlockFileResult
+  | WriteIntentSkillsBlockSkippedResult
 
 interface ManagedBlock {
   end: number

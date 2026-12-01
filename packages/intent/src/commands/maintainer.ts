@@ -2,30 +2,30 @@ import { dirname, relative, resolve } from 'node:path'
 import { isCI } from 'std-env'
 import { resolveProjectContext } from '../core/project-context.js'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
-import { fail } from '../shared/cli-error.js'
-import { errorMessage } from '../shared/guards.js'
+import { detectIntentRunner } from '../discovery/package-manager.js'
+import { addSkill, planAddSkills } from '../maintainer/add.js'
+import {
+  planDistributionChoice,
+  readDistribution,
+} from '../maintainer/distribution.js'
+import { findExistingSkills } from '../maintainer/existing.js'
+import { withMaintainerLock, writeChanges } from '../maintainer/files.js'
 import {
   planSetupRecords,
   readRecord,
   resolveMaintainerProject,
 } from '../maintainer/project.js'
-import { addSkill, planAddSkills } from '../maintainer/add.js'
-import { findExistingSkills } from '../maintainer/existing.js'
 import { retireSkill } from '../maintainer/remove.js'
 import { planMaintainerSync } from '../maintainer/sync.js'
-import { withMaintainerLock, writeChanges } from '../maintainer/files.js'
 import { createReview, recordPendingReview } from '../review/review.js'
-import {
-  planDistributionChoice,
-  readDistribution,
-} from '../maintainer/distribution.js'
 import { planSetupGithubActions } from '../setup/index.js'
-import { detectIntentRunner } from '../discovery/package-manager.js'
-import { appendGithubSummary, getMetaDir } from './support.js'
+import { fail } from '../shared/cli-error.js'
+import { errorMessage } from '../shared/guards.js'
 import {
   buildMaintainerGuidanceBlock,
   planIntentSkillsBlock,
 } from './install/guidance.js'
+import { appendGithubSummary, getMetaDir } from './support.js'
 import type { DistributionOptions } from '../maintainer/distribution.js'
 import type { ReviewPrompts } from '../review/interactive.js'
 

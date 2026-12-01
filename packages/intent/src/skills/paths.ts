@@ -1,8 +1,8 @@
 import { join, relative, win32 } from 'node:path'
-import { toPosixPath } from '../shared/paths.js'
 import { formatIntentCommand } from '../shared/command-runner.js'
-import type { SkillUse } from './use.js'
+import { toPosixPath } from '../shared/paths.js'
 import type { SkillEntry } from '../shared/types.js'
+import type { SkillUse } from './use.js'
 
 export function isAbsolutePath(path: string): boolean {
   return win32.isAbsolute(path)

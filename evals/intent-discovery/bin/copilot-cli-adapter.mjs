@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { spawnSync } from 'node:child_process'
 
 const workspace = requiredEnv('INTENT_DISCOVERY_WORKSPACE')
 const taskId = requiredEnv('INTENT_DISCOVERY_TASK_ID')

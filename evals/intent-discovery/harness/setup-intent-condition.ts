@@ -8,9 +8,9 @@ import {
   expectedSkillUseByArea,
   packageAllowlistByArea,
 } from '../corpus/skill-uses'
+import type { ScanResult } from '../../../packages/intent/src/shared/types.js'
 import type { IntentDiscoveryCondition } from '../corpus/conditions'
 import type { ExpectedSkillArea } from '../corpus/tasks'
-import type { ScanResult } from '../../../packages/intent/src/shared/types.js'
 
 export type AppliedIntentCondition = {
   condition: IntentDiscoveryCondition

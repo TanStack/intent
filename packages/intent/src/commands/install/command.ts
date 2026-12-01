@@ -1,7 +1,7 @@
 import { relative } from 'node:path'
 import { readSkillSourcesConfig } from '../../core/source-policy.js'
-import { fail } from '../../shared/cli-error.js'
 import { detectIntentRunner } from '../../discovery/package-manager.js'
+import { fail } from '../../shared/cli-error.js'
 import { formatIntentCommand } from '../../shared/command-runner.js'
 import {
   coreOptionsFromGlobalFlags,
@@ -20,10 +20,10 @@ import {
   writeIntentSkillsBlock,
 } from './guidance.js'
 import { setupInitialPermissions } from './permissions.js'
-import type { IntentRunner } from '../../shared/command-runner.js'
-import type { GlobalScanFlags } from '../support.js'
 import type { IntentCoreOptions } from '../../core/index.js'
+import type { IntentRunner } from '../../shared/command-runner.js'
 import type { ScanResult } from '../../shared/types.js'
+import type { GlobalScanFlags } from '../support.js'
 import type { GuidanceNamespace } from './guidance.js'
 import type { PermissionPrompts, PermissionSetupResult } from './permissions.js'
 

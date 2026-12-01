@@ -1,9 +1,9 @@
 import { join } from 'node:path'
-import { isRecord } from '../shared/guards.js'
 import { createFsIdentityCache, nodeReadFs } from '../shared/fs-identity.js'
+import { isRecord } from '../shared/guards.js'
 import { findSkillFiles as findSkillFilesUncached } from '../shared/skill-files.js'
-import type { UnreadableSkillDirHandler } from '../shared/skill-files.js'
 import type { ReadFs } from '../shared/fs-identity.js'
+import type { UnreadableSkillDirHandler } from '../shared/skill-files.js'
 
 type PackageJsonReadResult = {
   packageJson: Record<string, unknown> | null

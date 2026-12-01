@@ -4,9 +4,9 @@ import { isWithinOrEqual } from '../shared/paths.js'
 import { getPackageShortName } from '../skills/use.js'
 import { readPackageJson } from './package-json.js'
 import { validateId, validateSkill } from './skill-sources.js'
+import type { IntentFsCache } from '../discovery/fs-cache.js'
 import type { ProjectContext } from './project-context.js'
 import type { IntentCoreOptions } from './types.js'
-import type { IntentFsCache } from '../discovery/fs-cache.js'
 
 const MAX_EXCLUDE_PATTERN_LENGTH = 200
 const PACKAGE_NAME_BOUNDARY = /[^a-zA-Z0-9_.-]/
