@@ -24,6 +24,10 @@ export interface ReviewPrompts {
 // Content with a NUL byte, or past this size, is not terminal text.
 const maxPrintedBytes = 256 * 1024
 
+// A review item can list thousands of changed files; one Git command with all
+// of them as arguments exceeds the operating system's argument limit.
+const pathChunkSize = 500
+
 function printableContent(absolute: string): string {
   const content = readFileSync(absolute)
   if (content.length > maxPrintedBytes || content.includes(0))
@@ -58,29 +62,38 @@ function inspectItem(
   if (!item.changedFiles.length)
     return 'No files changed from the comparison base. This item has no current review outcome.'
   for (const path of item.changedFiles) safePath(report.root, path)
-  const diff = git(report.root, [
-    '--literal-pathspecs',
-    'diff',
-    '--no-ext-diff',
-    '--no-textconv',
-    '--no-renames',
-    report.base,
-    '--',
-    ...item.changedFiles,
-  ])
-  const untracked = git(report.root, [
-    '--literal-pathspecs',
-    'ls-files',
-    '--others',
-    '--exclude-standard',
-    '-z',
-    '--',
-    ...item.changedFiles,
-  ])
-    .split('\0')
-    .filter(Boolean)
+  const diffs: Array<string> = []
+  const untracked: Array<string> = []
+  for (
+    let start = 0;
+    start < item.changedFiles.length;
+    start += pathChunkSize
+  ) {
+    const paths = item.changedFiles.slice(start, start + pathChunkSize)
+    const diff = git(report.root, [
+      '--literal-pathspecs',
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-renames',
+      report.base,
+      '--',
+      ...paths,
+    ])
+    diffs.push(diff)
+    const listed = git(report.root, [
+      '--literal-pathspecs',
+      'ls-files',
+      '--others',
+      '--exclude-standard',
+      '-z',
+      '--',
+      ...paths,
+    ])
+    untracked.push(...listed.split('\0').filter(Boolean))
+  }
   return (
-    [diff, ...untracked.map(read)].filter(Boolean).join('\n') ||
+    [diffs.join(''), ...untracked.map(read)].filter(Boolean).join('\n') ||
     'No diff against the comparison base. Inspect the current guidance and listed source files.'
   )
 }

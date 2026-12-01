@@ -102,6 +102,15 @@ it('records every pending item in one command with the reviewed files as evidenc
   )
 })
 
+it('writes the GitHub review body with the detected package manager', async () => {
+  writeFileSync('pnpm-lock.yaml', 'lockfileVersion: 9\n')
+  writeFileSync('new-api.ts', 'export const enabled = true\n')
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  expect(await main(['review', '--github-review'])).toBe(0)
+  const body = readFileSync('pr-body.md', 'utf8')
+  expect(body).toContain('`pnpm exec intent review --json`')
+})
+
 it('rejects a one-shot outcome without a reason or combined with other modes', async () => {
   writeFileSync('new-api.ts', 'export const enabled = true\n')
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -312,6 +321,27 @@ it('shows the changes of a path that contains a colon in interactive review', as
 
   expect(await run()).toBe(0)
   expect(viewed['docs/note:v2.md']).toContain('colon content')
+})
+
+it('shows the changes of an item that lists more paths than one Git command accepts', async () => {
+  mkdirSync('src')
+  mkdirSync('skills/query', { recursive: true })
+  writeFileSync(
+    'skills/query/SKILL.md',
+    '---\nname: query\ndescription: Query\nsources: [src/**]\n---\nGuidance.\n',
+  )
+  const names = Array.from(
+    { length: 12_000 },
+    (_, index) => `${'a'.repeat(190)}-${index}.ts`,
+  )
+  for (const name of names)
+    writeFileSync(`src/${name}`, `export const n = '${name.slice(-8)}'\n`)
+  const { viewed, run } = inspectChanges()
+
+  expect(await run()).toBe(0)
+  expect(viewed['skills/query/SKILL.md']).toContain(
+    "export const n = '11999.ts'",
+  )
 })
 
 it('prints a size instead of the bytes of an untracked binary or oversized file', async () => {

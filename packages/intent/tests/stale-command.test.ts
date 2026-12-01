@@ -224,6 +224,26 @@ describe('runStaleCommand', () => {
     )
   })
 
+  it('writes the review body with the detected package manager', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'intent-stale-github-pnpm-'))
+    tempDirs.push(root)
+    writeFileSync(join(root, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n')
+    process.chdir(root)
+
+    await runStaleCommand(
+      undefined,
+      { githubReview: true, packageLabel: '@tanstack/router' },
+      () =>
+        Promise.resolve({
+          reports: [],
+          workflowAdvisories: ['Intent workflow update available.'],
+        }),
+    )
+
+    const body = readFileSync(join(root, 'pr-body.md'), 'utf8')
+    expect(body).toContain('`pnpm exec intent meta generate-skill`')
+  })
+
   it('turns GitHub review stale check failures into review items', async () => {
     const root = mkdtempSync(join(tmpdir(), 'intent-stale-github-failed-'))
     tempDirs.push(root)

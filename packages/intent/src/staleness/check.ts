@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
 import { errorMessage, isRecord, stringArray } from '../shared/guards.js'
@@ -288,7 +288,9 @@ function findTreeSkillFiles({
         fromPackage.startsWith('../') ||
         isAbsolute(fromPackage)
       if (outsidePackage) continue
-      if (basename(candidate) !== 'SKILL.md' || !existsSync(candidate)) continue
+      if (basename(candidate) !== 'SKILL.md') continue
+      // A directory named SKILL.md is not a skill file.
+      if (!statSync(candidate, { throwIfNoEntry: false })?.isFile()) continue
 
       known.add(candidate)
       found.push(candidate)

@@ -175,6 +175,7 @@ interface WriteStaleReviewWorkflowFilesOptions {
   summaryPath?: string
   reviewItemsPath?: string
   prBodyPath?: string
+  packageManager?: PackageManager
 }
 
 export function writeStaleReviewWorkflowFiles(
@@ -194,7 +195,7 @@ export function writeStaleReviewWorkflowFiles(
   }
 
   const summary = hasReview
-    ? buildStaleReviewBody(items) + '\n'
+    ? buildStaleReviewBody(items, options.packageManager) + '\n'
     : [
         '### Intent skill review',
         '',
