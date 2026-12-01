@@ -17,7 +17,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
-import { afterEach, describe, expect, it } from 'vitest'
+import { createHash } from 'node:crypto'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HOOK_AGENT_ADAPTERS } from '../src/hooks/adapters.js'
 import {
   buildHookRunnerScript,
@@ -26,6 +27,7 @@ import {
 } from '../src/hooks/install.js'
 import { parseIntentInvocation } from '../src/hooks/policy.js'
 import { isCliFailure } from '../src/shared/cli-error.js'
+import type * as NodeFs from 'node:fs'
 
 const CATALOG_COMMAND = 'pnpm exec intent list --json --no-notices'
 const LOAD_COMMAND = 'pnpm exec intent load <package>#<skill>'
@@ -41,6 +43,26 @@ const ROUTER_LIST_RESULT = {
   warnings: [],
 }
 const tempDirs: Array<string> = []
+
+type TemporaryCopyMode = { mode: number; path: string }
+
+// Records the mode of each file at the moment it is chmod-ed, which is the
+// longest a temporary copy keeps the mode it was created with.
+const temporaryModes = vi.hoisted((): Array<TemporaryCopyMode> => [])
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeFs>()
+  return {
+    ...actual,
+    chmodSync(path: string, mode: number) {
+      temporaryModes.push({
+        mode: actual.statSync(path).mode & 0o777,
+        path: String(path),
+      })
+      actual.chmodSync(path, mode)
+    },
+  }
+})
 
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) {
@@ -1092,6 +1114,122 @@ describe('hook installer settings files', () => {
       })
       expect(run.stderr).not.toContain('Cannot find module')
       expect(run.status).toBe(0)
+    },
+  )
+
+  it.skipIf(process.platform === 'win32').each([
+    ['a command substitution', 'app$(touch injected)'],
+    ['a double quote', 'app"quoted'],
+  ])(
+    'runs the Codex command from a directory name with %s',
+    (_label, directoryName) => {
+      const repo = tempRoot('intent-hooks-codex-shell-')
+      const web = join(repo, directoryName)
+      mkdirSync(web)
+      spawnSync('git', ['init', '-q'], { cwd: repo })
+
+      runInstallHooks({ agents: 'codex', root: web, scope: 'project' })
+
+      const config = readJson(join(web, '.codex', 'hooks.json'))
+      const command = config.hooks.PreToolUse[0].hooks[0].command as string
+      const run = spawnSync('sh', ['-c', command], {
+        cwd: web,
+        encoding: 'utf8',
+        env: hookEnvironment(repo),
+        input: JSON.stringify({
+          cwd: web,
+          hook_event_name: 'PreToolUse',
+          session_id: 'shell-syntax',
+          tool_name: 'Edit',
+        }),
+      })
+
+      expect(existsSync(join(web, 'injected'))).toBe(false)
+      expect(run.status).toBe(0)
+      expect(JSON.parse(run.stdout)).toMatchObject({
+        hookSpecificOutput: { permissionDecision: 'deny' },
+      })
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'gives Codex a command that runs when the project is not in a git repository',
+    () => {
+      const root = tempRoot('intent-hooks-codex-no-git-')
+
+      runInstallHooks({ agents: 'codex', root, scope: 'project' })
+
+      const config = readJson(join(root, '.codex', 'hooks.json'))
+      const command = config.hooks.PreToolUse[0].hooks[0].command as string
+      const run = spawnSync('sh', ['-c', command], {
+        cwd: root,
+        encoding: 'utf8',
+        env: hookEnvironment(root),
+        input: JSON.stringify({
+          cwd: root,
+          hook_event_name: 'PreToolUse',
+          session_id: 'no-git',
+          tool_name: 'Edit',
+        }),
+      })
+
+      expect(run.stderr).not.toContain('not a git repository')
+      expect(JSON.parse(run.stdout)).toMatchObject({
+        hookSpecificOutput: { permissionDecision: 'deny' },
+      })
+    },
+  )
+
+  it.skipIf(
+    process.platform === 'win32' ||
+      (process.getuid !== undefined && process.getuid() === 0),
+  )('allows an edit when the session state file is read-only', () => {
+    const root = tempRoot('intent-hooks-readonly-state-')
+    const scriptPath = join(root, 'intent-claude-gate.mjs')
+    writeFileSync(
+      scriptPath,
+      buildHookRunnerScript('claude', CATALOG_COMMAND, LOAD_COMMAND),
+    )
+    const sessionId = 'readonly-state'
+    const key = createHash('sha256')
+      .update(`claude\0${sessionId}`)
+      .digest('hex')
+    const stateDir = join(root, `tanstack-intent-hooks-${process.getuid?.()}`)
+    const stateFile = join(stateDir, `${key}.jsonl`)
+    mkdirSync(stateDir, { mode: 0o700 })
+    writeFileSync(stateFile, '')
+    chmodSync(stateFile, 0o444)
+
+    const result = runHookScript(scriptPath, {
+      cwd: root,
+      hook_event_name: 'PreToolUse',
+      session_id: sessionId,
+      tool_name: 'Edit',
+    })
+
+    expect(result.status).toBe(0)
+    expect(result.stdout).toBe('')
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'never exposes a private settings file through the temporary copy',
+    () => {
+      const root = tempRoot('intent-hooks-private-settings-')
+      const settingsPath = join(root, '.claude', 'settings.json')
+      mkdirSync(dirname(settingsPath), { recursive: true })
+      writeFileSync(settingsPath, '{}\n')
+      chmodSync(settingsPath, 0o600)
+      temporaryModes.length = 0
+
+      runInstallHooks({ agents: 'claude', root, scope: 'project' })
+
+      const settingsCopies = temporaryModes.filter((copy) =>
+        copy.path.includes('settings.json'),
+      )
+      expect(settingsCopies).not.toHaveLength(0)
+      for (const copy of settingsCopies) {
+        expect(copy.mode & 0o077).toBe(0)
+      }
     },
   )
 

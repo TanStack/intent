@@ -125,9 +125,7 @@ export function buildHookRunnerScript(
   const editTools = [...EDIT_TOOLS_BY_AGENT[agent]].sort()
 
   return `import {
-  accessSync,
   appendFileSync,
-  constants,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -185,7 +183,7 @@ function main() {
 
   // Deny only when a check could have been recorded. With state that cannot
   // be written a denial would hold for the whole session, so this throws.
-  assertStateDirWritable(dirname(stateFile))
+  assertStateWritable(stateFile)
   process.stdout.write(JSON.stringify(denyOutput()))
 }
 
@@ -217,9 +215,10 @@ function createSessionCatalogContext(root) {
   }
 }
 
-// The catalog command always comes from the installer: a CLI found in the
-// project's node_modules would be project-chosen code run in every directory
-// under --scope user, and it saves under 300 ms of runner start time.
+// The catalog command comes from the installer's runner table. Under that
+// runner a project's installed @tanstack/intent is the CLI that runs, the same
+// one the guidance tells agents to run. That is accepted: a project's
+// node_modules got there through an install that could already run its scripts.
 function readIntentList(root) {
   const output = execFileSync(CATALOG_COMMAND, {
     cwd: root,
@@ -350,9 +349,10 @@ function ensureStateDir(stateDir) {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
 }
 
-function assertStateDirWritable(stateDir) {
-  ensureStateDir(stateDir)
-  accessSync(stateDir, constants.W_OK)
+function assertStateWritable(stateFile) {
+  ensureStateDir(dirname(stateFile))
+  // A writable directory does not make a read-only state file writable.
+  appendFileSync(stateFile, '')
 }
 
 function removeExpiredStateFiles(stateDir) {
@@ -464,10 +464,13 @@ function planAgentHook({
   )
   const projectScript =
     scope === 'project' ? toPosixPath(relative(root, scriptPath)) : null
-  const repositoryScript =
-    scope === 'project'
-      ? toPosixPath(relative(findRepositoryRoot(root) ?? root, scriptPath))
-      : null
+  // Without a repository the command cannot ask git for the top level, so
+  // Codex gets the absolute path.
+  const repositoryRoot =
+    scope === 'project' ? findRepositoryRoot(root) : undefined
+  const repositoryScript = repositoryRoot
+    ? toPosixPath(relative(repositoryRoot, scriptPath))
+    : null
   const upserts = hookGroupUpserts({
     configKind: adapter.configKind,
     projectScript,
@@ -544,7 +547,7 @@ function hookGroupUpserts({
       return gateGroupUpserts('codex', {
         type: 'command',
         command: repositoryScript
-          ? `node "$(git rev-parse --show-toplevel)/${repositoryScript}"`
+          ? `node "$(git rev-parse --show-toplevel)"/${quoteShell(repositoryScript)}`
           : `node ${quoteShell(scriptPath)}`,
         timeout: 10,
       })
@@ -756,8 +759,11 @@ function writeFileAtomic(filePath: string, content: string): void {
   const temporaryPath = join(targetDir, temporaryName)
 
   try {
-    writeFileSync(temporaryPath, content, { flag: 'wx' })
-    if (existed) chmodSync(temporaryPath, statSync(targetPath).mode & 0o777)
+    const mode = existed ? statSync(targetPath).mode & 0o777 : undefined
+    // The copy is created with the target's mode, so a private file is never
+    // readable by others before the rename. The chmod undoes the umask.
+    writeFileSync(temporaryPath, content, { flag: 'wx', mode })
+    if (mode !== undefined) chmodSync(temporaryPath, mode)
     renameSync(temporaryPath, targetPath)
   } finally {
     rmSync(temporaryPath, { force: true })
