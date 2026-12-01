@@ -49,7 +49,8 @@ function runtime() {
     autocomplete: vi.fn().mockResolvedValue('back'),
     autocompleteMultiselect: vi.fn().mockResolvedValue([]),
     cancel: vi.fn(),
-    isCancel: (value: unknown): value is symbol => typeof value === 'symbol',
+    isCancel: (value: unknown): value is typeof clack.CANCEL_SYMBOL =>
+      typeof value === 'symbol',
   }
 }
 
