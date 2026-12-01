@@ -13,14 +13,14 @@ import type {
 } from './commands/install/command.js'
 import type { ListCommandOptions } from './commands/list.js'
 import type { LoadCommandOptions } from './commands/load.js'
-import type { StaleCommandOptions } from './commands/stale.js'
 import type {
   MaintainerCommandOptions,
   MaintainerCommandRuntime,
 } from './commands/maintainer.js'
-import type { ReviewCommandOptions } from './commands/review.js'
-import type { ValidateCommandOptions } from './commands/validate.js'
 import type { RepairCommandOptions } from './commands/repair.js'
+import type { ReviewCommandOptions } from './commands/review.js'
+import type { StaleCommandOptions } from './commands/stale.js'
+import type { ValidateCommandOptions } from './commands/validate.js'
 
 function createCli(
   runtime: InstallCommandRuntime & MaintainerCommandRuntime,

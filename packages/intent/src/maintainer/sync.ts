@@ -3,8 +3,8 @@ import { dirname, relative } from 'node:path'
 import { applyEdits, modify, parse } from 'jsonc-parser'
 import { resolveProjectContext } from '../core/project-context.js'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
-import { errorMessage, isRecord } from '../shared/guards.js'
 import { parseFrontmatter } from '../shared/frontmatter.js'
+import { errorMessage, isRecord } from '../shared/guards.js'
 import { stringList } from './add.js'
 import { planDistribution } from './distribution.js'
 import {
@@ -21,8 +21,8 @@ import {
   skillPath,
 } from './project.js'
 import type { ParseError } from 'jsonc-parser'
-import type { MaintainerProject, MapEntryOwner } from './project.js'
 import type { FileChange } from './files.js'
+import type { MaintainerProject, MapEntryOwner } from './project.js'
 
 // `./skills`, `skills/`, `skills/*`, and `skills/**/*` all ship every
 // directory under `skills`, so none of them needs an entry per skill.

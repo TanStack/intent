@@ -1,8 +1,9 @@
-import { relative } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
-import { isRecord } from '../shared/guards.js'
+import { relative } from 'node:path'
 import { parseFrontmatter } from '../shared/frontmatter.js'
+import { isRecord } from '../shared/guards.js'
 import { readDistribution } from './distribution.js'
+import { writeChanges } from './files.js'
 import {
   isActive,
   readRecord,
@@ -10,9 +11,8 @@ import {
   skillEntries,
   skillPath,
 } from './project.js'
-import { writeChanges } from './files.js'
-import type { MaintainerProject, SkillEntry } from './project.js'
 import type { FileChange } from './files.js'
+import type { MaintainerProject, SkillEntry } from './project.js'
 
 // SKILL.md owns a skill's prerequisites and the tree holds the copy from the
 // last sync. The copy decides only when the file is gone.

@@ -1,9 +1,9 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { fail } from '../shared/cli-error.js'
-import { errorMessage } from '../shared/guards.js'
-import { parseFrontmatter } from '../shared/frontmatter.js'
 import { rewriteLoadedSkillMarkdownDestinations } from '../core/markdown.js'
+import { fail } from '../shared/cli-error.js'
+import { parseFrontmatter } from '../shared/frontmatter.js'
+import { errorMessage } from '../shared/guards.js'
 
 export function runMetaCommand(
   name: string | undefined,

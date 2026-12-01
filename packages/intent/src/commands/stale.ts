@@ -5,11 +5,11 @@ import {
   isSkillExcluded,
 } from '../core/excludes.js'
 import { resolveProjectContext } from '../core/project-context.js'
-import { createIntentFsCache } from '../discovery/fs-cache.js'
 import {
   compileSkillSourcePolicy,
   readSkillSourcesConfig,
 } from '../core/source-policy.js'
+import { createIntentFsCache } from '../discovery/fs-cache.js'
 import { detectPackageManager } from '../discovery/package-manager.js'
 import { fail } from '../shared/cli-error.js'
 import { formatIntentCommand } from '../shared/command-runner.js'

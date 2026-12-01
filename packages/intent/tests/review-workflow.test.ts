@@ -13,13 +13,13 @@ import { PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import { confirm, isCancel, text } from '@clack/prompts'
-import { parse } from 'yaml'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { parse } from 'yaml'
 import { main } from '../src/cli.js'
 import { createReviewPrompts } from '../src/review/prompts.js'
 import { createReview, recordReview } from '../src/review/review.js'
-import type { ClackReviewRuntime } from '../src/review/prompts.js'
 import type { ReviewPrompts } from '../src/review/interactive.js'
+import type { ClackReviewRuntime } from '../src/review/prompts.js'
 
 // These tests run maintainer commands against real Git repositories.
 vi.setConfig({ testTimeout: 30_000 })

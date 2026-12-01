@@ -1,6 +1,6 @@
-import { detectIntentAudience } from '../shared/environment.js'
-import { formatIntentCommand } from '../shared/command-runner.js'
 import { listIntentSkills } from '../core/index.js'
+import { formatIntentCommand } from '../shared/command-runner.js'
+import { detectIntentAudience } from '../shared/environment.js'
 import {
   coreOptionsFromGlobalFlags,
   noticeOptionsFromGlobalFlags,
@@ -8,8 +8,8 @@ import {
   printNotices,
   printWarnings,
 } from './support.js'
-import type { GlobalScanFlags } from './support.js'
 import type { IntentSkillList, IntentSkillSummary } from '../core/index.js'
+import type { GlobalScanFlags } from './support.js'
 
 export interface ListCommandOptions extends GlobalScanFlags {
   json?: boolean

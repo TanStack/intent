@@ -10,8 +10,8 @@ import {
   compileExcludePatterns,
   getEffectiveExcludePatterns,
 } from './excludes.js'
-import { rewriteLoadedSkillMarkdownDestinations } from './markdown.js'
 import { resolveSkillUseFastPath } from './load-resolution.js'
+import { rewriteLoadedSkillMarkdownDestinations } from './markdown.js'
 import { resolveProjectContext } from './project-context.js'
 import {
   checkLoadAllowed,
@@ -20,9 +20,9 @@ import {
   readSkillSourcesConfig,
   scanForPolicedIntents,
 } from './source-policy.js'
-import type { ResolveSkillResult } from '../skills/resolver.js'
 import type { ReadFs } from '../shared/fs-identity.js'
 import type { ScanScope } from '../shared/types.js'
+import type { ResolveSkillResult } from '../skills/resolver.js'
 import type {
   IntentCoreErrorCode,
   IntentCoreOptions,

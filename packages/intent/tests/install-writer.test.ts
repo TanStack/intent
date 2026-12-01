@@ -14,7 +14,6 @@ import { join } from 'node:path'
 import { parse } from 'jsonc-parser'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parse as parseYaml } from 'yaml'
-import { parseIntentInvocation } from '../src/hooks/policy.js'
 import {
   buildIntentSkillGuidanceBlock,
   buildIntentSkillsBlock,
@@ -25,6 +24,7 @@ import {
   preparePackageSkillsUpdate,
   writePreparedPackageSkillsUpdate,
 } from '../src/commands/install/package-json.js'
+import { parseIntentInvocation } from '../src/hooks/policy.js'
 import { scanResult } from './fixtures/permissions.js'
 import type { IntentPackage, SkillEntry } from '../src/shared/types.js'
 

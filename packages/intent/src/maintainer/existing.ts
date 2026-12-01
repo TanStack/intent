@@ -1,11 +1,11 @@
 import { existsSync } from 'node:fs'
 import { basename, dirname, relative } from 'node:path'
 import { resolveProjectContext } from '../core/project-context.js'
-import { reviewIgnorePatterns } from '../review/review.js'
 import { resolveWorkspacePackages } from '../core/workspace-patterns.js'
+import { reviewIgnorePatterns } from '../review/review.js'
+import { parseFrontmatter } from '../shared/frontmatter.js'
 import { errorMessage, isRecord } from '../shared/guards.js'
 import { isDefaultSkillPath } from '../shared/paths.js'
-import { parseFrontmatter } from '../shared/frontmatter.js'
 import { stringList } from './add.js'
 import {
   projectPath,
@@ -19,8 +19,8 @@ import {
   skillPath,
 } from './project.js'
 import type { IntentFsCache } from '../discovery/fs-cache.js'
-import type { MaintainerProject } from './project.js'
 import type { FileChange } from './files.js'
+import type { MaintainerProject } from './project.js'
 
 interface ExistingSkill {
   id: string

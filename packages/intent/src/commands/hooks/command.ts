@@ -1,9 +1,9 @@
-import { fail } from '../../shared/cli-error.js'
 import {
   formatHookInstallResult,
   namesAgentsExplicitly,
   runInstallHooks,
 } from '../../hooks/install.js'
+import { fail } from '../../shared/cli-error.js'
 
 export interface HooksInstallCommandOptions {
   agents?: string

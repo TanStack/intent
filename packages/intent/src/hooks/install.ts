@@ -75,7 +75,8 @@ type HookGroupUpsert = {
 }
 
 type IntentRemoval =
-  { kind: 'group' } | { hookIndexes: Array<number>; kind: 'hooks' }
+  | { kind: 'group' }
+  | { hookIndexes: Array<number>; kind: 'hooks' }
 
 type GroupRemoval = {
   groupIndex: number

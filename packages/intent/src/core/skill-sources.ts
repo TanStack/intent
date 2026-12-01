@@ -4,7 +4,8 @@
 const MAX_PACKAGE_PATTERN_LENGTH = 200
 
 type SkillSource = { raw: string; kind: 'npm' | 'workspace' } & (
-  { id: string; skill?: string } | { pattern: string }
+  | { id: string; skill?: string }
+  | { pattern: string }
 )
 
 /**

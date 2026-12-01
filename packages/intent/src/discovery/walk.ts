@@ -1,14 +1,14 @@
 import { join } from 'node:path'
+import { findWorkspacePackages } from '../core/workspace-patterns.js'
+import { errorMessage } from '../shared/guards.js'
 import {
   createDepDirCache,
   getDeps,
   listNestedNodeModulesPackageDirs,
   resolveDepDir,
 } from '../shared/node-modules.js'
-import { errorMessage } from '../shared/guards.js'
-import { findWorkspacePackages } from '../core/workspace-patterns.js'
-import type { IntentFsCache } from './fs-cache.js'
 import type { IntentPackage } from '../shared/types.js'
+import type { IntentFsCache } from './fs-cache.js'
 
 type PackageJson = Record<string, unknown>
 

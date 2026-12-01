@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
-import { readPackageJson } from '../../core/package-json.js'
 import {
   compileExcludePatterns,
   getConfigDirs,
@@ -9,12 +8,13 @@ import {
   isPackageExcluded,
   isSkillExcluded,
 } from '../../core/excludes.js'
+import { readPackageJson } from '../../core/package-json.js'
+import { resolveProjectContext } from '../../core/project-context.js'
 import { parseSkillSources } from '../../core/skill-sources.js'
 import {
   compileSkillSourcePolicy,
   isSourcePermitted,
 } from '../../core/source-policy.js'
-import { resolveProjectContext } from '../../core/project-context.js'
 // Permission setup and review must show unpoliced candidates for human selection.
 // oxlint-disable-next-line no-restricted-imports
 import { scanForIntents } from '../../discovery/scanner.js'

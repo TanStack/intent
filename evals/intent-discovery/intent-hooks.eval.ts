@@ -9,8 +9,8 @@ import {
   observationFromEvent,
   parseIntentInvocation,
 } from './harness/intent-hooks/hook-core.mjs'
-import { applyIntentCondition } from './harness/setup-intent-condition'
 import { prepareFixtureWorkspace } from './harness/prepare-fixture'
+import { applyIntentCondition } from './harness/setup-intent-condition'
 
 describe('intent hook core', () => {
   it('parses intent load and list invocations across runners', () => {

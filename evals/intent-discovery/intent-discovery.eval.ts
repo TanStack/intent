@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { failedSpans, toolCalls } from 'vitest-evals'
 import { countsTowardAutonomousScore } from './corpus/conditions'
+import { savedTranscriptCases } from './fixtures/saved-transcripts'
 import { correctSkillLoaded } from './graders/correct-skill-loaded'
 import { attachEvalMetadata, score } from './graders/eval-metadata'
 import { classifyFailure } from './graders/failure-classifier'
 import { referenceOnly } from './graders/reference-only'
 import { strictIntentInvocation } from './graders/strict-invocation'
-import { savedTranscriptCases } from './fixtures/saved-transcripts'
 import { savedTranscriptHarness } from './harness/saved-transcript-harness'
 import type { HarnessContext } from 'vitest-evals'
 

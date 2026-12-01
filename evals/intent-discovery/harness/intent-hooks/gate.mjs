@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 import {
-  appendObservation,
-  readEventFromStdin,
-  readObservations,
-} from './hook-io.mjs'
-import {
   gateDecision,
   hasLoadFromObservations,
   observationFromEvent,
 } from './hook-core.mjs'
+import {
+  appendObservation,
+  readEventFromStdin,
+  readObservations,
+} from './hook-io.mjs'
 
 try {
   const event = readEventFromStdin()

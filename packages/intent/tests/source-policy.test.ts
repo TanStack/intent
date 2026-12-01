@@ -12,14 +12,14 @@ import {
   compileExcludePatterns,
   compileWildcardPattern,
 } from '../src/core/excludes.js'
-import { ALLOW_ALL_NOTICE } from '../src/shared/cli-output.js'
+import { parseSkillSources } from '../src/core/skill-sources.js'
 import {
   EMPTY_NOTE,
   MIGRATION_NOTICE,
   applySourcePolicy,
   readSkillSourcesConfig,
 } from '../src/core/source-policy.js'
-import { parseSkillSources } from '../src/core/skill-sources.js'
+import { ALLOW_ALL_NOTICE } from '../src/shared/cli-output.js'
 import type * as Excludes from '../src/core/excludes.js'
 import type { IntentPackage, SkillEntry } from '../src/shared/types.js'
 

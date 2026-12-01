@@ -1,6 +1,6 @@
 import { parse as parseYaml } from 'yaml'
-import { errorMessage, isRecord } from './guards.js'
 import { nodeReadFs } from './fs-identity.js'
+import { errorMessage, isRecord } from './guards.js'
 import type { ReadFs } from './fs-identity.js'
 
 /**

@@ -8,20 +8,20 @@ import {
   resolve,
 } from 'node:path'
 import { isMap, parseDocument, parse as parseYaml } from 'yaml'
-import { fail } from '../shared/cli-error.js'
-import { errorMessage, isRecord } from '../shared/guards.js'
-import { readScalarField } from '../shared/frontmatter.js'
 import { resolveProjectContext } from '../core/project-context.js'
 import { findWorkspacePackages } from '../core/workspace-patterns.js'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
+import { writeChanges } from '../maintainer/files.js'
+import { fail } from '../shared/cli-error.js'
+import { readScalarField } from '../shared/frontmatter.js'
+import { errorMessage, isRecord } from '../shared/guards.js'
+import { repositoryWritePath } from '../shared/write-path.js'
+import { readIntentArtifacts } from '../staleness/artifact-coverage.js'
 import {
   checkSkillBlocks,
   skillLinks,
   summarizeSkillExamples,
 } from '../validate/blocks.js'
-import { readIntentArtifacts } from '../staleness/artifact-coverage.js'
-import { writeChanges } from '../maintainer/files.js'
-import { repositoryWritePath } from '../shared/write-path.js'
 import {
   agentSkillNamePattern,
   planFrontmatterRepair,
@@ -31,11 +31,11 @@ import {
   failureMessage,
   printWarnings,
 } from './support.js'
-import type { SkillBlockCache } from '../validate/blocks.js'
+import type { ProjectContext } from '../core/project-context.js'
 import type { IntentFsCache } from '../discovery/fs-cache.js'
 import type { FileChange } from '../maintainer/files.js'
-import type { ProjectContext } from '../core/project-context.js'
 import type { IntentArtifactSkill } from '../shared/types.js'
+import type { SkillBlockCache } from '../validate/blocks.js'
 
 interface ValidationIssue {
   file: string

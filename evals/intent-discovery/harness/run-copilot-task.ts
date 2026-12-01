@@ -1,16 +1,16 @@
+import { spawn } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { spawn } from 'node:child_process'
 import { parseIntentCommand } from './parse-intent-commands'
 import { prepareGateRun } from './prepare-copilot-home'
-import type { GateRun } from './prepare-copilot-home'
-import type { IntentDiscoveryTask } from '../corpus/tasks'
 import type {
   NormalizedMessage,
   ToolCallRecord,
   UsageSummary,
 } from 'vitest-evals'
+import type { IntentDiscoveryTask } from '../corpus/tasks'
+import type { GateRun } from './prepare-copilot-home'
 
 const evalDir = dirname(dirname(fileURLToPath(import.meta.url)))
 const transcriptDir = join(evalDir, 'runs', 'latest', 'transcripts')
