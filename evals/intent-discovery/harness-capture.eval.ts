@@ -16,11 +16,11 @@ import {
   parseIntentCommand,
 } from './harness/parse-intent-commands'
 import { prepareFixtureWorkspace } from './harness/prepare-fixture'
-import type { ToolCallRecord } from 'vitest-evals'
+import type { IntentToolCall } from './harness/parse-intent-commands'
 
 describe('Intent discovery harness capture', () => {
   it('parses accepted Intent command forms from tool calls', () => {
-    const calls: Array<ToolCallRecord> = [
+    const calls: Array<IntentToolCall> = [
       { name: 'shell_command', arguments: { command: 'intent list' } },
       {
         name: 'shell_command',
@@ -191,12 +191,14 @@ describe('Intent discovery harness capture', () => {
           errors: [],
           output: { finalAnswer: 'Done.' },
           session: {
-            messages: [
+            events: [
               {
+                type: 'message',
                 role: 'user',
                 content: 'Use TanStack Router if needed.',
               },
               {
+                type: 'message',
                 role: 'assistant',
                 content: 'Done.',
               },

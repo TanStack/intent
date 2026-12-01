@@ -1,5 +1,4 @@
 import { createHarness } from 'vitest-evals'
-import type { NormalizedMessage, ToolCallRecord } from 'vitest-evals'
 import type { SavedTranscriptCase } from '../fixtures/saved-transcripts'
 
 export type IntentDiscoveryOutput = {
@@ -36,8 +35,7 @@ export const savedTranscriptHarness = createHarness<
         finalAnswer: input.finalAnswer,
         runId,
       },
-      messages: messagesWithToolCalls(input.messages, input.toolCalls),
-      toolCalls: input.toolCalls,
+      events: input.events,
       usage: {
         provider: 'saved-transcript',
         model: 'synthetic',
@@ -68,60 +66,3 @@ export const savedTranscriptHarness = createHarness<
     }
   },
 })
-
-function messagesWithToolCalls(
-  messages: Array<NormalizedMessage>,
-  toolCalls: Array<ToolCallRecord>,
-): Array<NormalizedMessage> {
-  if (toolCalls.length === 0) {
-    return messages
-  }
-
-  const firstAssistantIndex = messages.findIndex(
-    (message) => message.role === 'assistant',
-  )
-
-  if (firstAssistantIndex === -1) {
-    return [
-      ...messages,
-      {
-        role: 'assistant',
-        toolCalls,
-      },
-    ]
-  }
-
-  return messages.map((message, index) =>
-    index === firstAssistantIndex
-      ? {
-          ...message,
-          toolCalls: mergeToolCalls(message.toolCalls ?? [], toolCalls),
-        }
-      : message,
-  )
-}
-
-function mergeToolCalls(
-  existing: Array<ToolCallRecord>,
-  incoming: Array<ToolCallRecord>,
-): Array<ToolCallRecord> {
-  const seen = new Set(
-    existing.map(
-      (call) => `${call.name}:${JSON.stringify(call.arguments ?? {})}`,
-    ),
-  )
-
-  return [
-    ...existing,
-    ...incoming.filter((call) => {
-      const key = `${call.name}:${JSON.stringify(call.arguments ?? {})}`
-
-      if (seen.has(key)) {
-        return false
-      }
-
-      seen.add(key)
-      return true
-    }),
-  ]
-}

@@ -1,4 +1,4 @@
-import { createHarness } from 'vitest-evals'
+import { createHarness, toolCalls } from 'vitest-evals'
 import { intentCommandsFromToolCalls } from './parse-intent-commands'
 import { prepareFixtureWorkspace } from './prepare-fixture'
 import {
@@ -44,7 +44,9 @@ export const liveCopilotHarness = createHarness<
         sourcePath: prepared.sourcePath,
         workspacePath: prepared.workspacePath,
       })
-      const intentCommands = intentCommandsFromToolCalls(run.toolCalls)
+      const intentCommands = intentCommandsFromToolCalls(
+        toolCalls({ events: run.events }),
+      )
 
       setArtifact('transcriptPath', run.transcriptPath ?? '')
       setArtifact('commandsInvoked', run.commandsInvoked)
@@ -64,8 +66,7 @@ export const liveCopilotHarness = createHarness<
           finalAnswer: run.finalAnswer,
           runId: run.runId,
         },
-        messages: run.messages,
-        toolCalls: run.toolCalls,
+        events: run.events,
         usage: run.usage ?? {
           provider: 'copilot',
           model: 'unknown',
@@ -106,13 +107,13 @@ export const liveCopilotHarness = createHarness<
           finalAnswer: '',
           runId,
         },
-        messages: [
+        events: [
           {
+            type: 'message',
             role: 'user',
             content: input.prompt,
           },
         ],
-        toolCalls: [],
         usage: {
           provider: 'copilot',
           model: 'unknown',

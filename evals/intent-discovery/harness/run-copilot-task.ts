@@ -5,8 +5,9 @@ import { fileURLToPath } from 'node:url'
 import { parseIntentCommand } from './parse-intent-commands'
 import { prepareGateRun } from './prepare-copilot-home'
 import type {
-  NormalizedMessage,
-  ToolCallRecord,
+  TranscriptEvent,
+  TranscriptToolCallEvent,
+  TranscriptToolResultEvent,
   UsageSummary,
 } from 'vitest-evals'
 import type { IntentDiscoveryTask } from '../corpus/tasks'
@@ -37,8 +38,7 @@ export type RunCopilotTaskInput = {
 export type CopilotTaskRun = {
   finalAnswer: string
   runId: string
-  messages: Array<NormalizedMessage>
-  toolCalls: Array<ToolCallRecord>
+  events: Array<TranscriptEvent>
   usage?: UsageSummary
   transcriptPath?: string
   commandsInvoked: Array<string>
@@ -70,26 +70,34 @@ export async function runCopilotTask(
   const fileDiff = await collectFileDiff(input.sourcePath, input.workspacePath)
   const agentErrors =
     result.exitCode === 0 ? [] : [result.stderr || result.stdout]
+  const finalAnswer = finalAnswerFromTranscript(transcript)
+  const toolEvents = intentCommandCaptures.flatMap((capture) => [
+    capture.toolCall,
+    capture.toolResult,
+  ])
 
   return {
-    finalAnswer: finalAnswerFromTranscript(transcript),
+    finalAnswer,
     runId: input.runId,
-    messages: [
+    events: [
       {
+        type: 'message',
         role: 'user',
         content: input.task.prompt,
       },
       {
-        role: 'tool',
-        content: transcript,
-      },
-      {
+        type: 'message',
         role: 'assistant',
-        content: finalAnswerFromTranscript(transcript),
-        toolCalls: intentCommandCaptures.map((capture) => capture.toolCall),
+        content: transcript,
+        metadata: { source: 'command-output' },
+      },
+      ...toolEvents,
+      {
+        type: 'message',
+        role: 'assistant',
+        content: finalAnswer,
       },
     ],
-    toolCalls: intentCommandCaptures.map((capture) => capture.toolCall),
     usage: {
       provider: 'copilot-command',
       model: process.env.INTENT_DISCOVERY_COPILOT_MODEL ?? 'unknown',
@@ -124,7 +132,8 @@ type IntentCommandCapture = {
   command: string
   output: string
   skillUse?: string
-  toolCall: ToolCallRecord
+  toolCall: TranscriptToolCallEvent
+  toolResult: TranscriptToolResultEvent
 }
 
 async function runCommand({
@@ -222,17 +231,25 @@ function captureIntentCommands(
     }
 
     const output = outputAfterCommand(lines, index)
+    const toolCallId = `call_${captures.length + 1}`
 
     captures.push({
       command: command.raw,
       output,
       skillUse: command.skillUse,
       toolCall: {
+        type: 'tool_call',
+        id: toolCallId,
         name: 'shell_command',
         arguments: {
           command: command.raw,
         },
-        result: output,
+      },
+      toolResult: {
+        type: 'tool_result',
+        toolCallId,
+        name: 'shell_command',
+        content: output,
       },
     })
   }

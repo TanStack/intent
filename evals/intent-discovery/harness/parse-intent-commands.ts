@@ -1,6 +1,6 @@
-import { toolCalls } from 'vitest-evals'
+import { toolCalls, toolMessages } from 'vitest-evals'
 import { jsonToSearchableText } from '../graders/skill-areas'
-import type { HarnessRun, ToolCallRecord } from 'vitest-evals'
+import type { HarnessRun, ToolCall } from 'vitest-evals'
 
 export type ParsedIntentCommand = {
   raw: string
@@ -22,6 +22,8 @@ export type ParsedIntentCommand = {
 
 const commandPattern =
   /^\s*\$?\s*(?:(?:cd\s+.+?\s+&&\s+))?((?:bunx\s+@tanstack\/intent(?:@latest)?)|(?:pnpm\s+exec\s+intent)|(?:pnpm\s+dlx\s+@tanstack\/intent(?:@latest)?)|(?:npx\s+@tanstack\/intent(?:@latest)?)|(?:yarn\s+dlx\s+@tanstack\/intent(?:@latest)?)|(?:intent))\s+(list|load)(?:\s+([^\s|;&]+))?/i
+
+export type IntentToolCall = Pick<ToolCall, 'name' | 'arguments'>
 
 export function parseIntentCommand(
   raw: string,
@@ -63,7 +65,7 @@ export function intentCommandsFromRun(
 }
 
 export function intentCommandsFromToolCalls(
-  calls: Array<ToolCallRecord>,
+  calls: Array<IntentToolCall>,
 ): Array<ParsedIntentCommand> {
   return calls.flatMap((call) => {
     const command = commandFromToolCall(call)
@@ -91,11 +93,7 @@ export function loadedSkillUsesFromRun(run: HarnessRun): Array<string> {
 function intentCommandsFromToolMessages(
   run: HarnessRun,
 ): Array<ParsedIntentCommand> {
-  return run.session.messages.flatMap((message) => {
-    if (message.role !== 'tool') {
-      return []
-    }
-
+  return toolMessages(run).flatMap((message) => {
     return jsonToSearchableText(message.content)
       .split('\n')
       .flatMap((line) => {
@@ -106,17 +104,16 @@ function intentCommandsFromToolMessages(
   })
 }
 
-function commandFromToolCall(call: ToolCallRecord): string | undefined {
+function commandFromToolCall(call: IntentToolCall): string | undefined {
   return (
     stringRecordValue(call.arguments, 'command') ??
     stringRecordValue(call.arguments, 'cmd') ??
-    stringRecordValue(call.arguments, 'input') ??
-    stringRecordValue(call.metadata, 'command')
+    stringRecordValue(call.arguments, 'input')
   )
 }
 
 function intentCommandFromToolName(
-  call: ToolCallRecord,
+  call: IntentToolCall,
 ): ParsedIntentCommand | undefined {
   if (call.name === 'intent_list') {
     return {
