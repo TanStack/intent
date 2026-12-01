@@ -184,6 +184,29 @@ export function skillName(entry: SkillEntry): string {
   return String(entry.slug ?? entry.name)
 }
 
+export interface MapEntryOwner {
+  slug: string
+  packageDir: string | undefined
+  packageName: unknown
+  // True when more than one package registers the slug in the tree.
+  shared: boolean
+}
+
+// The tree keys a skill by package directory; domain_map.yaml lists package
+// names. A slug that one package registers keeps matching by slug alone, so a
+// map whose entries carry no `packages` stays valid. Only a shared slug needs
+// the entry to name its package; an entry without `packages` then belongs to
+// the root package.
+export function isMapEntryFor(
+  skill: unknown,
+  owner: MapEntryOwner,
+): skill is Record<string, unknown> {
+  if (!isRecord(skill) || skill.slug !== owner.slug) return false
+  if (!owner.shared) return true
+  if (!Array.isArray(skill.packages)) return owner.packageDir === undefined
+  return skill.packages.includes(owner.packageName)
+}
+
 export function isActive(entry: SkillEntry): boolean {
   return !['planned', 'retired'].includes(String(entry.status))
 }

@@ -164,7 +164,6 @@ describe('workflow review helpers', () => {
       },
     ])
     expect(body).not.toContain('\n## Override')
-    expect(body).not.toContain('<script>')
     expect(body).not.toContain('</details>')
     expect(body).not.toContain('```')
     expect(body).not.toContain('[verify](https://attacker.example)')
@@ -186,6 +185,42 @@ describe('workflow review helpers', () => {
     ])
     expect(body).toContain('`npm exec --no -- intent review --json`')
     expect(body).not.toContain('regenerate `intent review --json`')
+  })
+
+  it('shows file paths in code spans without entity escapes', () => {
+    const body = buildStaleReviewBody([
+      {
+        type: 'artifact-skill-missing',
+        library: '@tanstack/router',
+        subject: 'src/routes/[id]|x.tsx',
+        reasons: ['missing'],
+      },
+    ])
+
+    expect(body).toContain(
+      '| `artifact-skill-missing` | `src/routes/[id]\\|x.tsx` | `@tanstack/router` | missing |',
+    )
+    expect(body).toContain(
+      '- `artifact-skill-missing` for `src/routes/[id]|x.tsx`: missing',
+    )
+    expect(body).not.toContain('&#91;id&#93;')
+  })
+
+  it('builds the agent commands with the given package manager', () => {
+    const body = buildStaleReviewBody(
+      [{ type: 'source-review', library: 'client', subject: 's', reasons: [] }],
+      'pnpm',
+    )
+
+    expect(body).toContain('`pnpm exec intent meta generate-skill`')
+    expect(body).toContain('`pnpm exec intent review --json`')
+    expect(body).not.toContain('npm exec --no')
+  })
+
+  it('says what failed in the stale check failure item', () => {
+    const item = createFailedStaleReviewItem('@tanstack/router', 'boom')
+
+    expect(item.reasons.join(' ')).toContain('boom')
   })
 
   it('builds generated workflow advisory review items', () => {

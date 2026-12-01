@@ -3,6 +3,7 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
@@ -213,22 +214,37 @@ describe('readWorkspacePatterns', () => {
     consoleErrorSpy.mockRestore()
   })
 
-  it('warns and returns null for invalid Deno config', () => {
+  it('throws for an invalid Deno config and names the file', () => {
     const root = createRoot()
-    const consoleErrorSpy = vi
-      .spyOn(console, 'error')
-      .mockImplementation(() => undefined)
 
     writeFileSync(join(root, 'deno.jsonc'), '{ invalid jsonc')
 
-    expect(readWorkspacePatterns(root)).toBeNull()
-    expect(consoleErrorSpy).toHaveBeenCalledWith(
-      expect.stringContaining(
-        `Warning: failed to parse ${join(root, 'deno.jsonc')}`,
-      ),
+    expect(() => readWorkspacePatterns(root)).toThrow(
+      `Failed to parse workspace configuration from ${join(root, 'deno.jsonc')}`,
+    )
+  })
+
+  it('throws for an invalid pnpm-workspace.yaml and names the file', () => {
+    const root = createRoot()
+
+    writeFileSync(
+      join(root, 'pnpm-workspace.yaml'),
+      'packages:\n  - packages/*\n bad: [',
     )
 
-    consoleErrorSpy.mockRestore()
+    expect(() => readWorkspacePatterns(root)).toThrow(
+      `Failed to parse workspace configuration from ${join(root, 'pnpm-workspace.yaml')}`,
+    )
+  })
+
+  it('throws for a workspace file that cannot be read and names the file', () => {
+    const root = createRoot()
+
+    mkdirSync(join(root, 'pnpm-workspace.yaml'))
+
+    expect(() => readWorkspacePatterns(root)).toThrow(
+      `Failed to read workspace configuration from ${join(root, 'pnpm-workspace.yaml')}`,
+    )
   })
 })
 
@@ -368,5 +384,27 @@ describe('workspace helpers', () => {
       join(root, 'packages', 'alpha'),
       join(root, 'packages', 'beta'),
     ])
+  })
+
+  it('counts a package whose only skill directory is a symlink inside the package', () => {
+    const root = createRoot()
+    const alphaDir = join(root, 'packages', 'alpha')
+
+    writeFileSync(
+      join(root, 'pnpm-workspace.yaml'),
+      'packages:\n  - packages/*\n',
+    )
+    writePackage(root, 'packages', 'alpha')
+    writeDir(root, 'packages', 'alpha', 'shared', 'core')
+    writeDir(root, 'packages', 'alpha', 'skills')
+    writeFileSync(join(alphaDir, 'shared', 'core', 'SKILL.md'), '# alpha\n')
+    symlinkSync(
+      join(alphaDir, 'shared', 'core'),
+      join(alphaDir, 'skills', 'core'),
+      'junction',
+    )
+    symlinkSync(alphaDir, join(alphaDir, 'skills', 'package'), 'junction')
+
+    expect(findPackagesWithSkills(root)).toEqual([alphaDir])
   })
 })

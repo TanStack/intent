@@ -1,5 +1,5 @@
-import { dirname, isAbsolute, relative, resolve } from 'node:path'
-import { toPosixPath } from '../shared/paths.js'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { isWithinOrEqual, toPosixPath } from '../shared/paths.js'
 
 /**
  * A character that does not occur in `text`, taken from the Unicode private
@@ -222,21 +222,17 @@ function rewriteMarkdownDestination({
     context.skillDir,
     pathPart.replaceAll('\\', placeholder),
   )
-  const relativeToPackageRoot = relative(
-    context.resolvedPackageRoot,
-    resolvedDestinationPath,
-  )
-  if (
-    relativeToPackageRoot.startsWith('..') ||
-    isAbsolute(relativeToPackageRoot)
-  ) {
+  if (!isWithinOrEqual(resolvedDestinationPath, context.resolvedPackageRoot)) {
     return destination
   }
 
   const relativeToCwd = relative(context.cwd, resolvedDestinationPath)
+  // Not isWithinOrEqual: cwd itself has an empty relative path, which cannot
+  // be written as a destination, so it takes the absolute form too.
   const rewrittenPath =
     relativeToCwd &&
-    !relativeToCwd.startsWith('..') &&
+    relativeToCwd !== '..' &&
+    !relativeToCwd.startsWith(`..${sep}`) &&
     !isAbsolute(relativeToCwd)
       ? relativeToCwd
       : resolvedDestinationPath

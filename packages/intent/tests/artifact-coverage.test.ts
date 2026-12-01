@@ -1,4 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -155,5 +162,37 @@ coverage:
     expect(artifacts?.warnings).toHaveLength(1)
     expect(artifacts?.warnings[0]?.message).toContain('Invalid YAML')
     expect(artifacts?.skills).toEqual([])
+  })
+
+  it.skipIf(process.getuid?.() === 0)(
+    'labels an unreadable artifact file as a read error, not invalid YAML',
+    () => {
+      writeArtifact('skill_tree.yaml', 'skills: []\n')
+      const file = join(root, '_artifacts', 'skill_tree.yaml')
+      chmodSync(file, 0o000)
+
+      try {
+        const artifacts = readIntentArtifacts(root)
+
+        expect(artifacts?.warnings).toHaveLength(1)
+        expect(artifacts?.warnings[0]?.message).toContain('Could not read')
+        expect(artifacts?.warnings[0]?.message).not.toContain('Invalid YAML')
+      } finally {
+        chmodSync(file, 0o644)
+      }
+    },
+  )
+
+  it('warns about a symlinked artifact file instead of skipping it silently', () => {
+    writeArtifact('real.txt', 'skills: []\n')
+    symlinkSync(
+      join(root, '_artifacts', 'real.txt'),
+      join(root, '_artifacts', 'skill_tree.yaml'),
+    )
+
+    const artifacts = readIntentArtifacts(root)
+
+    expect(artifacts?.warnings).toHaveLength(1)
+    expect(artifacts?.warnings[0]?.message).toContain('symlink')
   })
 })

@@ -1,10 +1,29 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import {
+  applyEdits,
+  format,
+  modify,
+  parse,
+  printParseErrorCode,
+} from 'jsonc-parser'
 import { detectPackageManager } from '../discovery/package-manager.js'
 import { fail } from '../shared/cli-error.js'
 import { formatIntentCommand } from '../shared/command-runner.js'
-import { errorMessage, isRecord } from '../shared/guards.js'
+import { isRecord } from '../shared/guards.js'
 import { toPosixPath } from '../shared/paths.js'
 import { ALL_HOOK_AGENTS, HOOK_AGENT_ADAPTERS } from './adapters.js'
 import {
@@ -12,6 +31,7 @@ import {
   GATE_DENY_REASON,
   INTENT_INVOCATION_PATTERN,
 } from './policy.js'
+import type { FormattingOptions, JSONPath, ParseError } from 'jsonc-parser'
 import type { HookAgent, HookInstallScope } from './types.js'
 
 type HookInstallStatus = 'created' | 'skipped' | 'unchanged' | 'updated'
@@ -32,6 +52,36 @@ export type InstallHooksOptions = {
   scope?: string
 }
 
+type SkippedHookInstall = Extract<HookInstallResult, { status: 'skipped' }>
+
+type FileWrite = {
+  content: string
+  path: string
+  status: HookInstallStatus
+}
+
+type HookInstallPlan = {
+  agent: HookAgent
+  configWrite: FileWrite
+  scope: HookInstallScope
+  scriptWrite: FileWrite
+}
+
+type HookEvent = 'PreToolUse' | 'SessionStart'
+
+type HookGroupUpsert = {
+  event: HookEvent
+  group: Record<string, unknown>
+}
+
+type IntentRemoval =
+  { kind: 'group' } | { hookIndexes: Array<number>; kind: 'hooks' }
+
+type GroupRemoval = {
+  groupIndex: number
+  removal: IntentRemoval
+}
+
 const GATE_STATUS_MESSAGE = 'Checking Intent guidance'
 const CATALOG_STATUS_MESSAGE = 'Loading Intent skill catalog'
 
@@ -45,8 +95,10 @@ export function runInstallHooks({
   const resolvedScope = parseScope(scope)
   const resolvedAgents = parseAgents(agents)
 
-  return resolvedAgents.map((agent) =>
-    installAgentHook({
+  // Every file is read and parsed before the first one is written, so a
+  // config that cannot be updated leaves no half install behind.
+  const plans = resolvedAgents.map((agent) =>
+    planAgentHook({
       agent,
       copilotHome,
       homeDir,
@@ -54,6 +106,15 @@ export function runInstallHooks({
       scope: resolvedScope,
     }),
   )
+
+  return plans.map((plan) =>
+    'scriptWrite' in plan ? writeHookInstall(plan) : plan,
+  )
+}
+
+/** True when the user named agents, so a skipped agent is a failure. */
+export function namesAgentsExplicitly(agents: string | undefined): boolean {
+  return agents !== undefined && !splitAgentNames(agents).includes('all')
 }
 
 export function buildHookRunnerScript(
@@ -63,13 +124,21 @@ export function buildHookRunnerScript(
 ): string {
   const editTools = [...EDIT_TOOLS_BY_AGENT[agent]].sort()
 
-  return `#!/usr/bin/env node
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+  return `import {
+  accessSync,
+  appendFileSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, sep } from 'node:path'
+import { dirname, join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { performance } from 'node:perf_hooks'
 
 const AGENT = ${JSON.stringify(agent)}
 const CATALOG_COMMAND = ${JSON.stringify(catalogCommand)}
@@ -77,28 +146,33 @@ const LOAD_COMMAND = ${JSON.stringify(loadCommand)}
 const EDIT_TOOLS = new Set(${JSON.stringify(editTools)})
 const GATE_DENY_REASON = ${JSON.stringify(GATE_DENY_REASON)}
 const INTENT_INVOCATION_PATTERN = ${INTENT_INVOCATION_PATTERN}
+const STATE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 
+// No process.exit() after this: it would end the process before a catalog
+// larger than the pipe buffer has reached the agent.
 try {
-  await main()
-} catch {
+  main()
+} catch (error) {
+  // Without output the agent goes on, so a failing hook never blocks it.
+  console.error(\`[intent-\${AGENT}-gate] Intent hook error; nothing was blocked: \${error}\`)
 }
 
-process.exit(0)
-
-async function main() {
+function main() {
   const event = readEventFromStdin()
+  const stateFile = stateFileForEvent(event)
 
   if (isSessionStartEvent(event)) {
-    const stateFile = stateFileForEvent(event)
-    const additionalContext = await createSessionCatalogContext(rootForEvent(event))
-    appendObservation(stateFile, { action: 'list', raw: CATALOG_COMMAND })
+    const additionalContext = createSessionCatalogContext(rootForEvent(event))
     if (additionalContext) {
       process.stdout.write(JSON.stringify(sessionStartOutput(additionalContext)))
     }
+    // The state steps throw when the state directory cannot be used, so they
+    // run after the catalog is written.
+    appendObservation(stateFile, { action: 'list', raw: CATALOG_COMMAND })
+    removeExpiredStateFiles(dirname(stateFile))
     return
   }
 
-  const stateFile = stateFileForEvent(event)
   const observation = observationFromEvent(event)
 
   if (observation) {
@@ -106,15 +180,21 @@ async function main() {
   }
 
   const toolName = event?.tool_name ?? event?.toolName
-  if (typeof toolName === 'string' && EDIT_TOOLS.has(toolName) && !hasIntentCheck(stateFile)) {
-    process.stdout.write(JSON.stringify(denyOutput()))
-  }
+  if (typeof toolName !== 'string' || !EDIT_TOOLS.has(toolName)) return
+  if (hasIntentCheck(stateFile)) return
+
+  // Deny only when a check could have been recorded. With state that cannot
+  // be written a denial would hold for the whole session, so this throws.
+  assertStateDirWritable(dirname(stateFile))
+  process.stdout.write(JSON.stringify(denyOutput()))
 }
 
 function readEventFromStdin() {
   try {
     return JSON.parse(readFileSync(0, 'utf8'))
-  } catch {
+  } catch (error) {
+    // An event that cannot be read names no tool, so the action goes on.
+    console.error(\`[intent-\${AGENT}-gate] Could not read the hook event; nothing was blocked: \${error}\`)
     return {}
   }
 }
@@ -127,77 +207,30 @@ function rootForEvent(event) {
   return typeof event?.cwd === 'string' && event.cwd ? event.cwd : process.cwd()
 }
 
-async function createSessionCatalogContext(root) {
+function createSessionCatalogContext(root) {
   try {
-    const start = performance.now()
-    const localCli = resolveLocalIntentCli(root)
-    const result = readIntentList(root, localCli)
-    const durationMs = performance.now() - start
-    console.error(
-      \`[intent-\${AGENT}-session-catalog] listIntentSkills found \${result.skills.length} skills from \${result.packages.length} packages in \${formatDuration(durationMs)} (packageJsonReadCount=\${result.debug?.scan.packageJsonReadCount ?? 'unknown'})\`,
-    )
-    return formatSessionCatalog(result, loadCommandForLocalCli(root, localCli))
-  } catch {
+    const result = readIntentList(root)
+    return formatSessionCatalog(result, LOAD_COMMAND)
+  } catch (error) {
+    console.error(\`[intent-\${AGENT}-gate] No Intent skill catalog for this session: \${error}\`)
     return ''
   }
 }
 
-// The package-manager runner in CATALOG_COMMAND (npx, pnpm dlx, ...) resolves
-// @tanstack/intent@latest against the registry on every run, which costs one
-// to four seconds per session start. When the project has the package
-// installed, run its CLI directly with this Node binary instead. Returns the
-// CLI path and the node_modules directory it was found in, or null.
-function resolveLocalIntentCli(root) {
-  let dir = root
-  let prev
-  while (dir !== prev) {
-    const nodeModulesDir = join(dir, 'node_modules')
-    const packageJsonPath = join(nodeModulesDir, '@tanstack', 'intent', 'package.json')
-    if (existsSync(packageJsonPath)) {
-      try {
-        const bin = JSON.parse(readFileSync(packageJsonPath, 'utf8')).bin
-        const relativeBin = typeof bin === 'string' ? bin : bin && bin.intent
-        if (typeof relativeBin === 'string') {
-          const cli = join(dirname(packageJsonPath), relativeBin)
-          if (existsSync(cli)) return { cli, nodeModulesDir }
-        }
-      } catch {
-      }
-      return null
-    }
-    prev = dir
-    dir = dirname(dir)
-  }
-  return null
-}
-
-// The load command shown to the agent. When the catalog came from a local
-// install that also has a bin shim, suggest that shim (same installation, no
-// registry lookup); otherwise suggest the package-manager runner.
-function loadCommandForLocalCli(root, localCli) {
-  if (!localCli) return LOAD_COMMAND
-  const bin = join(localCli.nodeModulesDir, '.bin', 'intent')
-  if (!existsSync(bin)) return LOAD_COMMAND
-  return relative(root, bin).split(sep).join('/') + ' load <package>#<skill>'
-}
-
-function readIntentList(root, localCli) {
-  const options = {
+// The catalog command always comes from the installer: a CLI found in the
+// project's node_modules would be project-chosen code run in every directory
+// under --scope user, and it saves under 300 ms of runner start time.
+function readIntentList(root) {
+  const output = execFileSync(CATALOG_COMMAND, {
     cwd: root,
     encoding: 'utf8',
     env: { ...process.env, INTENT_AUDIENCE: 'agent' },
     maxBuffer: 1024 * 1024,
+    shell: true,
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 9000,
-  }
-  const output = localCli
-    ? execFileSync(process.execPath, [localCli.cli, 'list', '--json', '--no-notices'], options)
-    : execFileSync(CATALOG_COMMAND, { ...options, shell: true })
+  })
   return JSON.parse(output)
-}
-
-function formatDuration(durationMs) {
-  return \`\${durationMs.toFixed(1)}ms\`
 }
 
 function formatSessionCatalog(result, loadCommand) {
@@ -260,18 +293,22 @@ function sessionStartOutput(additionalContext) {
 }
 
 function stateFileForEvent(event) {
-  const sessionId = typeof event?.session_id === 'string' ? event.session_id : 'unknown'
-  const cwd = typeof event?.cwd === 'string' ? event.cwd : process.cwd()
-  const key = createHash('sha256').update(AGENT + '\\0' + cwd + '\\0' + sessionId).digest('hex')
-  return join(tmpdir(), 'tanstack-intent-hooks', key + '.jsonl')
+  const sessionId = event?.session_id ?? event?.sessionId
+  // A session keeps its record when it changes directory. The directory only
+  // separates the sessions of an agent that sends no session id.
+  const sessionScope = typeof sessionId === 'string' && sessionId ? sessionId : rootForEvent(event)
+  const key = createHash('sha256').update(AGENT + '\\0' + sessionScope).digest('hex')
+  // tmpdir() is /tmp for every user on Linux, and a directory that another
+  // user created there cannot be written.
+  const userId = process.getuid?.() ?? 'user'
+  return join(tmpdir(), 'tanstack-intent-hooks-' + userId, key + '.jsonl')
 }
 
 function parseIntentInvocation(command) {
   if (typeof command !== 'string') return undefined
   const match = command.match(INTENT_INVOCATION_PATTERN)
-  if (!match?.[1] || !match[2]) return undefined
+  if (!match) return undefined
   const action = match[2].toLowerCase()
-  if (action !== 'list' && action !== 'load') return undefined
   const skillUse = action === 'load' ? match[3] : undefined
   if (action === 'load' && !skillUse) return undefined
   return action === 'load' ? { action, skillUse } : { action }
@@ -284,7 +321,7 @@ function observationFromEvent(event) {
   if (toolName !== 'Bash') return undefined
   const command = typeof toolInput === 'string' ? safeCommandFromString(toolInput) : commandFromObject(toolInput)
   const parsed = parseIntentInvocation(command)
-  if (!parsed || typeof command !== 'string') return undefined
+  if (!parsed) return undefined
   return { action: parsed.action, skillUse: parsed.skillUse, raw: command }
 }
 
@@ -292,6 +329,7 @@ function commandFromObject(value) {
   return value && typeof value === 'object' ? value.command : undefined
 }
 
+// Copilot sends toolArgs as a JSON string; any other string is the command.
 function safeCommandFromString(value) {
   try {
     const command = commandFromObject(JSON.parse(value))
@@ -302,30 +340,46 @@ function safeCommandFromString(value) {
 }
 
 function appendObservation(stateFile, observation) {
-  try {
-    mkdirSync(dirname(stateFile), { recursive: true })
-    appendFileSync(stateFile, JSON.stringify({ ts: new Date().toISOString(), ...observation }) + '\\n')
-  } catch {
+  ensureStateDir(dirname(stateFile))
+  const record = { ts: new Date().toISOString(), ...observation }
+  appendFileSync(stateFile, JSON.stringify(record) + '\\n')
+}
+
+function ensureStateDir(stateDir) {
+  // The records hold the commands the agent ran: only this user may read them.
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+}
+
+function assertStateDirWritable(stateDir) {
+  ensureStateDir(stateDir)
+  accessSync(stateDir, constants.W_OK)
+}
+
+function removeExpiredStateFiles(stateDir) {
+  const expiredBeforeMs = Date.now() - STATE_MAX_AGE_MS
+  for (const name of readdirSync(stateDir)) {
+    if (!name.endsWith('.jsonl')) continue
+    const stateFile = join(stateDir, name)
+    // Another session start can delete the same file between the two calls.
+    const modifiedMs = statSync(stateFile, { throwIfNoEntry: false })?.mtimeMs
+    if (modifiedMs === undefined || modifiedMs >= expiredBeforeMs) continue
+    rmSync(stateFile, { force: true })
   }
 }
 
 function hasIntentCheck(stateFile) {
   if (!existsSync(stateFile)) return false
-  try {
-    return readFileSync(stateFile, 'utf8')
-      .split('\\n')
-      .filter(Boolean)
-      .some((line) => {
-        try {
-          const action = JSON.parse(line).action
-          return action === 'list' || action === 'load'
-        } catch {
-          return false
-        }
-      })
-  } catch {
-    return false
-  }
+  return readFileSync(stateFile, 'utf8')
+    .split('\\n')
+    .filter(Boolean)
+    .some((line) => {
+      try {
+        const action = JSON.parse(line).action
+        return action === 'list' || action === 'load'
+      } catch {
+        return false
+      }
+    })
 }
 
 function denyOutput() {
@@ -360,19 +414,21 @@ export function formatHookInstallResult(result: HookInstallResult): string {
   }
 }
 
-function installAgentHook({
-  agent,
-  copilotHome,
-  homeDir,
-  root,
-  scope,
-}: {
+type PlanAgentHookInput = {
   agent: HookAgent
   copilotHome?: string
   homeDir: string
   root: string
   scope: HookInstallScope
-}): HookInstallResult {
+}
+
+function planAgentHook({
+  agent,
+  copilotHome,
+  homeDir,
+  root,
+  scope,
+}: PlanAgentHookInput): HookInstallPlan | SkippedHookInstall {
   const adapter = HOOK_AGENT_ADAPTERS[agent]
 
   if (!adapter.supportedScopes.has(scope)) {
@@ -386,11 +442,14 @@ function installAgentHook({
   }
 
   const { configPath, scriptPath } = adapter.paths(scope, {
-    copilotHome: copilotHome ?? process.env.COPILOT_HOME,
+    copilotHome: copilotHome || process.env.COPILOT_HOME,
     homeDir,
     root,
   })
-  const packageManager = detectPackageManager(root)
+  // One user-scope script serves every project, so no project's package
+  // manager applies to it.
+  const packageManager =
+    scope === 'user' ? 'unknown' : detectPackageManager(root)
   const catalogCommand = formatIntentCommand(
     packageManager,
     'list --json --no-notices',
@@ -399,49 +458,79 @@ function installAgentHook({
     packageManager,
     'load <package>#<skill>',
   )
-  const scriptStatus = writeIfChanged(
+  const scriptWrite = planFileWrite(
     scriptPath,
     buildHookRunnerScript(agent, catalogCommand, loadCommand),
   )
-  const relativeScriptPath = relative(root, scriptPath)
   const projectScript =
-    scope === 'project' ? toPosixPath(relativeScriptPath) : null
-  const configStatus = updateJsonConfig(configPath, (config) =>
-    upsertAdapterHooks({
-      config,
-      configKind: adapter.configKind,
-      projectScript,
-      scriptPath,
-    }),
-  )
+    scope === 'project' ? toPosixPath(relative(root, scriptPath)) : null
+  const repositoryScript =
+    scope === 'project'
+      ? toPosixPath(relative(findRepositoryRoot(root) ?? root, scriptPath))
+      : null
+  const upserts = hookGroupUpserts({
+    configKind: adapter.configKind,
+    projectScript,
+    repositoryScript,
+    scriptPath,
+  })
+  const configWrite = planConfigWrite(configPath, upserts)
 
+  return { agent, configWrite, scope, scriptWrite }
+}
+
+function writeHookInstall({
+  agent,
+  configWrite,
+  scope,
+  scriptWrite,
+}: HookInstallPlan): HookInstallResult {
+  for (const write of [scriptWrite, configWrite]) {
+    if (write.status !== 'unchanged') writeFileAtomic(write.path, write.content)
+  }
+
+  const statuses = [scriptWrite.status, configWrite.status]
   return {
     agent,
-    configPath,
+    configPath: configWrite.path,
     scope,
-    status:
-      scriptStatus === 'created' || configStatus === 'created'
-        ? 'created'
-        : scriptStatus === 'updated' || configStatus === 'updated'
-          ? 'updated'
-          : 'unchanged',
+    status: statuses.includes('created')
+      ? 'created'
+      : statuses.includes('updated')
+        ? 'updated'
+        : 'unchanged',
   }
 }
 
-function upsertAdapterHooks({
-  config,
-  configKind,
-  projectScript,
-  scriptPath,
-}: {
-  config: Record<string, unknown>
+// Codex runs the command in the session directory, which can be any
+// directory of the repository, so the command starts at the repository top
+// level; the script stays beside the config that names it.
+function findRepositoryRoot(start: string): string | undefined {
+  let dir = start
+  while (!existsSync(join(dir, '.git'))) {
+    const parent = dirname(dir)
+    if (parent === dir) return undefined
+    dir = parent
+  }
+  return dir
+}
+
+type HookGroupUpsertInput = {
   configKind: (typeof HOOK_AGENT_ADAPTERS)[HookAgent]['configKind']
   projectScript: string | null
+  repositoryScript: string | null
   scriptPath: string
-}): Record<string, unknown> {
+}
+
+function hookGroupUpserts({
+  configKind,
+  projectScript,
+  repositoryScript,
+  scriptPath,
+}: HookGroupUpsertInput): Array<HookGroupUpsert> {
   switch (configKind) {
     case 'claude-settings':
-      return upsertGateHooks(config, 'claude', {
+      return gateGroupUpserts('claude', {
         type: 'command',
         command: 'node',
         args: [
@@ -452,67 +541,58 @@ function upsertAdapterHooks({
         timeout: 10,
       })
     case 'codex-hooks':
-      return upsertGateHooks(config, 'codex', {
+      return gateGroupUpserts('codex', {
         type: 'command',
-        command: projectScript
-          ? `node "$(git rev-parse --show-toplevel)/${projectScript}"`
+        command: repositoryScript
+          ? `node "$(git rev-parse --show-toplevel)/${repositoryScript}"`
           : `node ${quoteShell(scriptPath)}`,
         timeout: 10,
       })
-    case 'copilot-hooks':
-      return upsertCopilotHooks(config, scriptPath)
+    case 'copilot-hooks': {
+      const command = `node ${quoteShell(scriptPath)}`
+      return [
+        { event: 'SessionStart', group: { command } },
+        { event: 'PreToolUse', group: { command } },
+      ]
+    }
   }
 }
 
-function upsertGateHooks(
-  config: Record<string, unknown>,
+function gateGroupUpserts(
   agent: HookAgent,
   entry: Record<string, unknown>,
-): Record<string, unknown> {
-  const hooks = objectValue(config.hooks)
-  hooks.SessionStart = upsertHookGroup(arrayValue(hooks.SessionStart), {
-    matcher: 'startup|resume|clear|compact',
-    hooks: [{ ...entry, statusMessage: CATALOG_STATUS_MESSAGE }],
-  })
-  hooks.PreToolUse = upsertHookGroup(arrayValue(hooks.PreToolUse), {
-    matcher: ['Bash', ...EDIT_TOOLS_BY_AGENT[agent]].join('|'),
-    hooks: [{ ...entry, statusMessage: GATE_STATUS_MESSAGE }],
-  })
-  return { ...config, hooks }
+): Array<HookGroupUpsert> {
+  return [
+    {
+      event: 'SessionStart',
+      group: {
+        matcher: 'startup|resume|clear|compact',
+        hooks: [{ ...entry, statusMessage: CATALOG_STATUS_MESSAGE }],
+      },
+    },
+    {
+      event: 'PreToolUse',
+      group: {
+        matcher: ['Bash', ...EDIT_TOOLS_BY_AGENT[agent]].join('|'),
+        hooks: [{ ...entry, statusMessage: GATE_STATUS_MESSAGE }],
+      },
+    },
+  ]
 }
 
-function upsertCopilotHooks(
-  config: Record<string, unknown>,
-  scriptPath: string,
-): Record<string, unknown> {
-  const hooks = objectValue(config.hooks)
-  hooks.SessionStart = upsertHookGroup(arrayValue(hooks.SessionStart), {
-    command: `node ${quoteShell(scriptPath)}`,
-  })
-  hooks.PreToolUse = upsertHookGroup(arrayValue(hooks.PreToolUse), {
-    command: `node ${quoteShell(scriptPath)}`,
-  })
-  return { ...config, hooks }
-}
+function intentRemoval(group: unknown): IntentRemoval | undefined {
+  if (!isRecord(group)) return undefined
 
-function upsertHookGroup(
-  groups: Array<unknown>,
-  nextGroup: Record<string, unknown>,
-): Array<unknown> {
-  return [...groups.flatMap(withoutIntentHooks), nextGroup]
-}
+  const hooks = Array.isArray(group.hooks) ? group.hooks : []
+  if (hooks.length === 0)
+    return isIntentHook(group) ? { kind: 'group' } : undefined
 
-function withoutIntentHooks(value: unknown): Array<unknown> {
-  if (!isRecord(value)) return [value]
-
-  const hooks = arrayValue(value.hooks)
-  if (hooks.length === 0) return isIntentHook(value) ? [] : [value]
-
-  const nextHooks = hooks.filter((hook) => !isIntentHook(hook))
-  if (nextHooks.length === hooks.length) return [value]
-  if (nextHooks.length === 0) return []
-
-  return [{ ...value, hooks: nextHooks }]
+  const hookIndexes = hooks.flatMap((hook, index) =>
+    isIntentHook(hook) ? [index] : [],
+  )
+  if (hookIndexes.length === 0) return undefined
+  if (hookIndexes.length === hooks.length) return { kind: 'group' }
+  return { hookIndexes, kind: 'hooks' }
 }
 
 function isIntentHook(value: unknown): boolean {
@@ -526,60 +606,194 @@ function isIntentHook(value: unknown): boolean {
 }
 
 function isIntentGateScriptReference(value: string): boolean {
-  return /(?:^|[\s"'/])(?:old-)?intent-(claude|codex|copilot)-gate\.mjs(?:$|[?#\s"'])/i.test(
+  return /(?:^|[\s"'/\\])intent-(claude|codex|copilot)-gate\.mjs(?:$|[?#\s"'])/i.test(
     value,
   )
 }
 
-function updateJsonConfig(
+function planConfigWrite(
   filePath: string,
-  update: (config: Record<string, unknown>) => Record<string, unknown>,
-): HookInstallStatus {
+  upserts: Array<HookGroupUpsert>,
+): FileWrite {
   const existed = existsSync(filePath)
   const current = existed ? readFileSync(filePath, 'utf8') : ''
-  const parsed = current.trim() ? parseJsonObject(filePath, current) : {}
-  const next = `${JSON.stringify(update(parsed), null, 2)}\n`
+  const isBlank = !current.trim()
+  let next = isBlank ? '{}\n' : current
 
-  if (current === next) {
-    return 'unchanged'
+  for (const { event, group } of upserts) {
+    next = upsertGroupInText(filePath, next, event, group)
   }
 
-  mkdirSync(dirname(filePath), { recursive: true })
-  writeFileSync(filePath, next)
-  return existed ? 'updated' : 'created'
+  if (isBlank) {
+    const formatting = { eol: '\n', insertSpaces: true, tabSize: 2 }
+    next = applyEdits(next, format(next, undefined, formatting))
+    next = next.endsWith('\n') ? next : `${next}\n`
+  }
+
+  const status =
+    next === current ? 'unchanged' : existed ? 'updated' : 'created'
+  return { content: next, path: filePath, status }
 }
 
-function writeIfChanged(filePath: string, content: string): HookInstallStatus {
+// Edits the text, never the parsed value, so every byte the edit does not
+// need stays as the user wrote it.
+function upsertGroupInText(
+  filePath: string,
+  text: string,
+  event: HookEvent,
+  nextGroup: Record<string, unknown>,
+): string {
+  const config = parseJsonObject(filePath, text)
+  const groups = readEventGroups(filePath, config, event)
+  const formatting = formattingOptions(text)
+
+  if (!groups) return editJson(text, ['hooks', event], [nextGroup], formatting)
+
+  const removals = groups.flatMap((group, groupIndex): Array<GroupRemoval> => {
+    const removal = intentRemoval(group)
+    return removal ? [{ groupIndex, removal }] : []
+  })
+  const [only] = removals
+  const lastIndex = groups.length - 1
+  if (
+    removals.length === 1 &&
+    only?.removal.kind === 'group' &&
+    only.groupIndex === lastIndex &&
+    isDeepStrictEqual(groups[lastIndex], nextGroup)
+  ) {
+    return text
+  }
+
+  let next = text
+  let remaining = groups.length
+  for (const { groupIndex, removal } of [...removals].reverse()) {
+    if (removal.kind === 'group') {
+      next = editJson(next, ['hooks', event, groupIndex], undefined, formatting)
+      remaining -= 1
+      continue
+    }
+    for (const hookIndex of [...removal.hookIndexes].reverse()) {
+      const path = ['hooks', event, groupIndex, 'hooks', hookIndex]
+      next = editJson(next, path, undefined, formatting)
+    }
+  }
+  return editJson(
+    next,
+    ['hooks', event, remaining],
+    nextGroup,
+    formatting,
+    true,
+  )
+}
+
+function readEventGroups(
+  filePath: string,
+  config: Record<string, unknown>,
+  event: HookEvent,
+): Array<unknown> | undefined {
+  if (config.hooks === undefined) return undefined
+  if (!isRecord(config.hooks)) {
+    fail(
+      `Cannot update ${formatPath(filePath)}: "hooks" must be an object. Fix it, then run the command again.`,
+    )
+  }
+
+  const groups = config.hooks[event]
+  if (groups === undefined) return undefined
+  if (!Array.isArray(groups)) {
+    fail(
+      `Cannot update ${formatPath(filePath)}: "hooks.${event}" must be an array. Fix it, then run the command again.`,
+    )
+  }
+  return groups
+}
+
+// jsonc-parser reformats the whole line that holds an edit when it is given
+// formatting options, which rewrites untouched siblings on that line. Only
+// the written text is formatted here.
+function editJson(
+  text: string,
+  path: JSONPath,
+  value: unknown,
+  formatting: FormattingOptions,
+  isArrayInsertion = false,
+): string {
+  const edits = modify(text, path, value, { isArrayInsertion })
+  const edited = applyEdits(text, edits)
+  const [edit] = edits
+  if (value === undefined || edits.length !== 1 || !edit) return edited
+
+  const writtenRange = { offset: edit.offset, length: edit.content.length }
+  const formatEdits = format(edited, writtenRange, formatting)
+  return applyEdits(edited, formatEdits)
+}
+
+function formattingOptions(content: string): FormattingOptions {
+  const indentation = content.match(/(?:^|\r?\n)([ \t]+)"/)?.[1] ?? '  '
+  return {
+    eol: content.includes('\r\n') ? '\r\n' : '\n',
+    insertSpaces: !indentation.includes('\t'),
+    tabSize: indentation.includes('\t') ? 1 : indentation.length,
+  }
+}
+
+function planFileWrite(filePath: string, content: string): FileWrite {
   const existed = existsSync(filePath)
   if (existed && readFileSync(filePath, 'utf8') === content) {
-    return 'unchanged'
+    return { content, path: filePath, status: 'unchanged' }
   }
-
-  mkdirSync(dirname(filePath), { recursive: true })
-  writeFileSync(filePath, content)
-  return existed ? 'updated' : 'created'
+  return { content, path: filePath, status: existed ? 'updated' : 'created' }
 }
 
-function parseAgents(value: string | undefined): Array<HookAgent> {
-  if (!value || value === 'all') {
-    return ALL_HOOK_AGENTS
-  }
+// The file is replaced in one step, so an interrupted write never leaves half
+// a settings file. A symbolic link is written through, and the mode stays.
+function writeFileAtomic(filePath: string, content: string): void {
+  const existed = existsSync(filePath)
+  const targetPath = existed ? realpathSync(filePath) : filePath
+  const targetDir = dirname(targetPath)
+  mkdirSync(targetDir, { recursive: true })
+  const temporaryName = `.${basename(targetPath)}.${process.pid}.${randomUUID()}.tmp`
+  const temporaryPath = join(targetDir, temporaryName)
 
-  const agents = value
+  try {
+    writeFileSync(temporaryPath, content, { flag: 'wx' })
+    if (existed) chmodSync(temporaryPath, statSync(targetPath).mode & 0o777)
+    renameSync(temporaryPath, targetPath)
+  } finally {
+    rmSync(temporaryPath, { force: true })
+  }
+}
+
+function splitAgentNames(value: string): Array<string> {
+  return value
     .split(',')
     .map((agent) => agent.trim())
     .filter(Boolean)
-  const invalid = agents.filter(
-    (agent) => !ALL_HOOK_AGENTS.includes(agent as HookAgent),
-  )
+}
 
+function parseAgents(value: string | undefined): Array<HookAgent> {
+  if (value === undefined) {
+    return ALL_HOOK_AGENTS
+  }
+
+  const names = splitAgentNames(value)
+  if (names.length === 0) {
+    fail(
+      `No hook agents in --agents "${value}". Expected ${ALL_HOOK_AGENTS.join(', ')}, or all.`,
+    )
+  }
+
+  const invalid = names.filter(
+    (name) => name !== 'all' && !ALL_HOOK_AGENTS.includes(name as HookAgent),
+  )
   if (invalid.length > 0) {
     fail(
       `Unknown hook agent: ${invalid.join(', ')}. Expected ${ALL_HOOK_AGENTS.join(', ')}, or all.`,
     )
   }
 
-  return [...new Set(agents as Array<HookAgent>)]
+  if (names.includes('all')) return ALL_HOOK_AGENTS
+  return [...new Set(names as Array<HookAgent>)]
 }
 
 function parseScope(value: string | undefined): HookInstallScope {
@@ -592,22 +806,22 @@ function parseJsonObject(
   filePath: string,
   content: string,
 ): Record<string, unknown> {
-  try {
-    const parsed: unknown = JSON.parse(content)
-    if (isRecord(parsed)) return parsed
-  } catch (err) {
-    fail(`Failed to parse ${formatPath(filePath)}: ${errorMessage(err)}`)
+  const errors: Array<ParseError> = []
+  const parsed: unknown = parse(content, errors, {
+    allowTrailingComma: true,
+    disallowComments: false,
+  })
+
+  const [firstError] = errors
+  if (firstError) {
+    fail(
+      `Failed to parse ${formatPath(filePath)}: invalid JSON (${printParseErrorCode(firstError.error)} at offset ${firstError.offset}).`,
+    )
   }
-
-  fail(`Failed to parse ${formatPath(filePath)}: expected a JSON object.`)
-}
-
-function objectValue(value: unknown): Record<string, unknown> {
-  return isRecord(value) ? { ...value } : {}
-}
-
-function arrayValue(value: unknown): Array<unknown> {
-  return Array.isArray(value) ? value : []
+  if (!isRecord(parsed)) {
+    fail(`Failed to parse ${formatPath(filePath)}: expected a JSON object.`)
+  }
+  return parsed
 }
 
 function quoteShell(value: string): string {

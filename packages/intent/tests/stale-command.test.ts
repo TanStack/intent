@@ -302,4 +302,13 @@ describe('getCheckSkillsWorkflowAdvisories', () => {
 
     expect(getCheckSkillsWorkflowAdvisories(root)).toEqual([])
   })
+
+  it('reports a workflow that exists but cannot be read instead of treating it as absent', () => {
+    const root = mkdtempSync(join(tmpdir(), 'intent-workflow-advisory-'))
+    tempDirs.push(root)
+    const workflowPath = join(root, '.github', 'workflows', 'check-skills.yml')
+    mkdirSync(workflowPath, { recursive: true })
+
+    expect(() => getCheckSkillsWorkflowAdvisories(root)).toThrow(workflowPath)
+  })
 })

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { projectPath, recordNames } from '../maintainer/project.js'
-import { createReview, git, recordReview } from './review.js'
+import { recordNames } from '../maintainer/project.js'
+import { createReview, git, recordReview, safePath } from './review.js'
 import type { ReviewReport } from './review.js'
 
 type ReviewItem = ReviewReport['items'][number]
@@ -21,15 +21,25 @@ export interface ReviewPrompts {
   confirm: (report: ReviewReport) => Promise<boolean>
 }
 
+// Content with a NUL byte, or past this size, is not terminal text.
+const maxPrintedBytes = 256 * 1024
+
+function printableContent(absolute: string): string {
+  const content = readFileSync(absolute)
+  if (content.length > maxPrintedBytes || content.includes(0))
+    return `(binary, ${content.length} bytes)`
+  return content.toString('utf8')
+}
+
 function inspectItem(
   report: ReviewReport,
   item: ReviewItem,
   view: 'guidance' | 'changes',
 ): string {
   const read = (path: string) => {
-    const absolute = projectPath(report.root, path)
+    const absolute = safePath(report.root, path)
     return `\n${JSON.stringify(path)}\n${
-      existsSync(absolute) ? readFileSync(absolute, 'utf8') : '(deleted)'
+      existsSync(absolute) ? printableContent(absolute) : '(deleted)'
     }`
   }
   if (view === 'guidance') {
@@ -47,7 +57,7 @@ function inspectItem(
   }
   if (!item.changedFiles.length)
     return 'No files changed from the comparison base. This item has no current review outcome.'
-  for (const path of item.changedFiles) projectPath(report.root, path)
+  for (const path of item.changedFiles) safePath(report.root, path)
   const diff = git(report.root, [
     '--literal-pathspecs',
     'diff',

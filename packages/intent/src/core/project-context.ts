@@ -42,10 +42,8 @@ export function resolveProjectContext({
     ? resolve(resolvedCwd, targetPath)
     : resolvedCwd
   const packageRoot = findOwningPackageRoot(resolvedTargetPath, fsCache)
-  const workspaceRoot = findWorkspaceRoot(
-    packageRoot ?? resolvedTargetPath,
-    fsCache,
-  )
+  const workspaceSearchStart = packageRoot ?? toSearchDir(resolvedTargetPath)
+  const workspaceRoot = findWorkspaceRoot(workspaceSearchStart, fsCache)
   const workspacePatterns = workspaceRoot
     ? (readWorkspacePatterns(workspaceRoot, fsCache) ?? [])
     : []

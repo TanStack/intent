@@ -39,14 +39,23 @@ export function runReviewCommand(
       throw new Error(
         '--github-review cannot be combined with --json, --record or --check.',
       )
+    if (options.packageLabel !== undefined && !options.githubReview)
+      throw new Error('--package-label requires --github-review.')
     if (options.record) {
       if (options.base || options.json || options.check)
         throw new Error(
           '--record cannot be combined with --base, --json or --check.',
         )
-      const input: unknown = JSON.parse(
-        readFileSync(resolve(options.record), 'utf8'),
-      )
+      const recordPath = resolve(options.record)
+      const recordText = readFileSync(recordPath, 'utf8')
+      let input: unknown
+      try {
+        input = JSON.parse(recordText)
+      } catch (error) {
+        throw new Error(
+          `${options.record} is not valid JSON: ${errorMessage(error)}`,
+        )
+      }
       const items: Array<unknown> | null =
         isRecord(input) && Array.isArray(input.items) ? input.items : null
       if (items) {

@@ -1,6 +1,13 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve } from 'node:path'
-import { parseDocument, parse as parseYaml } from 'yaml'
+import {
+  basename,
+  dirname,
+  join,
+  parse as parsePath,
+  relative,
+  resolve,
+} from 'node:path'
+import { isMap, parseDocument, parse as parseYaml } from 'yaml'
 import { fail } from '../shared/cli-error.js'
 import { errorMessage, isRecord } from '../shared/guards.js'
 import { readScalarField } from '../shared/frontmatter.js'
@@ -47,6 +54,13 @@ export interface ValidateCommandOptions {
   setVersion?: string
 }
 
+type ValidationOutcome = 'passed' | 'skipped'
+
+interface ValidationSummary {
+  outcome: ValidationOutcome | 'failed'
+  message?: string
+}
+
 // The Agent Skills spec allows exactly these six top-level frontmatter keys.
 const specTopLevelKeys = new Set([
   'name',
@@ -68,6 +82,10 @@ function isScalarValue(value: unknown): boolean {
   )
 }
 
+function countSkillFiles(count: number): string {
+  return `${count} skill ${count === 1 ? 'file' : 'files'}`
+}
+
 function buildValidationFailure(
   errors: Array<ValidationIssue>,
   warnings: Array<string>,
@@ -79,7 +97,7 @@ function buildValidationFailure(
   }
 
   if (warnings.length > 0) {
-    lines.push('', '⚠ Packaging warnings:')
+    lines.push('', '⚠ Warnings:')
     for (const warning of warnings) {
       lines.push(`  ${warning}`)
     }
@@ -88,13 +106,17 @@ function buildValidationFailure(
   return lines.join('\n')
 }
 
-// Positive `files` entries as directory prefixes: `skills`, `skills/`, and
-// `skills/**` all publish the whole directory.
+// Positive `files` entries as directory prefixes: `skills`, `./skills`,
+// `skills/`, `skills/*`, `skills/**`, and `skills/**/*` all publish the whole
+// directory.
 function filesPrefixes(files: ReadonlyArray<string>): Array<string> {
   const prefixes: Array<string> = []
   for (const entry of files) {
     if (entry.startsWith('!')) continue
-    prefixes.push(entry.replace(/\/(?:\*\*|\*)?$/, ''))
+    const directory = entry
+      .replace(/^\.\//, '')
+      .replace(/\/(?:\*\*\/\*|\*\*|\*)?$/, '')
+    prefixes.push(directory)
   }
   return prefixes
 }
@@ -113,18 +135,24 @@ function collectPackagingWarnings(
 ): Array<string> {
   if (!context.packageRoot || !context.targetPackageJsonPath) return []
 
+  // Every warning names its package.json: a workspace run reports several
+  // packages, and the same text for two of them cannot be told apart.
+  const manifestPath = relative(context.cwd, context.targetPackageJsonPath)
   const pkgResult = fsCache.readPackageJsonResult(context.packageRoot)
   if (!pkgResult.packageJson) {
     if (pkgResult.error) {
       const code = (pkgResult.error as NodeJS.ErrnoException).code
       if (code === 'ENOENT') return []
-      return [`Could not parse package.json: ${errorMessage(pkgResult.error)}`]
+      return [
+        `${manifestPath}: Could not parse package.json: ${errorMessage(pkgResult.error)}`,
+      ]
     }
     return []
   }
 
   const pkgJson = pkgResult.packageJson
-  let devDeps = pkgJson.devDependencies as Record<string, string> | undefined
+  const ownDevDeps = pkgJson.devDependencies
+  let devDeps = isRecord(ownDevDeps) ? ownDevDeps : undefined
   if (
     !devDeps?.['@tanstack/intent'] &&
     context.workspaceRoot &&
@@ -134,18 +162,23 @@ function collectPackagingWarnings(
     if (!wsResult.packageJson && wsResult.error) {
       const code = (wsResult.error as NodeJS.ErrnoException).code
       if (code !== 'ENOENT') {
-        return [`Could not parse package.json: ${errorMessage(wsResult.error)}`]
+        const rootManifestPath = join(context.workspaceRoot, 'package.json')
+        return [
+          `${relative(context.cwd, rootManifestPath)}: Could not parse package.json: ${errorMessage(wsResult.error)}`,
+        ]
       }
     }
     if (wsResult.packageJson) {
-      devDeps = wsResult.packageJson.devDependencies as
-        Record<string, string> | undefined
+      const rootDevDeps = wsResult.packageJson.devDependencies
+      devDeps = isRecord(rootDevDeps) ? rootDevDeps : undefined
     }
   }
 
   const warnings: Array<string> = []
 
-  if (!devDeps?.['@tanstack/intent']) {
+  if (ownDevDeps !== undefined && !isRecord(ownDevDeps)) {
+    warnings.push('"devDependencies" must be an object')
+  } else if (!devDeps?.['@tanstack/intent']) {
     warnings.push('@tanstack/intent is not in devDependencies')
   }
 
@@ -154,10 +187,18 @@ function collectPackagingWarnings(
     warnings.push('Missing "tanstack-intent" in keywords array')
   }
 
-  const files = pkgJson.files as Array<string> | undefined
+  const files = pkgJson.files
   if (Array.isArray(files)) {
     const packageRoot = context.packageRoot
-    const prefixes = filesPrefixes(files)
+    const entries: Array<string> = []
+    for (const entry of files) {
+      if (typeof entry === 'string') {
+        entries.push(entry)
+        continue
+      }
+      warnings.push(`"files" entry ${JSON.stringify(entry)} is not a string`)
+    }
+    const prefixes = filesPrefixes(entries)
     const skillsRoot = relative(packageRoot, skillsDir).replaceAll('\\', '/')
     // Either the whole skills directory or each skill directory (as written
     // by `intent maintainer sync`) publishes the guidance.
@@ -179,7 +220,7 @@ function collectPackagingWarnings(
     if (
       !context.isMonorepo &&
       covered(prefixes, 'skills/_artifacts') &&
-      !files.includes('!skills/_artifacts') &&
+      !entries.includes('!skills/_artifacts') &&
       existsSync(join(packageRoot, 'skills', '_artifacts'))
     ) {
       warnings.push(
@@ -188,7 +229,16 @@ function collectPackagingWarnings(
     }
   }
 
-  return warnings
+  return warnings.map((warning) => `${manifestPath}: ${warning}`)
+}
+
+// A Markdown file can open with a thematic break and hold another one later.
+// Only a YAML mapping between the two markers is frontmatter.
+function hasYamlFrontmatter(content: string): boolean {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(content)
+  if (!match?.[1]) return false
+  const document = parseDocument(match[1])
+  return document.errors.length === 0 && isMap(document.contents)
 }
 
 function findReferenceFiles(skillDir: string): Array<string> {
@@ -280,7 +330,9 @@ function applySetVersion(
 
     doc.setIn(['metadata', 'library_version'], version)
 
-    let nextFrontmatter = doc.toString().replace(/\r?\n$/, '')
+    // The default width folds every long line, such as a description.
+    const serialized = doc.toString({ lineWidth: 0 })
+    let nextFrontmatter = serialized.replace(/\r?\n$/, '')
     if (openingLineEnding === '\r\n')
       nextFrontmatter = nextFrontmatter.replace(/\r?\n/g, '\r\n')
     const nextContent = `---${openingLineEnding}${nextFrontmatter}${closingLineEnding}---${afterClose}${body}`
@@ -354,17 +406,17 @@ export async function runValidateCommand(
   }
 
   try {
-    await runValidateCommandInternal(
+    const outcome = await runValidateCommandInternal(
       dir,
       options,
       additionalDirs,
       exampleSummaries,
     )
-    if (options.githubSummary) writeGithubValidationSummary({ ok: true })
+    if (options.githubSummary) writeGithubValidationSummary({ outcome })
   } catch (err) {
     if (options.githubSummary)
       writeGithubValidationSummary({
-        ok: false,
+        outcome: 'failed',
         message: failureMessage(err),
       })
     throw err
@@ -376,7 +428,7 @@ async function runValidateCommandInternal(
   options: ValidateCommandOptions,
   additionalDirs: Array<string>,
   exampleSummaries: Map<string, string> | undefined,
-): Promise<void> {
+): Promise<ValidationOutcome> {
   const fsCache = createIntentFsCache()
   const { findSkillFiles } = fsCache
   // Explicit directories are validated in one run, so a caller with several
@@ -398,7 +450,8 @@ async function runValidateCommandInternal(
 
   for (const skillsDir of explicitDirs) {
     if (!existsSync(skillsDir)) fail(`Skills directory not found: ${skillsDir}`)
-    if (findSkillFiles(skillsDir).length === 0) fail('No SKILL.md files found')
+    if (findSkillFiles(skillsDir).length === 0)
+      fail(`No SKILL.md files found in ${skillsDir}`)
   }
 
   const errors: Array<ValidationIssue> = []
@@ -414,7 +467,7 @@ async function runValidateCommandInternal(
 
   if (skillsDirs.length === 0) {
     console.log('No skills/ directory found — skipping validation.')
-    return
+    return 'skipped'
   }
 
   for (const skillsDir of skillsDirs) {
@@ -479,14 +532,24 @@ async function runValidateCommandInternal(
         }
       }
 
-      if (!fm.name) {
+      // A value of another type, such as `name: true`, is present but not
+      // usable, so it is reported apart from a field that is absent.
+      if (fm.name === undefined || fm.name === null || fm.name === '') {
         errors.push({ file: rel, message: 'Missing required field: name' })
+      } else if (typeof fm.name !== 'string') {
+        errors.push({ file: rel, message: 'name must be a string' })
       }
-      if (!fm.description) {
+      if (
+        fm.description === undefined ||
+        fm.description === null ||
+        fm.description === ''
+      ) {
         errors.push({
           file: rel,
           message: 'Missing required field: description',
         })
+      } else if (typeof fm.description !== 'string') {
+        errors.push({ file: rel, message: 'description must be a string' })
       }
 
       if (typeof fm.name === 'string') {
@@ -570,11 +633,7 @@ async function runValidateCommandInternal(
         const referencePath = join(skillDir, reference)
         const file = relative(process.cwd(), referencePath)
         const referenceContent = readFileSync(referencePath, 'utf8')
-        if (
-          /^---\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/.test(
-            referenceContent,
-          )
-        )
+        if (hasYamlFrontmatter(referenceContent))
           errors.push({
             file,
             message:
@@ -663,7 +722,9 @@ async function runValidateCommandInternal(
         references,
       })
 
-      const lineCount = content.split(/\r?\n/).length
+      const lines = content.split(/\r?\n/)
+      // A final newline ends the last line; it does not start another one.
+      const lineCount = lines.at(-1) === '' ? lines.length - 1 : lines.length
       if (lineCount > 500) {
         errors.push({
           file: rel,
@@ -674,19 +735,32 @@ async function runValidateCommandInternal(
 
     // Code blocks and links are checked against the owning package's own
     // source, so a renamed export or option fails here with a skill line.
-    if (validateContext.packageRoot && checkedSkills.length) {
-      const pkgName = fsCache.readPackageJson(validateContext.packageRoot)?.name
+    // Links are checked for every skill; code blocks also need the owning
+    // package and a library name.
+    if (checkedSkills.length) {
+      const packageRoot = validateContext.packageRoot
+      const pkgName = packageRoot
+        ? fsCache.readPackageJson(packageRoot)?.name
+        : undefined
       const packageName = typeof pkgName === 'string' ? pkgName : undefined
       const byLibrary: Record<string, typeof checkedSkills> =
         Object.create(null)
+      const withoutLibrary: typeof checkedSkills = []
       for (const skill of checkedSkills) {
-        const library = skill.library ?? packageName
+        const library = packageRoot ? (skill.library ?? packageName) : undefined
         if (library) (byLibrary[library] ??= []).push(skill)
+        else withoutLibrary.push(skill)
       }
-      for (const [library, skills] of Object.entries(byLibrary)) {
+      const groups: Array<[string | undefined, typeof checkedSkills]> =
+        Object.entries(byLibrary)
+      if (withoutLibrary.length) groups.push([undefined, withoutLibrary])
+      // With no owning package there is no package boundary for a link to
+      // leave, so only a missing target fails.
+      const packageDir = packageRoot ?? parsePath(skillsDir).root
+      for (const [library, skills] of groups) {
         const result = await checkSkillBlocks({
           root: process.cwd(),
-          packageDir: validateContext.packageRoot,
+          packageDir,
           library,
           skills,
           references: skills.flatMap((skill) => skill.references),
@@ -696,7 +770,12 @@ async function runValidateCommandInternal(
         if (exampleSummaries)
           for (const [file, summary] of summarizeSkillExamples(result, skills))
             exampleSummaries.set(resolve(process.cwd(), file), summary)
-        if (result.skipped) skippedBlockChecks.add(result.skipped)
+        if (result.skipped) {
+          const reason = packageRoot
+            ? result.skipped
+            : `no package.json was found above ${relative(process.cwd(), skillsDir) || '.'}`
+          skippedBlockChecks.add(reason)
+        }
         for (const finding of result.findings) {
           if (finding.severity === 'error')
             errors.push({
@@ -717,34 +796,48 @@ async function runValidateCommandInternal(
         'skill_spec.md',
         'skill_tree.yaml',
       ]
+      const artifactFiles = readdirSync(artifactsDir, { withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => entry.name)
 
-      for (const fileName of requiredArtifacts) {
-        const artifactPath = join(artifactsDir, fileName)
-        if (!existsSync(artifactPath)) {
-          errors.push({
-            file: relative(process.cwd(), artifactPath),
-            message: 'Missing required artifact',
-          })
-          continue
-        }
+      for (const requiredName of requiredArtifacts) {
+        // The tree lookup above and `intent stale` read a prefixed planning
+        // record such as `start_skill_tree.yaml`, so the same names satisfy
+        // this check.
+        const acceptsPrefix = requiredName.endsWith('.yaml')
+        const present = artifactFiles.filter((name) =>
+          acceptsPrefix ? name.endsWith(requiredName) : name === requiredName,
+        )
+        const fileNames = present.length ? present : [requiredName]
 
-        const content = readFileSync(artifactPath, 'utf8')
-        if (content.trim().length === 0) {
-          errors.push({
-            file: relative(process.cwd(), artifactPath),
-            message: 'Artifact file is empty',
-          })
-          continue
-        }
-
-        if (fileName.endsWith('.yaml')) {
-          try {
-            parseYaml(content)
-          } catch (err) {
+        for (const fileName of fileNames) {
+          const artifactPath = join(artifactsDir, fileName)
+          if (!existsSync(artifactPath)) {
             errors.push({
               file: relative(process.cwd(), artifactPath),
-              message: `Invalid YAML in artifact file: ${errorMessage(err)}`,
+              message: 'Missing required artifact',
             })
+            continue
+          }
+
+          const content = readFileSync(artifactPath, 'utf8')
+          if (content.trim().length === 0) {
+            errors.push({
+              file: relative(process.cwd(), artifactPath),
+              message: 'Artifact file is empty',
+            })
+            continue
+          }
+
+          if (fileName.endsWith('.yaml')) {
+            try {
+              parseYaml(content)
+            } catch (err) {
+              errors.push({
+                file: relative(process.cwd(), artifactPath),
+                message: `Invalid YAML in artifact file: ${errorMessage(err)}`,
+              })
+            }
           }
         }
       }
@@ -792,15 +885,15 @@ async function runValidateCommandInternal(
         path: repositoryWritePath(root, plan.path),
       }))
       writeChanges(root, fixChanges)
-      console.log(`✅ Fixed ${fixPlans.length} skill files`)
+      console.log(`✅ Fixed ${countSkillFiles(fixPlans.length)}`)
     }
     if (willSetVersion) {
       applySetVersion(setVersionPaths, options.setVersion!, root)
       console.log(
-        `✅ Set library_version to "${options.setVersion}" on ${setVersionPaths.length} skill files`,
+        `✅ Set library_version to "${options.setVersion}" on ${countSkillFiles(setVersionPaths.length)}`,
       )
     }
-    await runValidateCommandInternal(
+    return await runValidateCommandInternal(
       dir,
       {
         ...options,
@@ -810,28 +903,27 @@ async function runValidateCommandInternal(
       additionalDirs,
       exampleSummaries,
     )
-    return
   }
 
   if (errors.length > 0) {
     fail(buildValidationFailure(errors, warnings))
   }
 
-  console.log(`✅ Validated ${validatedCount} skill files — all passed`)
+  console.log(`✅ Validated ${countSkillFiles(validatedCount)} — all passed`)
   if (warnings.length > 0) console.log()
   printWarnings(warnings)
+  return 'passed'
 }
 
 function writeGithubValidationSummary({
   message,
-  ok,
-}: {
-  message?: string
-  ok: boolean
-}): void {
+  outcome,
+}: ValidationSummary): void {
   const lines = ['### Intent skill validation', '']
-  if (ok) {
+  if (outcome === 'passed') {
     lines.push('Skill validation passed.', '')
+  } else if (outcome === 'skipped') {
+    lines.push('Skill validation skipped: no skills were found.', '')
   } else {
     lines.push(
       'Skill validation failed.',

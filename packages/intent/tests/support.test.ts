@@ -2,6 +2,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -9,7 +10,11 @@ import {
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { findMetaDir, getMetaDir } from '../src/commands/support.js'
+import {
+  INTENT_CHECK_SKILLS_WORKFLOW_VERSION,
+  findMetaDir,
+  getMetaDir,
+} from '../src/commands/support.js'
 
 let root: string
 
@@ -94,5 +99,18 @@ describe('getMetaDir', () => {
     expect(
       existsSync(join(metaDir, 'templates', 'workflows', 'check-skills.yml')),
     ).toBe(true)
+  })
+
+  it('ships a workflow template stamped with the version the stale check expects', () => {
+    const templatePath = join(
+      getMetaDir(),
+      'templates',
+      'workflows',
+      'check-skills.yml',
+    )
+    const template = readFileSync(templatePath, 'utf8')
+    const stamp = template.match(/intent-workflow-version:\s*(\d+)/)
+
+    expect(Number(stamp?.[1])).toBe(INTENT_CHECK_SKILLS_WORKFLOW_VERSION)
   })
 })

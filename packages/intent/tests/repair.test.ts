@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { parse } from 'yaml'
+import { Document, parse } from 'yaml'
 import { main } from '../src/cli.js'
 import { planExampleRepairs } from '../src/validate/blocks.js'
 
@@ -84,6 +84,48 @@ it('keeps long frontmatter values on one line when repairing', async () => {
     description,
     metadata: { library: '@acme/client' },
   })
+})
+
+it('keeps a comment line with its field when the field moves under metadata', async () => {
+  write(
+    'skills/client/SKILL.md',
+    '---\nname: client\ndescription: Use the client.\n# Which library this skill documents\nlibrary: "@acme/client"\n---\nBody\n',
+  )
+
+  expect(await main(['repair', '--write', '--json'])).toBe(0)
+
+  expect(readFileSync(join(root, 'skills/client/SKILL.md'), 'utf8')).toBe(
+    '---\nname: client\ndescription: Use the client.\nmetadata:\n  # Which library this skill documents\n  library: "@acme/client"\n---\nBody\n',
+  )
+})
+
+it('keeps the comments of a duplicate top-level field that repair removes', async () => {
+  write(
+    'skills/client/SKILL.md',
+    '---\nname: client\ndescription: Use the client.\n# Which library this skill documents\nlibrary: core # the published name\nmetadata:\n  library: core\n---\nBody\n',
+  )
+
+  expect(await main(['repair', '--write', '--json'])).toBe(0)
+
+  expect(readFileSync(join(root, 'skills/client/SKILL.md'), 'utf8')).toBe(
+    '---\nname: client\ndescription: Use the client.\nmetadata:\n  # Which library this skill documents\n  library: core # the published name\n---\nBody\n',
+  )
+})
+
+it('lets an unexpected error surface instead of reporting it as an alias problem', async () => {
+  write(
+    'skills/client/SKILL.md',
+    '---\nname: client\ndescription: Use the client.\nlibrary: core\n---\nBody\n',
+  )
+  // No frontmatter makes the repair code itself fail, so the YAML serializer
+  // stands in for a defect.
+  vi.spyOn(Document.prototype, 'toString').mockImplementation(() => {
+    throw new TypeError('defect in repair')
+  })
+
+  expect(await main(['repair', '--json'])).toBe(1)
+
+  expect(console.error).toHaveBeenCalledWith('defect in repair')
 })
 
 it('plans by default, refuses conflicts, and leaves unrelated safe migrations available', async () => {
@@ -350,6 +392,47 @@ it.each([
     expect(report.problems[0].message).toContain('unrelated frontmatter values')
   },
 )
+
+it('names the absolute path of a skills directory that does not exist', async () => {
+  expect(await main(['repair', 'nope'])).toBe(1)
+  expect(console.error).toHaveBeenCalledWith(
+    `Skills directory not found: ${join(process.cwd(), 'nope')}`,
+  )
+})
+
+it('names the directory that holds no SKILL.md files', async () => {
+  mkdirSync(join(root, 'empty'))
+  expect(await main(['repair', 'empty'])).toBe(1)
+  expect(console.error).toHaveBeenCalledWith(
+    `No SKILL.md files found in ${join(process.cwd(), 'empty')}`,
+  )
+})
+
+it('reports repairs for a directory outside the repository and refuses only to write there', async () => {
+  const outside = mkdtempSync(join(tmpdir(), 'intent-repair-outside-'))
+  const source =
+    '---\nname: client\ndescription: Use client.\nlibrary: client\n---\nBody\n'
+  try {
+    mkdirSync(join(outside, 'skills/client'), { recursive: true })
+    writeFileSync(join(outside, 'skills/client/SKILL.md'), source)
+    const outsideSkills = join(outside, 'skills')
+
+    expect(await main(['repair', outsideSkills, '--json'])).toBe(0)
+    const report = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0])
+    expect(report.repairs).toEqual([
+      expect.objectContaining({
+        changes: ['move top-level "library" under metadata.library'],
+      }),
+    ])
+
+    expect(await main(['repair', outsideSkills, '--write'])).toBe(1)
+    expect(readFileSync(join(outside, 'skills/client/SKILL.md'), 'utf8')).toBe(
+      source,
+    )
+  } finally {
+    rmSync(outside, { recursive: true, force: true })
+  }
+})
 
 // Links the TypeScript 7 devDependency in as the fixture's own typescript.
 // The typescript7 alias also links TypeScript 7's tsc into this package's

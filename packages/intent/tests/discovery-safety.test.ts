@@ -14,7 +14,11 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import { main } from '../src/cli.js'
-import { listIntentSkills, loadIntentSkill } from '../src/core/index.js'
+import {
+  IntentCoreError,
+  listIntentSkills,
+  loadIntentSkill,
+} from '../src/core/index.js'
 import { scanForIntents } from '../src/discovery/scanner.js'
 import { buildIntentSkillsBlock } from '../src/commands/install/guidance.js'
 import { formatRuntimeSkillLookupComment } from '../src/skills/paths.js'
@@ -108,9 +112,11 @@ describe('discovered command arguments', () => {
           expect(actual).toEqual([
             ...(runner === 'bun'
               ? ['--no-install', '--package', '@tanstack/intent', 'intent']
-              : runner === 'pnpm' || runner === 'yarn'
-                ? ['exec', 'intent']
-                : ['exec', '--no', '--', 'intent']),
+              : runner === 'yarn'
+                ? ['--silent', 'exec', '--', 'intent']
+                : runner === 'pnpm'
+                  ? ['exec', 'intent']
+                  : ['exec', '--no', '--', 'intent']),
             'load',
             use,
             '--global',
@@ -217,6 +223,30 @@ describe('discovered command arguments', () => {
       'npx @tanstack/intent@latest load @scope/library#core;echo',
     )
   })
+
+  it('names the package and skill it refuses in list output', async () => {
+    write(
+      join(packageRoot(), 'skills', 'core;echo injected', 'SKILL.md'),
+      skillFile('Safe description'),
+    )
+    process.chdir(root)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    expect(await main(['list'])).toBe(1)
+    expect(error.mock.calls.flat().join('\n')).toContain(
+      'Cannot generate an Intent command for "@scope/library#core;echo injected":',
+    )
+  })
+
+  it.each(['', '#core'])(
+    'refuses the command argument %j',
+    (unsafeArgument) => {
+      expect(() =>
+        formatIntentCommand('npm', ['load', unsafeArgument]),
+      ).toThrow('Cannot generate an Intent command')
+    },
+  )
 })
 
 describe('discovered metadata containment', () => {
@@ -405,6 +435,47 @@ describe('discovered metadata containment', () => {
     expect(
       loadIntentSkill(`${packageName}#core`, { cwd: root }).content,
     ).toContain('Skill body.')
+  })
+
+  it('lists and loads a skill directory symlinked inside the package', () => {
+    const skillsDir = join(packageRoot(), 'skills')
+    write(join(skillsDir, 'core', 'SKILL.md'), skillFile('Internal'))
+    symlinkSync(join(skillsDir, 'core'), join(skillsDir, 'linked'), 'junction')
+
+    const listedNames = listIntentSkills({ cwd: root }).skills.map(
+      (skill) => skill.skillName,
+    )
+    expect(listedNames.sort()).toEqual(['core', 'linked'])
+    expect(
+      loadIntentSkill(`${packageName}#linked`, { cwd: root }).content,
+    ).toContain('Skill body.')
+  })
+
+  it('does not list or load a skill directory symlinked to outside the package', () => {
+    const outsideDir = join(root, 'outside')
+    const skillsDir = join(packageRoot(), 'skills')
+    write(join(outsideDir, 'SKILL.md'), skillFile('EXTERNAL_METADATA_SENTINEL'))
+    mkdirSync(skillsDir, { recursive: true })
+    symlinkSync(outsideDir, join(skillsDir, 'linked'), 'junction')
+
+    const listed = listIntentSkills({ cwd: root })
+    expect(listed.skills).toEqual([])
+    expect(JSON.stringify(listed)).not.toContain('EXTERNAL_METADATA_SENTINEL')
+    expect(() =>
+      loadIntentSkill(`${packageName}#linked`, { cwd: root }),
+    ).toThrow(IntentCoreError)
+  })
+
+  it('lists each skill once when a directory link leads back into the skills tree', () => {
+    const skillsDir = join(packageRoot(), 'skills')
+    write(join(skillsDir, 'core', 'SKILL.md'), skillFile('Internal'))
+    symlinkSync(skillsDir, join(skillsDir, 'core', 'up'), 'junction')
+    symlinkSync(packageRoot(), join(skillsDir, 'package'), 'junction')
+
+    const listedNames = listIntentSkills({ cwd: root }).skills.map(
+      (skill) => skill.skillName,
+    )
+    expect(listedNames).toEqual(['core'])
   })
 
   it.each([packageName, '@scope/hidden"source'])(

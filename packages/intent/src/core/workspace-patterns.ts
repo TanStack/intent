@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parse as parseJsonc } from 'jsonc-parser/lib/esm/main.js'
-import { parse as parseYaml } from 'yaml'
+import { YAMLParseError, parse as parseYaml } from 'yaml'
 import { errorMessage, isRecord } from '../shared/guards.js'
 import { hasAnySkillFile } from '../shared/skill-files.js'
 import { readPackageJson } from './package-json.js'
@@ -95,9 +95,29 @@ function readJsoncFile(path: string): unknown {
   return value
 }
 
-function warnConfigError(path: string, err: unknown): void {
-  const verb = err instanceof SyntaxError ? 'parse' : 'read'
-  console.error(`Warning: failed to ${verb} ${path}: ${errorMessage(err)}`)
+// A workspace file that cannot be read or parsed may declare the root whose
+// manifest holds inherited policy. It stops the command, as an invalid policy
+// manifest does, and is never read as "not a workspace".
+function readWorkspaceConfig(
+  path: string,
+  read: (path: string) => unknown,
+): unknown {
+  try {
+    return read(path)
+  } catch (err: unknown) {
+    const isParseError =
+      err instanceof SyntaxError || err instanceof YAMLParseError
+    const verb = isParseError ? 'parse' : 'read'
+    const reason = errorMessage(err)
+    throw new Error(
+      `Failed to ${verb} workspace configuration from ${path}: ${reason}`,
+    )
+  }
+}
+
+function warnInvalidPatterns(path: string, err: unknown): void {
+  const reason = errorMessage(err)
+  console.error(`Warning: failed to read ${path}: ${reason}`)
 }
 
 type WorkspacePatternSource = {
@@ -182,15 +202,15 @@ export function readWorkspacePatterns(
       continue
     }
 
+    const config = readWorkspaceConfig(path, read)
     try {
-      const config = read(path)
       const patterns = source.getPatterns(config)
       if (patterns) {
         cache?.set(root, patterns)
         return patterns
       }
     } catch (err: unknown) {
-      warnConfigError(path, err)
+      warnInvalidPatterns(path, err)
     }
   }
 

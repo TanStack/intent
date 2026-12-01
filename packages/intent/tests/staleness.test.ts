@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkStaleness } from '../src/staleness/index.js'
+import { readIntentArtifacts } from '../src/staleness/artifact-coverage.js'
 
 let tmpDir: string
 
@@ -185,6 +186,11 @@ describe('checkStaleness', () => {
     ['1.0.0', '1.1.0', 'minor'],
     ['1.0.0', '1.0.1', 'patch'],
     ['1.0.0-beta.1', '1.0.0', 'patch'],
+    ['1.0.0-rc.1', '1.0.1', 'patch'],
+    ['5.0.0-alpha.1', '5.0.3', 'patch'],
+    ['1.0.0-beta.1', '1.1.0', 'minor'],
+    ['0.0.0-rc.1', '0.1.0', 'minor'],
+    ['2.0.0-rc.1', '3.0.0', 'major'],
     ['1.0.0+build.1', '1.0.0+build.2', null],
     ['2.0.0', '1.0.0', null],
   ] as const)(
@@ -651,4 +657,254 @@ skills:
 
     expect(report.signals).toEqual([])
   })
+
+  it('reads library_version from a SKILL.md saved with a byte-order mark', async () => {
+    const skillDir = join(tmpDir, 'skills', 'core')
+    mkdirSync(skillDir, { recursive: true })
+    writeFileSync(
+      join(skillDir, 'SKILL.md'),
+      '﻿---\nname: core\nlibrary_version: 1.0.0\n---\n# Skill\n',
+    )
+    mockFetchVersion('9.0.0')
+
+    const report = await checkStaleness(tmpDir, '@example/lib')
+
+    expect(report.skillVersion).toBe('1.0.0')
+    expect(report.versionDrift).toBe('major')
+  })
+
+  it('ignores non-string frontmatter sources instead of crashing on artifact comparison', async () => {
+    writeSkill(tmpDir, 'core', {
+      name: 'core',
+      description: 'Core',
+      sources: [1, 2],
+    })
+    writeArtifact(
+      tmpDir,
+      'skill_tree.yaml',
+      `
+skills:
+  - name: 'Core'
+    slug: 'core'
+    path: 'skills/core/SKILL.md'
+    sources:
+      - 'docs/core.md'
+`,
+    )
+    mockFetchNotOk()
+
+    const report = await checkStaleness(tmpDir, '@example/lib')
+
+    expect(report.signals).toEqual([
+      expect.objectContaining({ type: 'artifact-source-drift', skill: 'core' }),
+    ])
+  })
+
+  it('flags a versioned skill when the current version cannot be determined', async () => {
+    writeSkill(tmpDir, 'core', {
+      name: 'core',
+      description: 'Core',
+      library_version: '1.0.0',
+    })
+    mockFetchNotOk()
+
+    const report = await checkStaleness(tmpDir, '@example/lib')
+
+    const skill = requireFirstSkill(report)
+    expect(skill.needsReview).toBe(true)
+    expect(skill.reasons.join(' ')).toContain('could not be determined')
+  })
+
+  it('flags a library_version that YAML reads as a number', async () => {
+    writeSkill(tmpDir, 'core', {
+      name: 'core',
+      description: 'Core',
+      library_version: '1.0',
+    })
+    mockFetchVersion('3.0.0')
+
+    const report = await checkStaleness(tmpDir, '@example/lib')
+
+    const skill = requireFirstSkill(report)
+    expect(skill.needsReview).toBe(true)
+    expect(skill.reasons.join(' ')).toContain('quote')
+  })
+
+  it('reports the largest drift across all versioned skills', async () => {
+    writeSkill(tmpDir, 'a', {
+      name: 'a',
+      description: 'Near',
+      library_version: '3.9.0',
+    })
+    writeSkill(tmpDir, 'b', {
+      name: 'b',
+      description: 'Far',
+      library_version: '1.0.0',
+    })
+    mockFetchVersion('3.9.5')
+
+    const report = await checkStaleness(tmpDir, '@example/lib')
+
+    expect(report.versionDrift).toBe('major')
+    expect(report.skillVersion).toBe('1.0.0')
+  })
+
+  it('names an unreadable sync-state.json instead of silencing source checks', async () => {
+    writeSkill(tmpDir, 'core', {
+      name: 'core',
+      description: 'Core',
+      sources: ['docs/api.md'],
+    })
+    mkdirSync(join(tmpDir, 'skills'), { recursive: true })
+    writeFileSync(
+      join(tmpDir, 'skills', 'sync-state.json'),
+      '<<<<<<< HEAD\n{}\n=======\n{}\n>>>>>>> main\n',
+    )
+    mockFetchNotOk()
+
+    const report = await checkStaleness(tmpDir, '@example/lib')
+
+    expect(report.signals).toEqual([
+      expect.objectContaining({
+        needsReview: true,
+        reasons: [expect.stringContaining('sync-state.json')],
+      }),
+    ])
+  })
+
+  it('flags the sources of a skill missing from an existing sync-state skills map', async () => {
+    writeSkill(tmpDir, 'core', {
+      name: 'core',
+      description: 'Core',
+      sources: ['docs/api.md'],
+    })
+    writeSkill(tmpDir, 'added', {
+      name: 'added',
+      description: 'Added after the first sync',
+      sources: ['docs/new.md'],
+    })
+    writeSyncState(tmpDir, {
+      skills: { core: { sources_sha: { 'docs/api.md': 'abc123' } } },
+    })
+    mockFetchNotOk()
+
+    const report = await checkStaleness(tmpDir, '@example/lib')
+
+    const added = report.skills.find((skill) => skill.name === 'added')
+    expect(added?.reasons).toEqual(['new source (docs/new.md)'])
+  })
+
+  it('reads artifacts from skills/_artifacts in a standalone package', async () => {
+    writeSkill(tmpDir, 'core', {
+      name: 'core',
+      description: 'Core',
+      sources: ['docs/current.md'],
+    })
+    const artifactsDir = join(tmpDir, 'skills', '_artifacts')
+    mkdirSync(artifactsDir, { recursive: true })
+    writeFileSync(
+      join(artifactsDir, 'skill_tree.yaml'),
+      `
+skills:
+  - name: 'Core'
+    slug: 'core'
+    path: 'skills/core/SKILL.md'
+    sources:
+      - 'docs/other.md'
+`,
+    )
+    mockFetchNotOk()
+
+    const report = await checkStaleness(tmpDir, '@example/lib')
+
+    expect(report.signals).toEqual([
+      expect.objectContaining({ type: 'artifact-source-drift', skill: 'core' }),
+    ])
+  })
+
+  it('checks a tree-declared skill that lives outside skills/', async () => {
+    const guideDir = join(tmpDir, 'guides', 'guide')
+    mkdirSync(guideDir, { recursive: true })
+    writeFileSync(
+      join(guideDir, 'SKILL.md'),
+      '---\nname: guide\nlibrary_version: 1.0.0\n---\n# Guide\n',
+    )
+    writeArtifact(
+      tmpDir,
+      'skill_tree.yaml',
+      `
+skills:
+  - name: 'Guide'
+    slug: 'guide'
+    path: 'guides/guide/SKILL.md'
+`,
+    )
+    mockFetchVersion('2.0.0')
+
+    const report = await checkStaleness(tmpDir, '@example/lib')
+
+    expect(report.signals).toEqual([])
+    expect(report.versionDrift).toBe('major')
+    expect(requireFirstSkill(report).name).toBe('guides/guide')
+  })
+
+  it('reports an artifact parse warning once with a path relative to the artifact root', async () => {
+    const packageNames = ['alpha', 'beta', 'gamma']
+    for (const name of packageNames) {
+      writeSkill(join(tmpDir, 'packages', name), 'core', {
+        name: 'core',
+        description: 'Core',
+      })
+    }
+    writeArtifact(tmpDir, 'skill_tree.yaml', 'skills:\n  - name: [broken\n')
+    mockFetchNotOk()
+    const artifacts = readIntentArtifacts(tmpDir)
+
+    const reports = await Promise.all(
+      packageNames.map((name) =>
+        checkStaleness(join(tmpDir, 'packages', name), name, tmpDir, {
+          artifacts,
+        }),
+      ),
+    )
+
+    const warnings = reports
+      .flatMap((report) => report.signals)
+      .filter((signal) => signal.type === 'artifact-parse-warning')
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.subject).toBe('_artifacts/skill_tree.yaml')
+    expect(JSON.stringify(warnings)).not.toContain(tmpDir)
+  })
+
+  it.each([
+    ['1.0', '1.0.0'],
+    ['v1.2.0', '1.2.0'],
+  ])(
+    'does not flag artifact version %s against SKILL.md version %s',
+    async (artifactVersion, skillVersion) => {
+      writeSkill(tmpDir, 'core', {
+        name: 'core',
+        description: 'Core',
+        library_version: skillVersion,
+      })
+      writeArtifact(
+        tmpDir,
+        'skill_tree.yaml',
+        `
+library:
+  name: '@example/lib'
+  version: '${artifactVersion}'
+skills:
+  - name: 'Core'
+    slug: 'core'
+    path: 'skills/core/SKILL.md'
+`,
+      )
+      mockFetchVersion('2.0.0')
+
+      const report = await checkStaleness(tmpDir, '@example/lib')
+
+      expect(report.signals).toEqual([])
+    },
+  )
 })

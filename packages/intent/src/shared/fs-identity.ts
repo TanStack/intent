@@ -47,6 +47,20 @@ export const nodeReadFs: ReadFs = {
   fstatSync,
 }
 
+// A symlinked package's identity is its real path, and a plain directory's
+// identity is its path under the root. The two match only when the root itself
+// is spelled as a real path, so a root is resolved once before it is used.
+export function resolveRealRoot(path: string): string {
+  const resolved = resolve(path)
+  try {
+    return realpathSync.native(resolved)
+  } catch {
+    // A root that does not exist has no other spelling; the scan reports
+    // what is missing under it.
+    return resolved
+  }
+}
+
 interface FsIdentityResolver {
   (path: string): string
   /**

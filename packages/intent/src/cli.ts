@@ -26,7 +26,7 @@ function createCli(
   runtime: InstallCommandRuntime & MaintainerCommandRuntime,
 ): CAC {
   const cli = cac('intent')
-  cli.usage('<command> [options]')
+  cli.usage('<command> [options]\n  $ intent --version')
 
   cli
     .command(
@@ -160,8 +160,14 @@ function createCli(
       '--print-prompt',
       'Print the legacy agent setup prompt instead of writing',
     )
-    .option('--global', 'Include global packages after project packages')
-    .option('--global-only', 'Install mappings from global packages only')
+    .option(
+      '--global',
+      'With --map, include global packages after project packages',
+    )
+    .option(
+      '--global-only',
+      'With --map, install mappings from global packages only',
+    )
     .option('--no-notices', 'Suppress non-critical notices on stderr')
     .example('install')
     .example('install --maintainer')
@@ -169,7 +175,7 @@ function createCli(
     .example('install --map')
     .example('install --dry-run')
     .example('install --print-prompt')
-    .example('install --global')
+    .example('install --map --global')
     .action(async (options: InstallCommandOptions) => {
       const [{ scanIntentsOrFail }, { runInstallCommand }] = await Promise.all([
         import('./commands/support.js'),
@@ -388,7 +394,8 @@ function createCli(
     .command('help [command]', 'Display help for a command')
     .action((commandName?: string) => {
       if (!commandName) {
-        cli.outputHelp()
+        // cli.outputHelp() prints the matched command, which here is `help`.
+        cli.globalCommand.outputHelp()
         return
       }
 
@@ -406,6 +413,34 @@ function createCli(
   cli.help()
 
   return cli
+}
+
+// cac turns numeric-looking values into numbers, which drops the leading zeros
+// of an abbreviated commit id and the form of a version such as 1.10. Both
+// options name text, so read their original strings from the argument list.
+const textOptionFlags = { base: '--base', setVersion: '--set-version' }
+
+function restoreTextOptions(
+  options: Record<string, unknown>,
+  argv: Array<string>,
+): void {
+  const terminator = argv.indexOf('--')
+  const optionArgs = terminator === -1 ? argv : argv.slice(0, terminator)
+  for (const [key, flag] of Object.entries(textOptionFlags)) {
+    const parsed = options[key]
+    if (typeof parsed !== 'number') continue
+    for (const [index, arg] of optionArgs.entries()) {
+      const original =
+        arg === flag
+          ? optionArgs[index + 1]
+          : arg.startsWith(`${flag}=`)
+            ? arg.slice(flag.length + 1)
+            : undefined
+      if (original === undefined || Number(original) !== parsed) continue
+      options[key] = original
+      break
+    }
+  }
 }
 
 export async function main(
@@ -441,9 +476,12 @@ export async function main(
         return 1
       }
       if (wantsHelp) {
-        console.log(
-          maintainerHelp(action in maintainerActions ? action : undefined),
-        )
+        // `in` also matches inherited names such as `toString`.
+        const knownAction = Object.hasOwn(maintainerActions, action)
+          ? action
+          : undefined
+        const help = maintainerHelp(knownAction)
+        console.log(help)
         return 0
       }
     }
@@ -455,12 +493,17 @@ export async function main(
     // cac expects process.argv format: first two entries (binary + script) are ignored
     cli.parse(['intent', 'intent', ...argv], { run: false })
     cli.commands = commands
+    restoreTextOptions(cli.options, argv)
 
     if (cli.options.help) {
       return 0
     }
 
     if (!cli.matchedCommand) {
+      const unknownCommand = cli.args[0]
+      if (unknownCommand !== undefined) {
+        console.error(`Unknown command: ${unknownCommand}`)
+      }
       cli.outputHelp()
       return 1
     }
@@ -494,5 +537,7 @@ export function isMainModule(
 
 if (isMainModule(import.meta.url, process.argv[1])) {
   const exitCode = await main()
-  process.exit(exitCode)
+  // process.exit() drops output still queued on a pipe, so let the process end
+  // by itself. A command may have set a failing process.exitCode: keep it.
+  if (exitCode !== 0) process.exitCode = exitCode
 }

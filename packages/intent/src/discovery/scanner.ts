@@ -4,17 +4,10 @@
 // roots. Enforced by the `intent/static-discovery` ESLint rule.
 import { constants, existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-  sep,
-} from 'node:path'
-import { errorMessage } from '../shared/guards.js'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { errorMessage, isRecord } from '../shared/guards.js'
 import { isWithinOrEqual, toPosixPath } from '../shared/paths.js'
+import { resolveRealRoot } from '../shared/fs-identity.js'
 import { detectGlobalNodeModules } from '../shared/node-modules.js'
 import { parseFrontmatter, readScalarField } from '../shared/frontmatter.js'
 import {
@@ -75,7 +68,7 @@ interface LoadedPnp {
 
 interface NodeModuleInternals {
   _resolveFilename: (...args: Array<unknown>) => unknown
-  findPnpApi?: (lookupSource: string) => PnpApi | null
+  findPnpApi?: (lookupSource: string) => unknown
 }
 
 const requireFromHere = createRequire(import.meta.url)
@@ -87,6 +80,11 @@ function findPnpFile(start: string): string | null {
   while (dir !== prev) {
     const pnpPath = findPnpFileInDir(dir)
     if (pnpPath) return pnpPath
+
+    // The boundary findWorkspaceRoot stops at. A .pnp.cjs above the
+    // repository is not this project's runtime and must never be executed.
+    const gitEntry = join(dir, '.git')
+    if (existsSync(gitEntry)) break
 
     prev = dir
     dir = dirname(dir)
@@ -100,14 +98,26 @@ export function isPnpRuntimeWithinNodeModules(pnpPath: string): boolean {
 }
 
 function assertLocalNodeModulesSupported(root: string): void {
-  if (
-    existsSync(join(root, 'deno.json')) &&
-    !existsSync(join(root, 'node_modules'))
-  ) {
-    throw new Error(
-      'Deno without node_modules is not yet supported. Add `"nodeModulesDir": "auto"` to your deno.json to use intent.',
-    )
-  }
+  const denoConfigName = ['deno.json', 'deno.jsonc'].find((fileName) => {
+    const configPath = join(root, fileName)
+    return existsSync(configPath)
+  })
+  if (!denoConfigName) return
+
+  const nodeModulesDir = join(root, 'node_modules')
+  if (existsSync(nodeModulesDir)) return
+
+  throw new Error(
+    `Deno without node_modules is not yet supported. Add \`"nodeModulesDir": "auto"\` to your ${denoConfigName} to use intent.`,
+  )
+}
+
+// The one function the scan calls on every PnP API. An API without
+// getDependencyTreeRoots is still usable through its topLevel locator.
+function canDescribePackages(candidate: unknown): candidate is PnpApi {
+  return (
+    isRecord(candidate) && typeof candidate.getPackageInformation === 'function'
+  )
 }
 
 function loadPnpApi(root: string): LoadedPnp | null {
@@ -149,12 +159,16 @@ function loadPnpApi(root: string): LoadedPnp | null {
     }
 
     const projectRequire = createRequire(join(dirname(pnpPath), 'package.json'))
-    return { api: projectRequire('pnpapi') as PnpApi, readFs }
+    const projectApi: unknown = projectRequire('pnpapi')
+    if (!canDescribePackages(projectApi)) {
+      throw new Error('the pnpapi module has no getPackageInformation function')
+    }
+    return { api: projectApi, readFs }
   } catch (err) {
     moduleApi._resolveFilename = originalResolveFilename
     try {
       const foundApi = moduleApi.findPnpApi?.(root)
-      if (foundApi) {
+      if (canDescribePackages(foundApi)) {
         return { api: foundApi, readFs }
       }
     } catch {
@@ -425,10 +439,7 @@ function createWorkspacePackageKeySet(
           join(workspaceRoot, ...segments.slice(0, wildcard)),
         )
         const candidate = readFs.realpathSync(candidateRoot)
-        const path = relative(prefix, candidate)
-        return (
-          path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path)
-        )
+        return isWithinOrEqual(candidate, prefix)
       } catch {
         return true
       }
@@ -492,7 +503,8 @@ export function scanForIntents(
   root?: string,
   options: ScanOptions = {},
 ): ScanResult {
-  const projectRoot = root ?? process.cwd()
+  const requestedRoot = root ?? process.cwd()
+  const projectRoot = resolveRealRoot(requestedRoot)
   const scanScope = getScanScope(options)
   const fsCache =
     (options as ScanOptionsWithFsCache).fsCache ?? createIntentFsCache()
@@ -645,8 +657,6 @@ export function scanForIntents(
     scanTarget(nodeModules.local)
     walkKnownPackages()
     walkProjectDeps()
-    const shouldTryPnpFallback =
-      packages.length === packageCountBeforeDependencyDiscovery
 
     if (
       nodeModules.local.exists &&
@@ -655,6 +665,10 @@ export function scanForIntents(
       scanNestedNodeModulesDir(nodeModulesDir)
     }
 
+    // Decided after the nested fallback: a project whose packages that
+    // fallback found is not a PnP project, so no .pnp.cjs is run for it.
+    const shouldTryPnpFallback =
+      packages.length === packageCountBeforeDependencyDiscovery
     if (shouldTryPnpFallback) {
       const api = getPnpApi()
       if (api) {

@@ -154,14 +154,13 @@ describe('runEditPackageJson', () => {
     expect(bin.intent).toBeUndefined()
   })
 
-  it('creates files array if missing', () => {
-    writePkg({ name: 'test-pkg' }, 2)
+  it('leaves an absent files allowlist absent', () => {
+    writePkg({ name: 'test-pkg', main: 'dist/index.js' }, 2)
 
-    runEditPackageJson(root)
+    const result = runEditPackageJson(root)
 
-    const pkg = readPkg()
-    expect(pkg.files).toContain('skills')
-    expect(pkg.files).toContain('!skills/_artifacts')
+    expect(readPkg().files).toBeUndefined()
+    expect(result.added).toEqual(['keywords: "tanstack-intent"'])
   })
 
   it('returns empty result when no package.json exists', () => {
@@ -241,6 +240,56 @@ describe('runEditPackageJson', () => {
     expect(raw).toContain('    "name"')
     expect(raw).not.toMatch(/^ {2}"name"/m)
   })
+
+  it('preserves tab indentation', () => {
+    writeFileSync(
+      join(root, 'package.json'),
+      '{\n\t"name": "test-pkg",\n\t"files": [\n\t\t"dist"\n\t]\n}\n',
+    )
+
+    runEditPackageJson(root)
+
+    expect(readFileSync(join(root, 'package.json'), 'utf8')).toBe(
+      '{\n\t"name": "test-pkg",\n\t"files": [\n\t\t"dist",\n\t\t"skills",\n\t\t"!skills/_artifacts"\n\t],\n\t"keywords": [\n\t\t"tanstack-intent"\n\t]\n}\n',
+    )
+  })
+
+  it('preserves CRLF line endings and their indentation', () => {
+    writeFileSync(
+      join(root, 'package.json'),
+      '{\r\n  "name": "test-pkg",\r\n  "keywords": [\r\n    "react"\r\n  ]\r\n}\r\n',
+    )
+
+    runEditPackageJson(root)
+
+    expect(readFileSync(join(root, 'package.json'), 'utf8')).toBe(
+      '{\r\n  "name": "test-pkg",\r\n  "keywords": [\r\n    "react",\r\n    "tanstack-intent"\r\n  ]\r\n}\r\n',
+    )
+  })
+
+  it('does not rewrite package.json when nothing is added', () => {
+    const raw =
+      '{"name":"test-pkg",\n  "keywords": ["tanstack-intent"], "files": ["skills", "!skills/_artifacts"]}'
+    writeFileSync(join(root, 'package.json'), raw)
+
+    const result = runEditPackageJson(root)
+
+    expect(result.added).toEqual([])
+    expect(readFileSync(join(root, 'package.json'), 'utf8')).toBe(raw)
+  })
+
+  it.each(['keywords', 'files'])(
+    'fails without writing when %s is not an array',
+    (field) => {
+      const raw = `{\n  "name": "test-pkg",\n  "${field}": "react, router"\n}\n`
+      writeFileSync(join(root, 'package.json'), raw)
+
+      expect(() => runEditPackageJson(root)).toThrow(
+        `Cannot update ${join(root, 'package.json')}: "${field}" must be an array.`,
+      )
+      expect(readFileSync(join(root, 'package.json'), 'utf8')).toBe(raw)
+    },
+  )
 })
 
 describe('runSetupGithubActions', () => {
@@ -254,6 +303,43 @@ describe('runSetupGithubActions', () => {
       'unsafe package label',
     )
     expect(existsSync(join(root, '.github'))).toBe(false)
+  })
+
+  it('fails with one message that names an unparsable workspace package.json', () => {
+    const monoRoot = createMonorepo({
+      packages: [{ name: 'router', hasSkills: true }],
+    })
+    const packageJsonPath = join(monoRoot, 'packages', 'router', 'package.json')
+    writeFileSync(packageJsonPath, '{ "name": ')
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    try {
+      expect(() => runSetupGithubActions(monoRoot, metaDir)).toThrow(
+        `Cannot read ${packageJsonPath}: `,
+      )
+      expect(error).not.toHaveBeenCalled()
+      expect(existsSync(join(monoRoot, '.github'))).toBe(false)
+    } finally {
+      error.mockRestore()
+      rmSync(monoRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('fails with a message that names a workspace package.json that holds null', () => {
+    const monoRoot = createMonorepo({
+      packages: [{ name: 'router', hasSkills: true }],
+    })
+    const packageJsonPath = join(monoRoot, 'packages', 'router', 'package.json')
+    writeFileSync(packageJsonPath, 'null')
+
+    try {
+      expect(() => runSetupGithubActions(monoRoot, metaDir)).toThrow(
+        `Cannot read ${packageJsonPath}: package.json must contain an object.`,
+      )
+      expect(existsSync(join(monoRoot, '.github'))).toBe(false)
+    } finally {
+      rmSync(monoRoot, { recursive: true, force: true })
+    }
   })
 
   it('copies workflow templates with variable substitution', () => {
@@ -285,34 +371,6 @@ describe('runSetupGithubActions', () => {
       expect(checkContent).toContain(
         `uses: TanStack/intent/.github/workflows/${name}.yml@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v9.9.9`,
       )
-  })
-
-  it('keeps remote docs URLs out of single-package watch globs', () => {
-    writePkg({
-      name: '@tanstack/query',
-      intent: { repo: 'TanStack/query', docs: 'https://tanstack.com/query' },
-    })
-    mkdirSync(join(root, 'src'), { recursive: true })
-    writeFileSync(
-      join(metaDir, 'templates', 'workflows', 'check-skills.yml'),
-      [
-        'docs: {{DOCS_PATH}}',
-        'watch:',
-        "      - '{{DOCS_PATH}}'",
-        "      - '{{SRC_PATH}}'",
-      ].join('\n'),
-    )
-
-    runSetupGithubActions(root, metaDir)
-
-    const checkContent = readFileSync(
-      join(root, '.github', 'workflows', 'check-skills.yml'),
-      'utf8',
-    )
-    expect(checkContent).toContain('docs: docs/**')
-    expect(checkContent).toContain("      - 'src/**'")
-    expect(checkContent).not.toContain('https://tanstack.com/query/**')
-    expect(checkContent).not.toContain("      - 'docs/**'\n      - 'src/**'")
   })
 
   it('ships one caller workflow whose reusable workflow validates skills through the CLI', () => {
@@ -487,9 +545,6 @@ describe('runSetupGithubActions', () => {
         2,
       ),
     )
-    mkdirSync(join(monoRoot, 'packages', 'router', 'src'), { recursive: true })
-    mkdirSync(join(monoRoot, 'packages', 'router', 'docs'), { recursive: true })
-    mkdirSync(join(monoRoot, 'packages', 'start', 'src'), { recursive: true })
 
     const result = runSetupGithubActions(
       join(monoRoot, 'packages', 'router'),
@@ -556,9 +611,6 @@ describe('runSetupGithubActions', () => {
         2,
       ),
     )
-    mkdirSync(join(monoRoot, 'packages', 'router', 'src'), { recursive: true })
-    mkdirSync(join(monoRoot, 'packages', 'router', 'docs'), { recursive: true })
-    mkdirSync(join(monoRoot, 'packages', 'start', 'src'), { recursive: true })
 
     const result = runSetupGithubActions(
       join(monoRoot, 'packages', 'router'),

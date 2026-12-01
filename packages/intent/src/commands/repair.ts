@@ -31,14 +31,17 @@ export async function runRepairCommand(
   const { findSkillFiles } = fsCache
   const context = resolveProjectContext({ cwd: process.cwd(), fsCache })
   const root = repairRoot(context)
+  const targetDirectory =
+    dir === undefined ? undefined : resolveSkillsDir(dir, fsCache)
   const directories =
-    dir === undefined
+    targetDirectory === undefined
       ? collectDefaultSkillsDirs(context, fsCache)
-      : [resolveSkillsDir(dir, fsCache)]
-  if (dir !== undefined && !existsSync(directories[0]!))
-    fail(`Skills directory not found: ${dir}`)
+      : [targetDirectory]
+  if (targetDirectory !== undefined && !existsSync(targetDirectory))
+    fail(`Skills directory not found: ${targetDirectory}`)
   const paths = [...new Set(directories.flatMap(findSkillFiles))]
-  if (dir !== undefined && !paths.length) fail('No SKILL.md files found')
+  if (targetDirectory !== undefined && !paths.length)
+    fail(`No SKILL.md files found in ${targetDirectory}`)
   const report = {
     version: 1,
     repairs: [] as Array<{ file: string; changes: Array<string> }>,
@@ -47,8 +50,11 @@ export async function runRepairCommand(
   }
   const changes: Array<FileChange> = []
   const proposed: Array<FileChange & { source: string }> = []
+  // A report-only run changes no file, so it may read a skills directory
+  // that --write and --patch must refuse.
+  const producesChanges = options.write || options.patch
   for (const path of paths) {
-    const destination = repositoryWritePath(root, path)
+    const destination = producesChanges ? repositoryWritePath(root, path) : path
     const file = relative(root, destination).replaceAll('\\', '/')
     const source = readFileSync(destination, 'utf8')
     const plan = planFrontmatterRepair(destination, source)
