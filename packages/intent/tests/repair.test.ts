@@ -278,6 +278,20 @@ describe.each(['TypeScript 6', 'TypeScript 7'])('with %s', (compiler) => {
     ).toEqual([])
   })
 
+  it('suggests separate examples for a fence in a blockquote, both still in the quote', async () => {
+    const opening = '> ```ts\n'
+    const first = '> // BEFORE\n> const count = 1\n'
+    const second = '> // AFTER\n> const count = 2\n'
+    const content = `${opening}${first}${second}> \`\`\`\n`
+    const result = await planExampleRepairs(root, content)
+    expect(result.content).toBe(
+      `${opening}${first}> \`\`\`\n>\n${opening}${second}> \`\`\`\n`,
+    )
+    expect(
+      (await planExampleRepairs(root, result.content)).suggestions,
+    ).toEqual([])
+  })
+
   it('never applies a code suggestion or creates review state in write mode', async () => {
     const source =
       '---\nname: client\ndescription: Client\n---\n```js\n// BEFORE\nconst value = 1\n// AFTER\nconst value = 2\n```\n'
