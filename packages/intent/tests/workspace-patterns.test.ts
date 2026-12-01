@@ -207,7 +207,7 @@ describe('readWorkspacePatterns', () => {
     expect(readWorkspacePatterns(root)).toEqual(['packages/*'])
     expect(consoleErrorSpy).toHaveBeenCalledWith(
       expect.stringContaining(
-        `Warning: failed to read ${join(root, 'package.json')}`,
+        `Warning: ignoring invalid workspace patterns in ${join(root, 'package.json')}`,
       ),
     )
 

@@ -434,6 +434,28 @@ it('reports repairs for a directory outside the repository and refuses only to w
   }
 })
 
+it('reports a symlinked SKILL.md under the file that --write repairs', async () => {
+  const source =
+    '---\nname: client\ndescription: Use client.\nlibrary: client\n---\nBody\n'
+  write('shared/client/SKILL.md', source)
+  mkdirSync(join(root, 'skills/client'), { recursive: true })
+  symlinkSync(
+    join(root, 'shared/client/SKILL.md'),
+    join(root, 'skills/client/SKILL.md'),
+  )
+
+  expect(await main(['repair', 'skills', '--json'])).toBe(0)
+  const report = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0])
+  expect(report.repairs).toEqual([
+    expect.objectContaining({ file: 'shared/client/SKILL.md' }),
+  ])
+
+  expect(await main(['repair', 'skills', '--write'])).toBe(0)
+  expect(readFileSync(join(root, 'shared/client/SKILL.md'), 'utf8')).not.toBe(
+    source,
+  )
+})
+
 // Links the TypeScript 7 devDependency in as the fixture's own typescript.
 // The typescript7 alias also links TypeScript 7's tsc into this package's
 // .bin, so test:types runs the workspace's TypeScript 6 by path.

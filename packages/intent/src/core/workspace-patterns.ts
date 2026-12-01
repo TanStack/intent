@@ -117,7 +117,9 @@ function readWorkspaceConfig(
 
 function warnInvalidPatterns(path: string, err: unknown): void {
   const reason = errorMessage(err)
-  console.error(`Warning: failed to read ${path}: ${reason}`)
+  console.error(
+    `Warning: ignoring invalid workspace patterns in ${path}: ${reason}`,
+  )
 }
 
 type WorkspacePatternSource = {
