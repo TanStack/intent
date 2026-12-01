@@ -37,6 +37,7 @@ Before proceeding with development, ensure you match one of the following criter
   - Build/watch for changes with `pnpm build`/`pnpm dev`
 - Document your changes in the appropriate documentation website markdown pages
 - Run `pnpm test:lib` for the fast unit test loop
+- After an edit, run `pnpm test:affected` to run only the unit tests whose loaded files changed since they last ran (Vitest's `--since-last-run`). The first run is a full run. It cannot see a file that no test loaded, so run `pnpm test:lib` once before you finish
 - Run `pnpm build:all` before you run the integration tests in `packages/intent/tests/integration` directly. They run the built `dist/cli.mjs` against a local Verdaccio registry
 - Run `pnpm test` to ensure all tests pass before committing
 - Create a changeset (changelog entry) for your changes by running `pnpm changeset`
