@@ -38,7 +38,9 @@ export interface PermissionPackage {
     id: string
     name: string
     description: string
+    // Not selectable. `unshowable` says why when the cause is not intent.exclude.
     excluded: boolean
+    unshowable?: true
   }>
 }
 
@@ -116,6 +118,9 @@ function permissionPackages(
   return packages.map((pkg) => {
     const selector = selectorForPackage(pkg)
     const id = terminalSafeText(selector)
+    // A rule saved from cleaned text would name a different package or skill
+    // than the real one, so a changed name is never selectable.
+    const isIdChanged = id !== selector
     const skills = [...pkg.skills].sort((left, right) =>
       compareText(left.name, right.name),
     )
@@ -124,13 +129,17 @@ function permissionPackages(
       version: terminalSafeText(pkg.version),
       skills: skills.map((skill) => {
         const name = terminalSafeText(skill.name)
+        const isNameChanged = name !== skill.name
+        const isUnshowable = isIdChanged || isNameChanged
         return {
           id: `${id}#${name}`,
           name,
           description: terminalSafeText(skill.description),
           excluded:
+            isUnshowable ||
             isPackageExcluded(pkg.name, excludes) ||
             isSkillExcluded(pkg.name, skill.name, excludes),
+          ...(isUnshowable && { unshowable: true as const }),
         }
       }),
     }
@@ -241,6 +250,9 @@ export async function setupInitialPermissions({
   printWarnings(scan.warnings)
   const candidates = permissionPackages(packages, excludes)
   const discoveredSkills = candidates.flatMap((pkg) => pkg.skills)
+  const excludedCount = discoveredSkills.filter(
+    (skill) => skill.excluded && !skill.unshowable,
+  ).length
   const availableSkillCount = discoveredSkills.filter(
     (skill) => !skill.excluded,
   ).length
@@ -251,12 +263,13 @@ export async function setupInitialPermissions({
     console.log(
       discoveredSkills.length === 0
         ? 'No intent-enabled skills found. Install a package that ships skills, then run intent install again.'
-        : 'All discovered skills are excluded by intent.exclude. Review your exclusions, then run intent install again.',
+        : excludedCount === 0
+          ? 'No discovered skill has a name that can be shown and saved. Rename them in their packages, then run intent install again.'
+          : 'All discovered skills are excluded by intent.exclude. Review your exclusions, then run intent install again.',
     )
     console.log('Permissions and guidance unchanged.')
     return { status: 'unavailable' }
   }
-  const excludedCount = discoveredSkills.length - availableSkillCount
   if (excludedCount > 0) {
     console.log(
       `${excludedCount} skill${excludedCount === 1 ? '' : 's'} excluded by intent.exclude.`,

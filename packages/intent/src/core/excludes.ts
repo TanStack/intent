@@ -1,5 +1,5 @@
 import { dirname, join } from 'node:path'
-import { isRecord, stringArray } from '../shared/guards.js'
+import { errorMessage, isRecord, stringArray } from '../shared/guards.js'
 import { isWithinOrEqual } from '../shared/paths.js'
 import { getPackageShortName } from '../skills/use.js'
 import { readPackageJson } from './package-json.js'
@@ -44,7 +44,25 @@ function readPackageExcludes(
     )
   }
 
-  return normalizeExcludePatterns(exclude)
+  const patterns = normalizeExcludePatterns(exclude)
+  assertPatternsCompile(
+    patterns,
+    `Invalid Intent policy manifest ${join(dir, 'package.json')}`,
+  )
+  return patterns
+}
+
+// Compiling again in each caller is cheap; this pass only attaches the source,
+// which the compiled matchers no longer carry.
+function assertPatternsCompile(
+  patterns: Array<string>,
+  sourceLabel: string,
+): void {
+  try {
+    compileExcludePatterns(patterns)
+  } catch (error) {
+    throw new Error(`${sourceLabel}: ${errorMessage(error)}`)
+  }
 }
 
 export function getConfigDirs(
@@ -82,9 +100,11 @@ export function getEffectiveExcludePatterns(
   context: ProjectContext,
   fsCache?: IntentFsCache,
 ): Array<string> {
+  const optionPatterns = normalizeExcludePatterns(options.exclude)
+  assertPatternsCompile(optionPatterns, 'Invalid Intent exclude option')
   return [
     ...getConfigExcludePatterns(context.cwd, context, fsCache),
-    ...normalizeExcludePatterns(options.exclude),
+    ...optionPatterns,
   ]
 }
 

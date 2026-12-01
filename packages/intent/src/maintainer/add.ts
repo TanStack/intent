@@ -120,6 +120,27 @@ export function planAddSkills(
     }
     const { entry, path, packageDir, manifestName, tasks, change } = addition
     if (change) changes.push(change)
+    // A map row without `packages` stands for the root package once a slug is
+    // shared, so the row of the slug's first workspace package must name it.
+    const first = [...registered.values()].find(
+      (other) => skillName(other) === entry.name,
+    )
+    const legacyRow = mapSkills.findIndex(
+      (skill) =>
+        isRecord(skill) &&
+        skill.slug === entry.name &&
+        !Array.isArray(skill.packages),
+    )
+    if (first?.package && legacyRow !== -1) {
+      const firstRoot = projectPath(project.root, first.package, checked)
+      const firstName =
+        fsCache.readPackageJsonResult(firstRoot).packageJson?.name
+      if (typeof firstName === 'string' && firstName) {
+        map.document.setIn(['skills', legacyRow, 'packages'], [firstName])
+        const row = mapSkills[legacyRow]
+        if (isRecord(row)) row.packages = [firstName]
+      }
+    }
     const key = skillKey(packageDir, entry.name)
     registered.set(key, entry)
     registeredPaths.add(path)

@@ -29,7 +29,7 @@ id: intent-hooks
 ### Installation behavior
 
 - `--scope project` writes project-local hook config for agents that support it.
-- `--scope user` writes user-level agent config and stores runner scripts under `~/.tanstack/intent/hooks`.
+- `--scope user` writes user-level agent config and stores runner scripts under `~/.tanstack/intent/hooks`. The session hook runs the project's installed Intent when the project has one.
 - `--agents all` is the default. In project scope, Copilot is skipped because the supported Copilot CLI hook location is user-scoped.
 - Run `intent install` separately when you also want to write project guidance.
 
@@ -41,6 +41,8 @@ Hooks do not verify that:
 - The selected skill matched the task.
 - The agent received the returned content.
 - The model applied the guidance.
+
+The gate recognizes a list or load command by its text, and a line that reads `intent list` inside a heredoc or quoted string also counts as a check. The gate is advisory, so Intent accepts this limit.
 
 Hook output is an edit gate and observation signal, not proof of activation or correct agent behavior. See [Lifecycle boundaries](../concepts/trust-model#lifecycle-boundaries).
 

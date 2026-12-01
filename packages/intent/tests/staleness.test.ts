@@ -848,6 +848,27 @@ skills:
     expect(requireFirstSkill(report).name).toBe('guides/guide')
   })
 
+  it('flags a tree skill whose SKILL.md is a directory as missing', async () => {
+    mkdirSync(join(tmpDir, 'guides', 'guide', 'SKILL.md'), { recursive: true })
+    writeArtifact(
+      tmpDir,
+      'skill_tree.yaml',
+      `
+skills:
+  - name: 'Guide'
+    slug: 'guide'
+    path: 'guides/guide/SKILL.md'
+`,
+    )
+    mockFetchNotOk()
+
+    const report = await checkStaleness(tmpDir, '@example/lib')
+
+    expect(report.signals).toEqual([
+      expect.objectContaining({ type: 'artifact-skill-missing' }),
+    ])
+  })
+
   it('reports an artifact parse warning once with a path relative to the artifact root', async () => {
     const packageNames = ['alpha', 'beta', 'gamma']
     for (const name of packageNames) {

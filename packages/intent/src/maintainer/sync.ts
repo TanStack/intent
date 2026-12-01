@@ -265,5 +265,6 @@ export function planMaintainerSync(project: MaintainerProject) {
     problems.push('skill_spec.md still needs authored coverage and decisions.')
   const distribution = planDistribution(project, tree, entries)
   changes.push(...distribution.changes)
+  problems.push(...distribution.problems)
   return { changes, problems, skills, distribution }
 }

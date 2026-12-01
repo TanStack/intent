@@ -21,6 +21,16 @@ export interface RepairCommandOptions {
   patch?: boolean
 }
 
+// A report names the file that --write would change, so a symlinked SKILL.md
+// reads the same in both. A path --write refuses is reported where it is.
+function reportPath(root: string, path: string): string {
+  try {
+    return repositoryWritePath(root, path)
+  } catch {
+    return path
+  }
+}
+
 export async function runRepairCommand(
   dir: string | undefined,
   options: RepairCommandOptions,
@@ -54,7 +64,9 @@ export async function runRepairCommand(
   // that --write and --patch must refuse.
   const producesChanges = options.write || options.patch
   for (const path of paths) {
-    const destination = producesChanges ? repositoryWritePath(root, path) : path
+    const destination = producesChanges
+      ? repositoryWritePath(root, path)
+      : reportPath(root, path)
     const file = relative(root, destination).replaceAll('\\', '/')
     const source = readFileSync(destination, 'utf8')
     const plan = planFrontmatterRepair(destination, source)

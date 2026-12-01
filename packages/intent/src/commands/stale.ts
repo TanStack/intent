@@ -10,7 +10,7 @@ import {
   readSkillSourcesConfig,
 } from '../core/source-policy.js'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
-import { detectPackageManager } from '../discovery/package-manager.js'
+import { detectIntentRunner } from '../discovery/package-manager.js'
 import { fail } from '../shared/cli-error.js'
 import { formatIntentCommand } from '../shared/command-runner.js'
 import { failureMessage } from './support.js'
@@ -102,7 +102,7 @@ export async function runStaleCommand(
 
   if (needsReview) {
     const command = formatIntentCommand(
-      detectPackageManager(targetDir),
+      detectIntentRunner(targetDir),
       'meta generate-skill',
     )
     console.log(
@@ -123,6 +123,7 @@ async function runGithubReview(
     writeStaleReviewWorkflowFiles,
   } = await import('../staleness/workflow-review.js')
   const packageLabel = options.packageLabel ?? 'workspace'
+  const packageManager = detectIntentRunner(targetDir)
 
   try {
     const { reports, workflowAdvisories } = await resolveFilteredReports(
@@ -133,7 +134,7 @@ async function runGithubReview(
       ...collectStaleReviewItems(reports),
       ...createWorkflowAdvisoryReviewItems(packageLabel, workflowAdvisories),
     ]
-    writeStaleReviewWorkflowFiles(items)
+    writeStaleReviewWorkflowFiles(items, { packageManager })
     if (items.length === 0) {
       console.log('No stale skills or coverage gaps found.')
     } else {
@@ -141,7 +142,7 @@ async function runGithubReview(
     }
   } catch (err) {
     const item = createFailedStaleReviewItem(packageLabel)
-    writeStaleReviewWorkflowFiles([item])
+    writeStaleReviewWorkflowFiles([item], { packageManager })
     console.log(`Intent stale check failed: ${failureMessage(err)}`)
     console.log('Wrote a review PR body so maintainers can inspect the logs.')
   }

@@ -1,6 +1,6 @@
 import { relative } from 'node:path'
 import { readSkillSourcesConfig } from '../../core/source-policy.js'
-import { detectPackageManager } from '../../discovery/package-manager.js'
+import { detectIntentRunner } from '../../discovery/package-manager.js'
 import { fail } from '../../shared/cli-error.js'
 import { formatIntentCommand } from '../../shared/command-runner.js'
 import {
@@ -21,12 +21,13 @@ import {
 } from './guidance.js'
 import { setupInitialPermissions } from './permissions.js'
 import type { IntentCoreOptions } from '../../core/index.js'
-import type { PackageManager, ScanResult } from '../../shared/types.js'
+import type { IntentRunner } from '../../shared/command-runner.js'
+import type { ScanResult } from '../../shared/types.js'
 import type { GlobalScanFlags } from '../support.js'
 import type { GuidanceNamespace } from './guidance.js'
 import type { PermissionPrompts, PermissionSetupResult } from './permissions.js'
 
-function buildInstallPrompt(packageManager: PackageManager): string {
+function buildInstallPrompt(packageManager: IntentRunner): string {
   const listCommand = formatIntentCommand(packageManager, 'list')
   const listGlobalCommand = formatIntentCommand(packageManager, 'list --global')
   const loadCommand = formatIntentCommand(
@@ -242,7 +243,7 @@ export async function runInstallCommand(
         '--maintainer cannot be combined with --map, --review, --print-prompt, --global, or --global-only.',
       )
     }
-    const generated = buildMaintainerGuidanceBlock(detectPackageManager())
+    const generated = buildMaintainerGuidanceBlock(detectIntentRunner())
     const namespace = 'intent-maintainer'
     if (options.dryRun) {
       const targetPath = resolveIntentSkillsBlockTargetPath(
@@ -293,7 +294,7 @@ export async function runInstallCommand(
         '--print-prompt cannot be combined with --map, --dry-run, --global, or --global-only.',
       )
     }
-    const prompt = buildInstallPrompt(detectPackageManager())
+    const prompt = buildInstallPrompt(detectIntentRunner())
     console.log(prompt)
     return
   }
@@ -306,7 +307,7 @@ export async function runInstallCommand(
       fail('--global and --global-only cannot be used without --map.')
     }
     const policy = readSkillSourcesConfig(process.cwd())
-    const packageManager = detectPackageManager()
+    const packageManager = detectIntentRunner()
     const generated = buildIntentSkillGuidanceBlock(packageManager)
     const guidanceOptions = {
       ...generated,
@@ -414,8 +415,9 @@ export async function runInstallCommand(
   }
 
   const discovered = await scanIntentsOrFail(coreOptions)
-  const scanResult = skipUnmappableSkills(discovered)
-  const generated = buildIntentSkillsBlock(scanResult)
+  const runner = detectIntentRunner()
+  const scanResult = skipUnmappableSkills(discovered, runner)
+  const generated = buildIntentSkillsBlock(scanResult, runner)
 
   if (options.dryRun) {
     if (generated.mappingCount === 0) {

@@ -15,7 +15,7 @@ import type { FileChange } from './files.js'
 import type { MaintainerProject, SkillEntry } from './project.js'
 
 // SKILL.md owns a skill's prerequisites and the tree holds the copy from the
-// last sync. The copy decides only when the file is gone.
+// last sync. The copy decides when the file is gone or cannot be parsed.
 function declaredRequires(
   project: MaintainerProject,
   entry: SkillEntry,
@@ -23,7 +23,7 @@ function declaredRequires(
   const path = skillPath(project, entry)
   if (!existsSync(path)) return entry.requires
   const frontmatter = parseFrontmatter(path)
-  return isRecord(frontmatter) ? frontmatter.requires : undefined
+  return isRecord(frontmatter) ? frontmatter.requires : entry.requires
 }
 
 // Retiring keeps the tree entry and the domain map history; only the status

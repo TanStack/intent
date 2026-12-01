@@ -183,6 +183,28 @@ coverage:
     },
   )
 
+  it.skipIf(process.getuid?.() === 0)(
+    'warns about an unreadable artifact directory instead of throwing',
+    () => {
+      writeArtifact('skill_tree.yaml', 'skills: []\n')
+      const dir = join(root, '_artifacts')
+      chmodSync(dir, 0o000)
+
+      try {
+        const artifacts = readIntentArtifacts(root)
+
+        expect(artifacts?.warnings).toEqual([
+          expect.objectContaining({
+            artifactPath: dir,
+            message: expect.stringContaining('Could not read'),
+          }),
+        ])
+      } finally {
+        chmodSync(dir, 0o755)
+      }
+    },
+  )
+
   it('warns about a symlinked artifact file instead of skipping it silently', () => {
     writeArtifact('real.txt', 'skills: []\n')
     symlinkSync(

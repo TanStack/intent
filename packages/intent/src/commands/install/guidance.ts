@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { writeChanges } from '../../maintainer/files.js'
@@ -8,6 +8,7 @@ import { repositoryWritePath } from '../../shared/write-path.js'
 import { isGeneratedMappingSkill } from '../../skills/categories.js'
 import { formatSkillUse } from '../../skills/use.js'
 import type { FileChange } from '../../maintainer/files.js'
+import type { IntentRunner } from '../../shared/command-runner.js'
 import type { ScanResult, SkillEntry } from '../../shared/types.js'
 
 export type GuidanceNamespace = 'intent-skills' | 'intent-maintainer'
@@ -189,7 +190,7 @@ function formatWhen(packageName: string, skill: SkillEntry): string {
 }
 
 function formatMappingLines(
-  packageManager: ScanResult['packageManager'],
+  packageManager: IntentRunner,
   packageName: string,
   skill: SkillEntry,
 ): Array<string> {
@@ -209,14 +210,17 @@ function formatMappingLines(
 // buildIntentSkillsBlock refuses a whole scan when one mapping cannot be
 // written as a safe command. `install --map` drops that skill and names it,
 // so one odd folder name does not block every other mapping.
-export function skipUnmappableSkills(scanResult: ScanResult): ScanResult {
+export function skipUnmappableSkills(
+  scanResult: ScanResult,
+  packageManager: IntentRunner = scanResult.packageManager,
+): ScanResult {
   const warnings = [...scanResult.warnings]
   const packages = scanResult.packages.map((pkg) => {
     const skills = pkg.skills.filter((skill) => {
       if (!isGeneratedMappingSkill(skill)) return true
 
       try {
-        formatMappingLines(scanResult.packageManager, pkg.name, skill)
+        formatMappingLines(packageManager, pkg.name, skill)
         return true
       } catch (err) {
         const skillUse = JSON.stringify(`${pkg.name}#${skill.name}`)
@@ -233,6 +237,7 @@ export function skipUnmappableSkills(scanResult: ScanResult): ScanResult {
 
 export function buildIntentSkillsBlock(
   scanResult: ScanResult,
+  packageManager: IntentRunner = scanResult.packageManager,
 ): IntentSkillsBlockResult {
   const lines = [
     INTENT_SKILLS_START,
@@ -246,11 +251,7 @@ export function buildIntentSkillsBlock(
       if (!isGeneratedMappingSkill(skill)) continue
 
       mappingCount++
-      const mappingLines = formatMappingLines(
-        scanResult.packageManager,
-        pkg.name,
-        skill,
-      )
+      const mappingLines = formatMappingLines(packageManager, pkg.name, skill)
       lines.push(...mappingLines)
     }
   }
@@ -267,7 +268,7 @@ export function buildIntentSkillsBlock(
 }
 
 export function buildIntentSkillGuidanceBlock(
-  packageManager: ScanResult['packageManager'] = 'unknown',
+  packageManager: IntentRunner = 'unknown',
 ): IntentSkillsBlockResult {
   const listCommand = formatIntentCommand(packageManager, 'list')
   const loadCommand = formatIntentCommand(
@@ -294,7 +295,7 @@ export function buildIntentSkillGuidanceBlock(
 }
 
 export function buildMaintainerGuidanceBlock(
-  packageManager: ScanResult['packageManager'] = 'unknown',
+  packageManager: IntentRunner = 'unknown',
 ): IntentSkillsBlockResult {
   const command = formatIntentCommand(packageManager, 'meta generate-skill')
   const reviewCommand = formatIntentCommand(
@@ -377,7 +378,8 @@ export function findOtherManagedBlockFiles(
   for (const file of SUPPORTED_AGENT_CONFIG_FILES) {
     const filePath = join(root, file)
     // A link to the target is the file that was updated, not a second copy.
-    if (!existsSync(filePath) || realpathSync(filePath) === target) continue
+    const isFile = statSync(filePath, { throwIfNoEntry: false })?.isFile()
+    if (!isFile || realpathSync(filePath) === target) continue
 
     const content = readFileSync(filePath, 'utf8')
     if (readManagedBlock(content, namespace).managedBlock) otherFiles.push(file)

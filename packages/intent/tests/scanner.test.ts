@@ -1041,6 +1041,39 @@ describe('scanForIntents', () => {
     expect(result.packages[0]!.packageRoot).toBe(scopedDir)
   })
 
+  it('chooses the highest version for two nested copies when only one host sits in a scoped directory', () => {
+    writeJson(join(root, 'package.json'), {
+      name: 'app',
+      private: true,
+      dependencies: { host: '1.0.0', '@scope/host': '1.0.0' },
+    })
+    for (const [hostDir, version] of [
+      [createDir(root, 'node_modules', 'host'), '1.0.0'],
+      [createDir(root, 'node_modules', '@scope', 'host'), '2.0.0'],
+    ] as const) {
+      writeJson(join(hostDir, 'package.json'), {
+        name: hostDir.includes('@scope') ? '@scope/host' : 'host',
+        version: '1.0.0',
+        dependencies: { '@s2/lib': version },
+      })
+      const libDir = createDir(hostDir, 'node_modules', '@s2', 'lib')
+      writeJson(join(libDir, 'package.json'), {
+        name: '@s2/lib',
+        version,
+        intent: { version: 1, repo: 'test/lib', docs: 'docs/' },
+      })
+      writeSkillMd(createDir(libDir, 'skills', 'core'), {
+        name: 'core',
+        description: `Lib ${version} skill`,
+      })
+    }
+
+    const result = scanForIntents(root)
+
+    expect(result.packages).toHaveLength(1)
+    expect(result.packages[0]!.version).toBe('2.0.0')
+  })
+
   it('lists a nested package by its own path when a different top-level copy exists', () => {
     writeJson(join(root, 'package.json'), {
       name: 'app',

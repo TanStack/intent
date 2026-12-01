@@ -137,10 +137,11 @@ const inlineLinkTail =
 const referenceDefinitionOpening =
   /^ {0,3}\[(?!\^)(?:\\.|[^\\[\]])+\]:[ \t]*(?:\r?\n[ \t]*)?/my
 
-// What may follow a definition's destination: an optional title, then the end
-// of the line.
+// What may follow a definition's destination: an optional title, which may
+// start on the next line, then the end of the line. A next line that is not a
+// title is the next definition, so the optional group gives it back.
 const referenceDefinitionTail =
-  /(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*(?:\r?\n|$)/y
+  /(?:(?:[ \t]+|[ \t]*\r?\n[ \t]*)(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)))?[ \t]*(?:\r?\n|$)/y
 
 interface LinkDestination {
   destination: string
@@ -182,22 +183,82 @@ function readLinkDestination(
 }
 
 // A code span or a link never runs past the block it is in. A blank line or
-// an ATX heading is a block of its own; a list item starts a new one.
+// an ATX heading is a block of its own; a block quote or a list item starts a
+// new one.
 const oneLineBlock = /^\s*$|^ {0,3}#{1,6}(?:[ \t]|$)/
-const listItemStart = /^\s*(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/
+const blockquoteStart = /^ {0,3}>/
+// Leading spaces, a bullet or an ordered marker, and the spaces before the
+// item's text. `* * *` and `- - -` are thematic breaks, not items. The
+// validate scanner reads items by the same rule.
+const listItemMarker = /^( *)(?!(?:[-*] *){3,}$)([-+*]|\d{1,9}[.)])( +|$)/
+
+// Only a bullet or `1.` followed by text may interrupt a paragraph.
+const paragraphInterruptingItem = /^ *(?:[-+*]|0*1[.)])[ \t]+\S/
 
 interface FenceLine {
   marker: string
   info: string
+  quoteDepth: number
+  // The spaces between the quote marks, if any, and the marker.
+  indent: number
 }
 
+const fenceOpening = /^((?: *> ?)*)( *)(`{3,}|~{3,})/
+
 function readFenceLine(line: string): FenceLine | null {
-  const match = /^\s*(`{3,}|~{3,})/.exec(line)
-  const marker = match?.[1]
+  const match = fenceOpening.exec(line)
+  const marker = match?.[3]
   if (!match || !marker) return null
 
-  const info = line.slice(match[0].length).trim()
-  return { marker, info }
+  // Not trim(): a no-break space after the marker is text, not padding.
+  const info = line.slice(match[0].length).replace(/^[ \t]+|[ \t]+$/g, '')
+  if (marker.startsWith('`') && info.includes('`')) return null
+
+  const quoteDepth = match[1]!.split('>').length - 1
+  return { marker, info, quoteDepth, indent: match[2]!.length }
+}
+
+interface OpenFence {
+  marker: string
+  quoteDepth: number
+  // The text column of the list item the fence is in, or 0.
+  itemColumn: number
+}
+
+const quoteMark = /^ *> ?/
+
+// The text of `line` that is inside the blockquote and list item of an open
+// fence. Null when the line is outside them, which ends the fence.
+function readFenceContainer(line: string, fence: OpenFence): string | null {
+  if (fence.quoteDepth === 0 && fence.itemColumn === 0) return line
+
+  let text = line
+  for (let depth = 0; depth < fence.quoteDepth; depth++) {
+    const mark = quoteMark.exec(text)
+    if (!mark) return null
+    text = text.slice(mark[0].length)
+  }
+  const outsideItem =
+    fence.itemColumn > 0 &&
+    /\S/.test(line) &&
+    line.search(/[^ ]/) < fence.itemColumn
+  return outsideItem ? null : text
+}
+
+// True when an odd run of backslashes precedes `index`, which makes the
+// character there literal text.
+function isEscaped(text: string, index: number): boolean {
+  let backslashes = 0
+  while (text[index - 1 - backslashes] === '\\') backslashes++
+  return backslashes % 2 === 1
+}
+
+function indexOfUnescaped(text: string, char: string, from: number): number {
+  let index = text.indexOf(char, from)
+  while (index !== -1 && isEscaped(text, index)) {
+    index = text.indexOf(char, index + 1)
+  }
+  return index
 }
 
 function rewriteMarkdownDestination({
@@ -260,14 +321,18 @@ function rewriteLinkDestination({
     destination: link.destination,
   })
   const closing = text.slice(link.destinationEnd, link.linkEnd)
-  if (link.angled || rewritten === link.destination) return rewritten + closing
+  if (rewritten === link.destination) return rewritten + closing
+
+  // Inside `<...>` a bracket of a directory name must be escaped.
+  const angledPath = rewritten.replaceAll(/[<>]/g, '\\$&')
+  if (link.angled) return angledPath + closing
 
   // A rewritten path can hold a space or an unpaired parenthesis (from a
   // directory name), and then it is only a destination inside `<...>`.
   const bareEnd = findBareDestinationEnd(rewritten, 0)
   return bareEnd === rewritten.length
     ? rewritten + closing
-    : `<${rewritten}>${closing}`
+    : `<${angledPath}>${closing}`
 }
 
 interface InlineRewriteRequest {
@@ -283,8 +348,8 @@ function rewriteInlineDestinations({
   let cursor = 0
 
   while (cursor < text.length) {
-    const nextCodeStart = text.indexOf('`', cursor)
-    const nextLinkStart = text.indexOf('[', cursor)
+    const nextCodeStart = indexOfUnescaped(text, '`', cursor)
+    const nextLinkStart = indexOfUnescaped(text, '[', cursor)
 
     if (nextLinkStart === -1) {
       output += text.slice(cursor)
@@ -383,14 +448,20 @@ export function rewriteLoadedSkillMarkdownDestinations({
     skillDir: dirname(skillFilePath),
     rewrittenDestinations: new Map(),
   }
-  let openFence: string | null = null
+  let openFence: OpenFence | null = null
+  // Text columns of the list items that are still open, outermost first.
+  const itemColumns: Array<number> = []
   // Prose lines of the block being read. A code span or a link can run over
   // several of them, so they are rewritten together.
   let paragraph = ''
+  // Whether the paragraph began on a list item line: the next item at the
+  // same level then ends it, whatever its number.
+  let paragraphIsItem = false
   let output = ''
   const takeRewrittenParagraph = (): string => {
     const rewritten = rewriteParagraphDestinations({ context, paragraph })
     paragraph = ''
+    paragraphIsItem = false
     return rewritten
   }
   const parts = content.split(/(\r?\n)/)
@@ -398,30 +469,71 @@ export function rewriteLoadedSkillMarkdownDestinations({
   for (let index = 0; index < parts.length; index += 2) {
     const line = parts[index] ?? ''
     const newline = parts[index + 1] ?? ''
-    const fence = readFenceLine(line)
 
     if (openFence !== null) {
-      output += line + newline
-      // A fence is a run of one character, so this holds only for a run of
-      // the opening character that is at least as long as the opening run.
-      const closesFence =
-        fence !== null &&
-        fence.info === '' &&
-        fence.marker.startsWith(openFence)
-      if (closesFence) openFence = null
-      continue
+      const text = readFenceContainer(line, openFence)
+      if (text !== null) {
+        output += line + newline
+        const closing = readFenceLine(text)
+        // A fence is a run of one character, so this holds only for a run of
+        // the opening character that is at least as long as the opening run.
+        const closesFence =
+          closing !== null &&
+          closing.info === '' &&
+          closing.marker.startsWith(openFence.marker)
+        if (closesFence) openFence = null
+        continue
+      }
+      // The line left the blockquote or list item that held the fence: the
+      // fence ends unclosed and the line is read as prose.
+      openFence = null
     }
 
-    if (fence) {
+    const lineIndent = line.search(/[^ ]/)
+    if (lineIndent !== -1) {
+      while ((itemColumns.at(-1) ?? 0) > lineIndent) itemColumns.pop()
+    }
+    // Indented by more than 3 spaces from its container, a line is code or
+    // paragraph text: it starts no list item, block quote, or fence.
+    const isContainerText = lineIndent - (itemColumns.at(-1) ?? 0) > 3
+    const item = isContainerText ? null : listItemMarker.exec(line)
+    let textColumn = 0
+    if (item) {
+      const padding = item[3]!.length
+      const hasText = item[0].length < line.length
+      const textOffset = hasText && padding <= 4 ? padding : 1
+      textColumn = item[1]!.length + item[2]!.length + textOffset
+      itemColumns.push(textColumn)
+    }
+
+    // A fence may open on the line of its list marker.
+    const fence = isContainerText
+      ? null
+      : readFenceLine(textColumn ? line.slice(textColumn) : line)
+    const itemColumn = itemColumns.at(-1) ?? 0
+    const isFenceOpening =
+      fence !== null &&
+      (fence.quoteDepth > 0
+        ? fence.indent <= 3
+        : textColumn + fence.indent - itemColumn <= 3)
+    if (fence && isFenceOpening) {
       output += takeRewrittenParagraph() + line + newline
-      openFence = fence.marker
+      openFence = {
+        marker: fence.marker,
+        quoteDepth: fence.quoteDepth,
+        itemColumn,
+      }
       continue
     }
 
     const isOneLineBlock = oneLineBlock.test(line)
-    if (isOneLineBlock || listItemStart.test(line)) {
-      output += takeRewrittenParagraph()
-    }
+    const endsParagraph =
+      isOneLineBlock ||
+      (!isContainerText && blockquoteStart.test(line)) ||
+      (item !== null &&
+        (paragraphIsItem || paragraphInterruptingItem.test(line)))
+    if (endsParagraph) output += takeRewrittenParagraph()
+    if (paragraph === '') paragraphIsItem = item !== null
     paragraph += line + newline
     if (isOneLineBlock) output += takeRewrittenParagraph()
   }

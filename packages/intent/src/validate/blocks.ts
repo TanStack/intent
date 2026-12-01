@@ -73,32 +73,45 @@ function codeFences(content: string): Array<CodeFence> {
     if (indent - itemColumn > 3) continue
 
     const item = listItemMarker.exec(line)
+    // A fence may open on the line of its list marker (`- ~~~ts`); the text
+    // after the marker is then read as a line of its own.
+    let textColumn = 0
     if (item) {
       const padding = item[3]!.length
       const hasText = item[0].length < line.length
       const textOffset = hasText && padding <= 4 ? padding : 1
-      itemColumns.push(item[1]!.length + item[2]!.length + textOffset)
-      continue
+      textColumn = item[1]!.length + item[2]!.length + textOffset
+      itemColumns.push(textColumn)
+      if (!hasText) continue
     }
+    const openItemColumn = itemColumns.at(-1) ?? 0
 
-    const opening = /^ *((?:> *)*>)?( *)(`{3,}|~{3,})(.*)$/.exec(line)
+    const fenceText = line.slice(textColumn)
+    const opening = /^ *((?:> *)*>)?( *)(`{3,}|~{3,})(.*)$/.exec(fenceText)
     if (!opening || (opening[3]![0] === '`' && opening[4]!.includes('`')))
       continue
+    const fenceLineIndent = textColumn + fenceText.search(/[^ ]/)
+    if (fenceLineIndent - openItemColumn > 3) continue
     const quoteDepth = (opening[1] ?? '').replaceAll(/[^>]/g, '').length
     const quoted = quoteDepth > 0
-    // One space after a `>` belongs to the blockquote marker.
-    const fenceIndent = quoted ? opening[2]!.length : indent
-    if (quoted && fenceIndent > 4) continue
+    if (quoted && opening[2]!.length > 4) continue
+    // One space after a `>` belongs to the blockquote marker, not the indent.
+    const fenceIndent = quoted
+      ? Math.max(0, opening[2]!.length - 1)
+      : fenceLineIndent
     const marker = opening[3]!
-    // A fence indented by up to 3 spaces was always read as a top-level one,
-    // whatever list item is open, and stays so: only a deeper fence is tied
-    // to its list item.
-    const containerColumn = quoted || indent <= 3 ? 0 : itemColumn
+    // A quoted fence ends where its quote or its list item ends; the item's
+    // text column is part of every line in it.
+    const containerColumn = quoted ? 0 : openItemColumn
     const quotes = `(?: *>){${quoteDepth}}`
     const insideContainer = new RegExp(
-      quoted ? `^${quotes}` : `^(?: {${containerColumn}}|\\s*$)`,
+      quoted
+        ? `^ {${openItemColumn}}${quotes}`
+        : `^(?: {${containerColumn}}|\\s*$)`,
     )
-    const dedent = new RegExp(`^${quotes} {0,${fenceIndent}}`)
+    const dedent = new RegExp(
+      `^${quotes}${quoted ? ' ?' : ''} {0,${fenceIndent}}`,
+    )
     const closingIndent = quoted ? 4 : containerColumn + 3
     const closingFence = new RegExp(
       `^${quotes} {0,${closingIndent}}(\`{3,}|~{3,})[ \\t]*$`,
@@ -144,16 +157,18 @@ const checkedLanguages = new Set([
   'javascript',
 ])
 // Link text may hold escaped brackets and one level of paired brackets. A
-// destination is either <...>, which may contain spaces, or a bare path. A
-// title in double quotes, single quotes, or parentheses may follow it. Only
-// the opening bracket is consumed, so an image inside the text is read too.
+// destination is either <...>, which may contain spaces, or a bare path whose
+// own parentheses pair up. A title in double quotes, single quotes, or
+// parentheses may follow it, and blanks may surround the whole. Only the
+// opening bracket is consumed, so an image inside the text is read too.
 const markdownLink =
-  /\[(?=(?:\\[\s\S]|[^\\[\]]|\[(?:\\[\s\S]|[^\\[\]])*\])*\]\((?:<([^>]*)>|([^)\s]+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\))/g
+  /\[(?=(?:\\[\s\S]|[^\\[\]]|\[(?:\\[\s\S]|[^\\[\]])*\])*\]\(\s*(?:<([^>]*)>|((?:[^()\s\\]|\\.|\((?:[^()\s\\]|\\.)*\))+))(?:\s+(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)))?\s*\))/g
 
 // Backtick runs of equal length with code between them. A code span cannot
-// run past its block, so it stops at a blank line, a list item, or a heading.
+// run past its block, so it stops at a blank line, a list item, a heading, or
+// a block quote. A backtick after an odd run of backslashes is literal text.
 const codeSpan =
-  /(?<!`)(`+)(?!`)(?:(?!\n[ \t]*(?:\n|$|[-+*][ \t]|\d{1,9}[.)][ \t]|#{1,6}[ \t]))[\s\S])*?(?<!`)\1(?!`)/g
+  /(?<!`)(?<!(?<!\\)(?:\\\\)*\\)(`+)(?!`)(?:(?!\n[ \t]*(?:\n|$|[-+*][ \t]|\d{1,9}[.)][ \t]|#{1,6}[ \t]|>))[\s\S])*?(?<!`)\1(?!`)/g
 
 // A link path is percent-encoded (`my%20notes.md` names `my notes.md`). A
 // path with a malformed escape (`100%.md`) names the file as written.
@@ -532,7 +547,11 @@ async function splitExamples(
       fence.start + 1 + fence.code.slice(0, split).split('\n').length - 1
     const eol = lines[fence.start]!.endsWith('\r\n') ? '\r\n' : '\n'
     const closing = lines[fence.end]!.replace(/\r?\n$/, '')
-    lines.splice(at, 0, `${closing}${eol}${eol}${lines[fence.start]}`)
+    // A blank line ends a blockquote, so the gap between the two fences
+    // carries the opener's quote marks.
+    const quotePrefix = /^ *(?:> ?)*>/.exec(lines[fence.start]!)?.[0] ?? ''
+    const separator = `${quotePrefix}${eol}`
+    lines.splice(at, 0, `${closing}${eol}${separator}${lines[fence.start]}`)
     suggestions.unshift({
       line: at + 1,
       message:
@@ -681,9 +700,11 @@ function libraryEntry(
 function workspacePaths(
   packageDir: string,
   fsCache: IntentFsCache,
-): Record<string, Array<string>> {
+  cached: WorkspacePaths | undefined,
+): WorkspacePaths {
   const context = resolveProjectContext({ cwd: packageDir })
   const workspaceRoot = context.workspaceRoot ?? packageDir
+  if (cached?.root === workspaceRoot) return cached
   const paths: Record<string, Array<string>> = {}
   for (const dir of resolveWorkspacePackages(
     workspaceRoot,
@@ -700,7 +721,7 @@ function workspacePaths(
       slash(join(dir, '*')),
     ]
   }
-  return paths
+  return { root: workspaceRoot, paths }
 }
 
 // True only when Git answers that it does not track the path. Without Git, or
@@ -724,9 +745,16 @@ function isUntracked(packageDir: string, path: string): boolean {
 // virtual files and path mappings are keyed the same way on Windows.
 const slash = (path: string) => path.replace(/\\/g, '/')
 
+interface WorkspacePaths {
+  root: string
+  paths: Record<string, Array<string>>
+}
+
 export interface SkillBlockCache {
-  workspacePaths?: Record<string, Array<string>>
-  sourceFiles?: Map<string, TS.SourceFile>
+  workspacePaths?: WorkspacePaths
+  // A source file belongs to the compiler that parsed it: another version
+  // cannot read it.
+  sourceFiles?: WeakMap<typeof TS, Map<string, TS.SourceFile>>
 }
 
 interface SkillBlockCheckOptions {
@@ -804,10 +832,12 @@ export async function checkSkillBlocks(
   blocks.forEach((block, index) =>
     virtual.set(`${virtualDir}/block-${index}.${block.extension}`, block),
   )
+  const workspace = workspacePaths(packageDir, fsCache, cache.workspacePaths)
+  cache.workspacePaths = workspace
   const compilerOptions = {
     ...exampleCompilerOptions,
     paths: {
-      ...(cache.workspacePaths ??= workspacePaths(packageDir, fsCache)),
+      ...workspace.paths,
       // A skill documenting another package (metadata.library) resolves that
       // package through the workspace or node_modules, not this package's entry.
       ...(ownsLibrary
@@ -855,7 +885,9 @@ export async function checkSkillBlocks(
   const fileExists = host.fileExists.bind(host)
   host.fileExists = (path) => virtual.has(path) || fileExists(path)
   host.readFile = (path) => virtual.get(path)?.code ?? readFile(path)
-  const sourceFiles = (cache.sourceFiles ??= new Map())
+  const compilerSourceFiles = (cache.sourceFiles ??= new WeakMap())
+  const sourceFiles = compilerSourceFiles.get(ts) ?? new Map()
+  compilerSourceFiles.set(ts, sourceFiles)
   host.getSourceFile = (path, languageVersion) => {
     const block = virtual.get(path)
     if (!block && sourceFiles.has(path)) return sourceFiles.get(path)
