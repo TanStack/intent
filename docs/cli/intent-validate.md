@@ -152,7 +152,11 @@ A skill can ship an `options.json` file beside its `SKILL.md` to declare choices
   "framework": {
     "question": "Which framework does this app use?",
     "choices": ["nextjs", "tanstack-start", "other"],
-    "default": "other"
+    "default": "other",
+    "references": {
+      "nextjs": "references/nextjs.md",
+      "tanstack-start": "references/tanstack-start.md"
+    }
   }
 }
 ```
@@ -161,6 +165,9 @@ A skill can ship an `options.json` file beside its `SKILL.md` to declare choices
 - `question` is a non-empty string
 - `choices` is a non-empty array of non-empty strings
 - `default` is one of `choices`; it applies when a project has not recorded a choice
+- `references` is optional. Each key is one of `choices`, and each value is a `references/<name>.md` path inside the skill directory that exists
+
+`intent load` appends the reference for a choice only when that choice is in effect. A reference file named in `options.json` therefore does not need a link from the `SKILL.md` body; the other [reference file](#reference-files) checks still apply to it. Keep guidance that applies to every project in `SKILL.md`, and move guidance for one choice into its reference.
 
 ### Artifacts
 

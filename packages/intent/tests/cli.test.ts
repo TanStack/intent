@@ -3893,7 +3893,10 @@ describe('cli commands', () => {
   })
 
   describe('validate options file', () => {
-    function writeOptionsFixture(options: unknown): void {
+    function writeOptionsFixture(
+      options: unknown,
+      references: Record<string, string> = {},
+    ): void {
       const root = mkdtempSync(join(realTmpdir, 'intent-cli-validate-options-'))
       tempDirs.push(root)
       writeJson(join(root, 'package.json'), {
@@ -3909,7 +3912,20 @@ describe('cli commands', () => {
         '---\nname: core\ndescription: Core guidance\n---\n\nGuide.\n',
       )
       writeJson(join(skillDir, 'options.json'), options)
+      for (const [path, content] of Object.entries(references)) {
+        mkdirSync(dirname(join(skillDir, path)), { recursive: true })
+        writeFileSync(join(skillDir, path), content)
+      }
       process.chdir(root)
+    }
+
+    const frameworkWithReference = {
+      framework: {
+        question: 'Which framework does this app use?',
+        choices: ['nextjs', 'other'],
+        default: 'other',
+        references: { nextjs: 'references/nextjs.md' },
+      },
     }
 
     it('rejects an option whose default is not one of its choices', async () => {
@@ -3927,6 +3943,23 @@ describe('cli commands', () => {
       )
     })
 
+    it('rejects an option reference that does not exist', async () => {
+      writeOptionsFixture(frameworkWithReference)
+
+      expect(await main(['validate'])).toBe(1)
+      expect(errorSpy.mock.calls.flat().join('\n')).toContain(
+        `${join('skills', 'core', 'options.json')}: Option "framework": reference "references/nextjs.md" does not exist`,
+      )
+    })
+
+    it('accepts a reference that only the options file names', async () => {
+      writeOptionsFixture(frameworkWithReference, {
+        'references/nextjs.md': '# Next.js setup\n',
+      })
+
+      expect(await main(['validate'])).toBe(0)
+    })
+
     it('accepts a well-formed options file', async () => {
       writeOptionsFixture({
         framework: {
@@ -3937,6 +3970,104 @@ describe('cli commands', () => {
       })
 
       expect(await main(['validate'])).toBe(0)
+    })
+  })
+
+  describe('configure command', () => {
+    const use = '@apollo/client#apollo-client'
+    const options = {
+      framework: {
+        question: 'Which framework does this app use?',
+        choices: ['nextjs', 'other'],
+        default: 'other',
+      },
+    }
+
+    function writeConfigureFixture(skillOptions?: unknown): string {
+      const root = mkdtempSync(join(realTmpdir, 'intent-cli-configure-'))
+      tempDirs.push(root)
+      writeFileSync(join(root, 'package.json'), '{\n\t"name": "app"\n}\n')
+      writeInstalledIntentPackage(root, {
+        name: '@apollo/client',
+        version: '4.0.0',
+        skillName: 'apollo-client',
+        description: 'Apollo Client guidance',
+      })
+      if (skillOptions !== undefined) {
+        writeJson(
+          join(
+            root,
+            'node_modules',
+            '@apollo',
+            'client',
+            'skills',
+            'apollo-client',
+            'options.json',
+          ),
+          skillOptions,
+        )
+      }
+      process.chdir(root)
+      return root
+    }
+
+    it('records a choice in package.json and reports where', async () => {
+      const root = writeConfigureFixture(options)
+
+      expect(await main(['configure', use, 'framework=nextjs'])).toBe(0)
+
+      const written = readFileSync(join(root, 'package.json'), 'utf8')
+      expect(JSON.parse(written)).toEqual({
+        name: 'app',
+        intent: { options: { [use]: { framework: 'nextjs' } } },
+      })
+      expect(written.startsWith('{\n\t"name": "app",\n\t"intent"')).toBe(true)
+      expect(logSpy).toHaveBeenCalledWith(
+        'Recorded framework=nextjs for @apollo/client#apollo-client in package.json.',
+      )
+    })
+
+    it('rejects a value that is not a declared choice and writes nothing', async () => {
+      const root = writeConfigureFixture(options)
+
+      expect(await main(['configure', use, 'framework=remix'])).toBe(1)
+
+      expect(errorSpy.mock.calls.flat().join('\n')).toContain(
+        'Option "framework" must be one of: nextjs, other. Received "remix".',
+      )
+      expect(readFileSync(join(root, 'package.json'), 'utf8')).toBe(
+        '{\n\t"name": "app"\n}\n',
+      )
+    })
+
+    it('rejects an option the skill does not declare', async () => {
+      writeConfigureFixture(options)
+
+      expect(await main(['configure', use, 'codegen=preset'])).toBe(1)
+
+      expect(errorSpy.mock.calls.flat().join('\n')).toContain(
+        'Skill "@apollo/client#apollo-client" has no option "codegen". Options: framework.',
+      )
+    })
+
+    it('prints the current choices when no choice is given', async () => {
+      writeConfigureFixture(options)
+
+      expect(await main(['configure', use])).toBe(0)
+
+      expect(logSpy.mock.calls.flat().join('\n')).toContain(
+        '- framework: other (default, not recorded). Which framework does this app use? Choices: nextjs, other.',
+      )
+    })
+
+    it('fails for a skill that declares no options', async () => {
+      writeConfigureFixture()
+
+      expect(await main(['configure', use, 'framework=nextjs'])).toBe(1)
+
+      expect(errorSpy.mock.calls.flat().join('\n')).toContain(
+        'Skill "@apollo/client#apollo-client" has no options.json.',
+      )
     })
   })
 

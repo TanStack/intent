@@ -11,8 +11,9 @@ import { resolveSkillUseFastPath } from './load-resolution.js'
 import { resolveProjectContext } from './project-context.js'
 import {
   SKILL_OPTIONS_FILE,
-  appendProjectOptions,
   readRecordedOptions,
+  resolveProjectOptions,
+  skillOptionKeys,
 } from './skill-options.js'
 import {
   checkLoadAllowed,
@@ -399,6 +400,28 @@ export function resolveIntentSkill(
   return resolveIntentSkillInCwd(resolveCoreCwd(options), use, options).result
 }
 
+type ResolvedSkill = ReturnType<typeof resolveIntentSkillInCwd>
+
+const FILE_NOT_FOUND = 'the file was not found'
+
+// Returns the reason as text when the file cannot be used.
+function readSkillFile(
+  resolved: ResolvedSkill,
+  file: string,
+): { path: string; text: string } | string {
+  const path = join(dirname(resolved.realResolvedPath), file)
+  if (!resolved.readFs.existsSync(path)) return FILE_NOT_FOUND
+
+  const realPath = resolved.readFs.realpathSync.native(path)
+  if (!isResolvedPathInsidePackageRoot(realPath, resolved.realPackageRoot)) {
+    return 'the file is outside the package'
+  }
+  return {
+    path: realPath,
+    text: resolved.readFs.readFileSync(realPath, 'utf8'),
+  }
+}
+
 export function loadIntentSkill(
   use: string,
   options: IntentCoreOptions = {},
@@ -411,43 +434,99 @@ export function loadIntentSkill(
     packageRoot: resolved.realPackageRoot,
     skillFilePath: resolved.realResolvedPath,
   })
-  const optionsFile = join(
-    dirname(resolved.realResolvedPath),
-    SKILL_OPTIONS_FILE,
-  )
-  if (!resolved.readFs.existsSync(optionsFile)) {
+  if (
+    !resolved.readFs.existsSync(
+      join(dirname(resolved.realResolvedPath), SKILL_OPTIONS_FILE),
+    )
+  ) {
     return { ...resolved.result, content }
   }
 
-  const optionsPath = resolved.readFs.realpathSync.native(optionsFile)
   const { packageName, skillName } = resolved.result
   const skillUse = formatSkillUse(packageName, skillName)
-  const projectOptions = isResolvedPathInsidePackageRoot(
-    optionsPath,
-    resolved.realPackageRoot,
+  const warnings = [...resolved.result.warnings]
+  const optionsFile = readSkillFile(resolved, SKILL_OPTIONS_FILE)
+  if (typeof optionsFile === 'string') {
+    warnings.push(
+      `Ignored ${SKILL_OPTIONS_FILE} for "${skillUse}": ${optionsFile}`,
+    )
+    return { ...resolved.result, content, warnings }
+  }
+
+  const projectOptions = resolveProjectOptions(
+    optionsFile.text,
+    skillUse,
+    readRecordedOptions(
+      cwd,
+      resolved.projectContext,
+      resolved.fsCache,
+      skillOptionKeys(packageName, skillName),
+    ),
   )
-    ? appendProjectOptions(
-        content,
-        resolved.readFs.readFileSync(optionsPath, 'utf8'),
-        skillUse,
-        readRecordedOptions(
-          cwd,
-          resolved.projectContext,
-          resolved.fsCache,
-          packageName,
-          skillName,
-        ),
+  warnings.push(...projectOptions.warnings)
+  if (!projectOptions.section) {
+    return { ...resolved.result, content, warnings }
+  }
+
+  const parts = [content.trimEnd(), projectOptions.section.trimEnd()]
+  for (const reference of projectOptions.references) {
+    const file = readSkillFile(resolved, reference)
+    if (typeof file === 'string') {
+      warnings.push(
+        `Ignored reference "${reference}" for "${skillUse}": ${file}`,
       )
-    : {
-        content,
-        warnings: [
-          `Ignored ${SKILL_OPTIONS_FILE} for "${skillUse}": the file is outside the package`,
-        ],
-      }
+      continue
+    }
+    parts.push(
+      rewriteLoadedSkillMarkdownDestinations({
+        content: file.text,
+        cwd,
+        packageRoot: resolved.realPackageRoot,
+        skillFilePath: file.path,
+      }).trimEnd(),
+    )
+  }
 
   return {
     ...resolved.result,
-    content: projectOptions.content,
-    warnings: [...resolved.result.warnings, ...projectOptions.warnings],
+    content: `${parts.join('\n\n')}\n`,
+    warnings,
+  }
+}
+
+export function readIntentSkillOptions(
+  use: string,
+  options: IntentCoreOptions = {},
+): {
+  use: string
+  keys: Array<string>
+  optionsText: string
+  recorded: Record<string, unknown>
+} {
+  const cwd = resolveCoreCwd(options)
+  const resolved = resolveIntentSkillInCwd(cwd, use, options)
+  const { packageName, skillName } = resolved.result
+  const skillUse = formatSkillUse(packageName, skillName)
+  const optionsFile = readSkillFile(resolved, SKILL_OPTIONS_FILE)
+  if (typeof optionsFile === 'string') {
+    throw new IntentCoreError(
+      'skill-options-not-found',
+      optionsFile === FILE_NOT_FOUND
+        ? `Skill "${skillUse}" has no ${SKILL_OPTIONS_FILE}.`
+        : `Cannot read ${SKILL_OPTIONS_FILE} for "${skillUse}": ${optionsFile}.`,
+    )
+  }
+
+  const keys = skillOptionKeys(packageName, skillName)
+  return {
+    use: skillUse,
+    keys,
+    optionsText: optionsFile.text,
+    recorded: readRecordedOptions(
+      cwd,
+      resolved.projectContext,
+      resolved.fsCache,
+      keys,
+    ),
   }
 }

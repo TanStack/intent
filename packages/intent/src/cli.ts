@@ -91,6 +91,19 @@ function createCli(
     })
 
   cli
+    .command(
+      'configure [use] [...choices]',
+      "Show or record this project's choices for a skill's options",
+    )
+    .usage('configure <use> [<option>=<choice>...]')
+    .example('configure @tanstack/query#core')
+    .example('configure @tanstack/query#core framework=nextjs')
+    .action(async (use: string | undefined, choices: Array<string>) => {
+      const { runConfigureCommand } = await import('./commands/configure.js')
+      runConfigureCommand(use, choices)
+    })
+
+  cli
     .command('meta [name]', 'List meta-skills, or print one by name')
     .usage('meta [name]')
     .example('meta')

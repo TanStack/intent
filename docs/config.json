@@ -52,6 +52,10 @@
           "to": "cli/intent-hooks"
         },
         {
+          "label": "intent configure",
+          "to": "cli/intent-configure"
+        },
+        {
           "label": "intent exclude",
           "to": "cli/intent-exclude"
         },

@@ -125,3 +125,4 @@ export type IntentCoreErrorCode =
   | 'skill-not-found'
   | 'skill-path-outside-package'
   | 'skill-file-not-found'
+  | 'skill-options-not-found'

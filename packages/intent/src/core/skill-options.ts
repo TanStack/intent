@@ -6,10 +6,11 @@ import type { ProjectContext } from './project-context.js'
 
 export const SKILL_OPTIONS_FILE = 'options.json'
 
-interface SkillOption {
+export interface SkillOption {
   question: string
   choices: Array<string>
   default: string
+  references?: Record<string, string>
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -18,6 +19,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isText(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== ''
+}
+
+export function isReferencePath(path: unknown): path is string {
+  return (
+    typeof path === 'string' &&
+    /^references\/.+\.md$/.test(path) &&
+    !path.includes('\\') &&
+    !path
+      .split('/')
+      .some((part) => part === '' || part === '.' || part === '..')
+  )
 }
 
 function optionProblem(value: unknown): string | undefined {
@@ -35,6 +47,16 @@ function optionProblem(value: unknown): string | undefined {
     !value.choices.includes(value.default)
   ) {
     return '"default" must be one of "choices"'
+  }
+  if (value.references === undefined) return undefined
+  if (!isRecord(value.references)) return '"references" must be an object'
+  for (const [choice, path] of Object.entries(value.references)) {
+    if (!value.choices.includes(choice)) {
+      return `"references" names "${choice}", which is not one of "choices"`
+    }
+    if (!isReferencePath(path)) {
+      return `the reference for "${choice}" must be a references/<name>.md path inside the skill directory`
+    }
   }
   return undefined
 }
@@ -63,16 +85,22 @@ export function parseSkillOptions(text: string): {
   return { options, errors }
 }
 
+// The canonical key first, then the short alias that `intent load` also accepts.
+export function skillOptionKeys(
+  packageName: string,
+  skillName: string,
+): Array<string> {
+  return skillNameVariants(packageName, skillName).map((name) =>
+    formatSkillUse(packageName, name),
+  )
+}
+
 export function readRecordedOptions(
   cwd: string,
   context: ProjectContext,
   fsCache: IntentFsCache,
-  packageName: string,
-  skillName: string,
+  keys: Array<string>,
 ): Record<string, unknown> {
-  const keys = skillNameVariants(packageName, skillName).map((name) =>
-    formatSkillUse(packageName, name),
-  )
   const recorded: Record<string, unknown> = {}
 
   for (const dir of getConfigDirs(cwd, context).reverse()) {
@@ -87,22 +115,22 @@ export function readRecordedOptions(
   return recorded
 }
 
-export function appendProjectOptions(
-  content: string,
+export function resolveProjectOptions(
   optionsText: string,
   use: string,
   recorded: Record<string, unknown>,
-): { content: string; warnings: Array<string> } {
+): { section: string; references: Array<string>; warnings: Array<string> } {
   const { options, errors } = parseSkillOptions(optionsText)
   if (errors.length > 0) {
     return {
-      content,
+      section: '',
+      references: [],
       warnings: [
         `Ignored ${SKILL_OPTIONS_FILE} for "${use}": ${errors.join('; ')}`,
       ],
     }
   }
-  if (options.length === 0) return { content, warnings: [] }
+  if (options.length === 0) return { section: '', references: [], warnings: [] }
 
   const warnings: Array<string> = []
   const declared = new Set(options.map(([name]) => name))
@@ -114,21 +142,69 @@ export function appendProjectOptions(
     }
   }
 
-  const lines = options.map(([name, option]) => {
+  const references = new Set<string>()
+  const rows = options.map(([name, option]) => {
     const value = recorded[name]
-    if (typeof value === 'string' && option.choices.includes(value)) {
-      return `- ${name}: ${value}`
-    }
-    if (value !== undefined) {
+    const isRecorded =
+      typeof value === 'string' && option.choices.includes(value)
+    const choice = isRecorded ? value : option.default
+    const reference = option.references?.[choice]
+    if (reference) references.add(reference)
+    if (!isRecorded && value !== undefined) {
       warnings.push(
         `intent.options for "${use}": "${name}" is ${JSON.stringify(value)}, which is not one of: ${option.choices.join(', ')}. Using the default.`,
       )
     }
-    return `- ${name}: ${option.default} (default, not recorded). ${option.question} Choices: ${option.choices.join(', ')}.`
+    return {
+      isRecorded,
+      line: isRecorded
+        ? `- ${name}: ${choice}`
+        : `- ${name}: ${choice} (default, not recorded). ${option.question} Choices: ${option.choices.join(', ')}.`,
+    }
   })
+  const lines = rows.map((row) => row.line)
+  if (rows.some((row) => !row.isRecorded)) {
+    lines.push(
+      '',
+      `To record a choice, check the repository or ask the user, then run \`intent configure ${use} <option>=<choice>\` with the same runner as \`intent load\`.`,
+    )
+  }
 
   return {
-    content: `${content.trimEnd()}\n\n## Project options\n\nChoices this project made for \`${use}\`, from \`intent.options\` in \`package.json\`. Follow the guidance that matches them.\n\n${lines.join('\n')}\n`,
+    section: `## Project options\n\nChoices this project made for \`${use}\`, from \`intent.options\` in \`package.json\`. Follow the guidance that matches them.\n\n${lines.join('\n')}\n`,
+    references: [...references],
     warnings,
   }
+}
+
+export function parseChoiceArguments(
+  args: Array<string>,
+  options: Array<[string, SkillOption]>,
+  use: string,
+): { choices: Record<string, string>; errors: Array<string> } {
+  const declared = new Map(options)
+  const choices: Record<string, string> = {}
+  const errors: Array<string> = []
+
+  for (const arg of args) {
+    const separator = arg.indexOf('=')
+    const name = arg.slice(0, separator)
+    const value = arg.slice(separator + 1)
+    const option = declared.get(name)
+    if (separator === -1) {
+      errors.push(`Invalid choice "${arg}": expected <option>=<choice>.`)
+    } else if (!option) {
+      errors.push(
+        `Skill "${use}" has no option "${name}". Options: ${[...declared.keys()].join(', ')}.`,
+      )
+    } else if (!option.choices.includes(value)) {
+      errors.push(
+        `Option "${name}" must be one of: ${option.choices.join(', ')}. Received "${value}".`,
+      )
+    } else {
+      choices[name] = value
+    }
+  }
+
+  return { choices, errors }
 }

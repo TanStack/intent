@@ -1368,6 +1368,8 @@ describe('loadIntentSkill — project options', () => {
         '- framework: tanstack-start',
         '- fragmentColocation: yes (default, not recorded). Set up fragment colocation? Choices: yes, no.',
         '',
+        'To record a choice, check the repository or ask the user, then run `intent configure @apollo/client#apollo-client <option>=<choice>` with the same runner as `intent load`.',
+        '',
       ].join('\n'),
     )
     expect(result.warnings).toEqual([])
@@ -1501,5 +1503,101 @@ describe('loadIntentSkill — project options', () => {
       '---\nname: "apollo-client"\ndescription: "Apollo Client guidance"\n---\n\nSkill content here.\n',
     )
     expect(result.warnings).toEqual([])
+  })
+
+  describe('reference text', () => {
+    const withReferences = {
+      framework: {
+        ...options.framework,
+        default: 'nextjs',
+        references: {
+          nextjs: 'references/nextjs.md',
+          'tanstack-start': 'references/tanstack-start.md',
+        },
+      },
+    }
+
+    function writeReferences(skillDir: string): void {
+      mkdirSync(join(skillDir, 'references'))
+      writeFileSync(
+        join(skillDir, 'references', 'nextjs.md'),
+        '# Next.js setup\n',
+      )
+      writeFileSync(
+        join(skillDir, 'references', 'tanstack-start.md'),
+        '# TanStack Start setup\n\nRead [streaming](streaming.md).\n',
+      )
+    }
+
+    it('appends only the reference for the recorded choice', () => {
+      writeReferences(writeApolloSkill(JSON.stringify(withReferences)))
+      writeJson(join(root, 'package.json'), {
+        name: 'app',
+        intent: { options: { [use]: { framework: 'tanstack-start' } } },
+      })
+
+      const result = loadIntentSkill(use, { cwd: root })
+
+      expect(result.content).toBe(
+        [
+          '---',
+          'name: "apollo-client"',
+          'description: "Apollo Client guidance"',
+          '---',
+          '',
+          'Skill content here.',
+          '',
+          '## Project options',
+          '',
+          'Choices this project made for `@apollo/client#apollo-client`, from `intent.options` in `package.json`. Follow the guidance that matches them.',
+          '',
+          '- framework: tanstack-start',
+          '',
+          '# TanStack Start setup',
+          '',
+          'Read [streaming](node_modules/@apollo/client/skills/apollo-client/references/streaming.md).',
+          '',
+        ].join('\n'),
+      )
+      expect(result.warnings).toEqual([])
+    })
+
+    it('appends the reference for the default when no choice is recorded', () => {
+      writeReferences(writeApolloSkill(JSON.stringify(withReferences)))
+
+      const { content } = loadIntentSkill(use, { cwd: root })
+
+      expect(content).toContain('# Next.js setup')
+      expect(content).not.toContain('# TanStack Start setup')
+    })
+
+    it('warns when the reference for a choice is missing', () => {
+      writeApolloSkill(JSON.stringify(withReferences))
+
+      const result = loadIntentSkill(use, { cwd: root })
+
+      expect(result.content).toContain('- framework: nextjs (default')
+      expect(result.warnings).toEqual([
+        'Ignored reference "references/nextjs.md" for "@apollo/client#apollo-client": the file was not found',
+      ])
+    })
+
+    it('ignores a reference that links outside the package', () => {
+      const skillDir = writeApolloSkill(JSON.stringify(withReferences))
+      mkdirSync(join(skillDir, 'references'))
+      mkdirSync(join(root, 'outside'))
+      writeFileSync(join(root, 'outside', 'secret.md'), 'outside text\n')
+      symlinkSync(
+        join(root, 'outside', 'secret.md'),
+        join(skillDir, 'references', 'nextjs.md'),
+      )
+
+      const result = loadIntentSkill(use, { cwd: root })
+
+      expect(result.content).not.toContain('outside text')
+      expect(result.warnings).toEqual([
+        'Ignored reference "references/nextjs.md" for "@apollo/client#apollo-client": the file is outside the package',
+      ])
+    })
   })
 })

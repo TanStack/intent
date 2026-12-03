@@ -185,6 +185,16 @@ Some skills give different guidance depending on choices your project has made, 
 
 Each key is a skill in `<package>#<skill>` form. Each value maps an option name to one of the choices the skill declares.
 
+Record a choice with [`intent configure`](../cli/intent-configure), or edit `package.json` directly:
+
+<!-- ::start:tabs variant="package-manager" mode="local-install" -->
+
+```text
+@tanstack/intent@latest configure @acme/client#setup framework=tanstack-start
+```
+
+<!-- ::end:tabs -->
+
 When a skill has an `options.json` file, `intent load` appends a `## Project options` section to its content. The section lists each recorded choice. For an option you have not recorded, it lists the skill's default with the question and the available choices:
 
 ```text
@@ -194,9 +204,13 @@ Choices this project made for `@acme/client#setup`, from `intent.options` in `pa
 
 - framework: tanstack-start
 - fragmentColocation: yes (default, not recorded). Set up fragment colocation? Choices: yes, no.
+
+To record a choice, check the repository or ask the user, then run `intent configure @acme/client#setup <option>=<choice>` with the same runner as `intent load`.
 ```
 
-Intent reads `options.json` as data. It does not run code from the package. A skill without `options.json` loads unchanged, even when `intent.options` has an entry for it.
+A skill can attach a reference file to a choice. `intent load` then appends the reference for each choice in effect, recorded or default, after the section. References for other choices are not included, so an agent receives only the guidance that applies to your project.
+
+Intent reads `options.json` and its references as data. It does not run code from the package. A skill without `options.json` loads unchanged, even when `intent.options` has an entry for it.
 
 ### Option warnings
 
@@ -207,5 +221,6 @@ Intent reads `options.json` as data. It does not run code from the package. A sk
 | A recorded value is not one of the declared choices | The skill's default applies. |
 | A recorded option is not declared by the skill | The entry is ignored. |
 | The skill's `options.json` is invalid or links outside its package | The skill loads without the section. |
+| A reference for a choice is missing or links outside its package | The section is kept; that reference is left out. |
 
 Maintainers can find the file format under [Options file](../cli/intent-validate#options-file).

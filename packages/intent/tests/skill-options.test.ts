@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { parseSkillOptions } from '../src/core/skill-options.js'
+import {
+  parseChoiceArguments,
+  parseSkillOptions,
+} from '../src/core/skill-options.js'
 
 describe('parseSkillOptions', () => {
   it('returns declared options in file order', () => {
@@ -46,7 +49,39 @@ describe('parseSkillOptions', () => {
       '{"framework":{"question":"Which?","choices":["a"]}}',
       'Option "framework": "default" must be one of "choices"',
     ],
+    [
+      'a reference for a value that is not a choice',
+      '{"framework":{"question":"Which?","choices":["a"],"default":"a","references":{"b":"references/b.md"}}}',
+      'Option "framework": "references" names "b", which is not one of "choices"',
+    ],
+    [
+      'a reference path that leaves the references folder',
+      '{"framework":{"question":"Which?","choices":["a"],"default":"a","references":{"a":"references/../a.md"}}}',
+      'Option "framework": the reference for "a" must be a references/<name>.md path inside the skill directory',
+    ],
   ])('rejects %s', (_case, text, error) => {
     expect(parseSkillOptions(text)).toEqual({ options: [], errors: [error] })
+  })
+})
+
+describe('parseChoiceArguments', () => {
+  const options: Parameters<typeof parseChoiceArguments>[1] = [
+    ['framework', { question: 'Which?', choices: ['a', 'b'], default: 'a' }],
+  ]
+
+  it('returns each declared choice by option name', () => {
+    expect(parseChoiceArguments(['framework=b'], options, 'pkg#skill')).toEqual(
+      {
+        choices: { framework: 'b' },
+        errors: [],
+      },
+    )
+  })
+
+  it('rejects an argument without an equals sign', () => {
+    expect(parseChoiceArguments(['framework'], options, 'pkg#skill')).toEqual({
+      choices: {},
+      errors: ['Invalid choice "framework": expected <option>=<choice>.'],
+    })
   })
 })

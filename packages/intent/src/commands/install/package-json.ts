@@ -21,6 +21,11 @@ export interface PreparedPackageSkillsUpdate {
   source: string
 }
 
+type PreparedPackageJsonUpdate = Pick<
+  PreparedPackageSkillsUpdate,
+  'content' | 'packageJsonPath' | 'source'
+>
+
 export interface PackageSkillsWriterRuntime {
   beforeReplace?: () => void
   rename?: (oldPath: string, newPath: string) => void
@@ -126,8 +131,40 @@ export function preparePackageSkillsUpdate(
   return { content, packageJsonPath, skills, source }
 }
 
+export function preparePackageOptionsUpdate(
+  packageJsonPath: string,
+  skillKeys: Array<string>,
+  choices: Record<string, string>,
+): PreparedPackageJsonUpdate {
+  const source = readFileSync(packageJsonPath, 'utf8')
+  const intent = parsePackageJson(source, packageJsonPath).intent as
+    Record<string, unknown> | undefined
+  const isObject = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === 'object' && !Array.isArray(value)
+  const invalid = new Error(
+    `Cannot update ${packageJsonPath}: intent.options must map each skill to an object.`,
+  )
+  const options = intent?.options ?? {}
+  if (!isObject(options)) throw invalid
+  // An entry under the short alias wins on read, so update it in place.
+  const key =
+    skillKeys.find((candidate) => candidate in options) ?? skillKeys[0]!
+  if (key in options && !isObject(options[key])) throw invalid
+
+  let content = source
+  for (const [name, value] of Object.entries(choices)) {
+    content = applyEdits(
+      content,
+      modify(content, ['intent', 'options', key, name], value, {
+        formattingOptions: formattingOptions(source),
+      }),
+    )
+  }
+  return { content, packageJsonPath, source }
+}
+
 export function writePreparedPackageSkillsUpdate(
-  update: PreparedPackageSkillsUpdate,
+  update: PreparedPackageJsonUpdate,
   runtime: PackageSkillsWriterRuntime = {},
 ): 'unchanged' | 'updated' {
   if (update.content === update.source) return 'unchanged'

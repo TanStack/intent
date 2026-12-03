@@ -18,6 +18,7 @@ import {
   writeIntentSkillsBlock,
 } from '../src/commands/install/guidance.js'
 import {
+  preparePackageOptionsUpdate,
   preparePackageSkillsUpdate,
   writePreparedPackageSkillsUpdate,
 } from '../src/commands/install/package-json.js'
@@ -808,5 +809,70 @@ describe('package.json permission writer', () => {
     ).toThrow('replacement failed')
     expect(readFileSync(targetPath, 'utf8')).toBe(source)
     expect(readdirSync(root)).toEqual(['package.json'])
+  })
+})
+
+describe('preparePackageOptionsUpdate', () => {
+  const keys = ['@apollo/client#client/setup', '@apollo/client#setup']
+
+  it('adds a choice under the canonical skill key and keeps other choices', () => {
+    const root = tempRoot()
+    const targetPath = join(root, 'package.json')
+    writeFileSync(
+      targetPath,
+      JSON.stringify({
+        name: 'app',
+        intent: {
+          skills: ['@apollo/client'],
+          options: { '@acme/other#core': { mode: 'strict' } },
+        },
+      }),
+    )
+
+    const update = preparePackageOptionsUpdate(targetPath, keys, {
+      framework: 'nextjs',
+    })
+
+    expect(parse(update.content)).toEqual({
+      name: 'app',
+      intent: {
+        skills: ['@apollo/client'],
+        options: {
+          '@acme/other#core': { mode: 'strict' },
+          '@apollo/client#client/setup': { framework: 'nextjs' },
+        },
+      },
+    })
+  })
+
+  it('updates the entry in place when it is recorded under the short skill name', () => {
+    const root = tempRoot()
+    const targetPath = join(root, 'package.json')
+    writeFileSync(
+      targetPath,
+      JSON.stringify({
+        intent: { options: { '@apollo/client#setup': { framework: 'other' } } },
+      }),
+    )
+
+    const update = preparePackageOptionsUpdate(targetPath, keys, {
+      framework: 'nextjs',
+    })
+
+    expect(parse(update.content)).toEqual({
+      intent: { options: { '@apollo/client#setup': { framework: 'nextjs' } } },
+    })
+  })
+
+  it('rejects intent.options that is not an object of skill entries', () => {
+    const root = tempRoot()
+    const targetPath = join(root, 'package.json')
+    const source = '{"intent":{"options":["@apollo/client#setup"]}}'
+    writeFileSync(targetPath, source)
+
+    expect(() =>
+      preparePackageOptionsUpdate(targetPath, keys, { framework: 'nextjs' }),
+    ).toThrow('intent.options must map each skill to an object')
+    expect(readFileSync(targetPath, 'utf8')).toBe(source)
   })
 })
