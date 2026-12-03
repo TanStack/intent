@@ -132,6 +132,22 @@ describe('command work budgets', () => {
     ).toHaveLength(0)
   })
 
+  it('skips lstat on plain package directories in the nested node_modules walk', () => {
+    write(join(root, 'package.json'), JSON.stringify({ name: 'consumer' }))
+    const outerDir = join(root, 'node_modules', 'outer')
+    write(
+      join(outerDir, 'package.json'),
+      JSON.stringify({ name: 'outer', version: '1.0.0' }),
+    )
+    writePackage(join(outerDir, 'node_modules', 'example'), 'example')
+    vi.clearAllMocks()
+
+    expect(listIntentSkills({ cwd: root }).skills).toHaveLength(1)
+    expect(
+      vi.mocked(lstatSync).mock.calls.filter(([path]) => path === outerDir),
+    ).toHaveLength(0)
+  })
+
   it('indexes each skill path once when matching many artifact entries by name', async () => {
     write(
       join(root, 'package.json'),
