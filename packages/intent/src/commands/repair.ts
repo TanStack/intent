@@ -64,12 +64,16 @@ export async function runRepairCommand(
   // that --write and --patch must refuse.
   const producesChanges = options.write || options.patch
   const exampleRepairs = createExampleRepairs(root)
+  // The session closes after the last file, so a failed close is reported
+  // against it.
+  let lastFile: string | undefined
   try {
     for (const path of paths) {
       const destination = producesChanges
         ? repositoryWritePath(root, path)
         : reportPath(root, path)
       const file = relative(root, destination).replaceAll('\\', '/')
+      lastFile = file
       const source = readFileSync(destination, 'utf8')
       const plan = planFrontmatterRepair(destination, source)
       report.problems.push(
@@ -89,7 +93,9 @@ export async function runRepairCommand(
         proposed.push({ path: destination, source, content: examples.content })
     }
   } finally {
-    await exampleRepairs.close()
+    const closeFailure = await exampleRepairs.close()
+    if (closeFailure && lastFile !== undefined)
+      report.problems.push({ file: lastFile, message: closeFailure })
   }
   if (options.write) writeChanges(root, changes)
   if (options.patch) process.stdout.write(renderRepairPatch(root, proposed))

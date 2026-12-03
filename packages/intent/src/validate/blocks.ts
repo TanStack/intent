@@ -502,11 +502,14 @@ interface ExampleRepairPlan {
 interface NativeRepairSession {
   compiler: NativeCompiler
   parser: ExampleParser
+  version: string
 }
 
 export interface ExampleRepairs {
   plan: (content: string) => Promise<ExampleRepairPlan>
-  close: () => Promise<void>
+  // Resolves to a problem message when the compiler fails to close; the
+  // native API is unstable, so a failed close never stops a repair run.
+  close: () => Promise<string | undefined>
 }
 
 // These are suggestions for review, not automatic fixes: BEFORE/AFTER can
@@ -516,10 +519,16 @@ export interface ExampleRepairs {
 export function createExampleRepairs(root: string): ExampleRepairs {
   let session: NativeRepairSession | undefined
 
-  async function close(): Promise<void> {
+  async function close(): Promise<string | undefined> {
     const ended = session
     session = undefined
-    await ended?.compiler.close()
+    if (!ended) return undefined
+    try {
+      await ended.compiler.close()
+      return undefined
+    } catch (error) {
+      return `TypeScript ${ended.version} could not close its compiler: ${errorMessage(error)}`
+    }
   }
 
   async function plan(content: string): Promise<ExampleRepairPlan> {
@@ -558,13 +567,16 @@ export function createExampleRepairs(root: string): ExampleRepairs {
         session = {
           compiler,
           parser: nativeParser(native, virtualDir, compiler.open),
+          version: ts.version,
         }
       }
       return await splitExamples(lines, fences, session.parser)
     } catch (error) {
-      await close()
+      // The parse failure is the reason; a failed close is reported with it.
+      const parseFailure = `TypeScript ${ts.version} could not parse the examples: ${errorMessage(error)}`
+      const closeFailure = await close()
       return skip(
-        `TypeScript ${ts.version} could not parse the examples: ${errorMessage(error)}`,
+        closeFailure ? `${parseFailure}; ${closeFailure}` : parseFailure,
       )
     }
   }

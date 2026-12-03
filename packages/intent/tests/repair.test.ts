@@ -343,6 +343,59 @@ it('starts one TypeScript 7 compiler process and opens two projects per fence fo
   expect(opened).toHaveBeenCalledTimes(names.length * 2)
 })
 
+it('reports a parse failure and a failed compiler close together when TypeScript 7 fails', async () => {
+  linkTypeScript7()
+  const { API } = await import('typescript7/unstable/async')
+  const realClose = API.prototype.close
+  vi.spyOn(API.prototype, 'updateSnapshot').mockRejectedValue(
+    new Error('snapshot failed'),
+  )
+  vi.spyOn(API.prototype, 'close').mockImplementation(async function (
+    this: InstanceType<typeof API>,
+  ) {
+    await realClose.call(this)
+    throw new Error('pipe closed')
+  })
+  const content =
+    '```ts\n// BEFORE\nconst count = 1\n// AFTER\nconst count = 2\n```\n'
+
+  const result = await planExampleRepairs(root, content)
+
+  expect(result.suggestions).toEqual([])
+  expect(result.skipped).toMatch(
+    /could not parse the examples: snapshot failed; TypeScript \S+ could not close its compiler: pipe closed$/,
+  )
+})
+
+it('reports a TypeScript 7 compiler that fails to close as a problem and still prints the report', async () => {
+  linkTypeScript7()
+  write(
+    'skills/alpha/SKILL.md',
+    '---\nname: alpha\ndescription: Use when testing.\n---\n```ts\n// BEFORE\nconst count = 1\n// AFTER\nconst count = 2\n```\n',
+  )
+  const { API } = await import('typescript7/unstable/async')
+  const realClose = API.prototype.close
+  vi.spyOn(API.prototype, 'close').mockImplementation(async function (
+    this: InstanceType<typeof API>,
+  ) {
+    await realClose.call(this)
+    throw new Error('pipe closed')
+  })
+
+  expect(await main(['repair', '--json'])).toBe(1)
+
+  const result = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0])
+  expect(result.suggestions).toHaveLength(1)
+  expect(result.problems).toEqual([
+    {
+      file: 'skills/alpha/SKILL.md',
+      message: expect.stringMatching(
+        /^TypeScript \S+ could not close its compiler: pipe closed$/,
+      ),
+    },
+  ])
+})
+
 it('reports example suggestions as unavailable when TypeScript 7 has no compiler API Intent can use', async () => {
   fakeTypeScript7()
   const content =
