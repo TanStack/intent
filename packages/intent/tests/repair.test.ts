@@ -307,6 +307,26 @@ describe.each(['TypeScript 6', 'TypeScript 7'])('with %s', (compiler) => {
   })
 })
 
+it('starts one TypeScript 7 compiler process and opens two projects per fence for a whole repair run', async () => {
+  linkTypeScript7()
+  const names = ['alpha', 'beta', 'gamma']
+  for (const name of names)
+    write(
+      `skills/${name}/SKILL.md`,
+      `---\nname: ${name}\ndescription: Use when testing.\n---\n\`\`\`ts\n// BEFORE\nconst count = 1\n// AFTER\nconst count = 2\n\`\`\`\n`,
+    )
+  const { API } = await import('typescript7/unstable/async')
+  const closed = vi.spyOn(API.prototype, 'close')
+  const opened = vi.spyOn(API.prototype, 'updateSnapshot')
+
+  expect(await main(['repair', '--json'])).toBe(0)
+
+  const result = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0])
+  expect(result.suggestions).toHaveLength(names.length)
+  expect(closed).toHaveBeenCalledTimes(1)
+  expect(opened).toHaveBeenCalledTimes(names.length * 2)
+})
+
 it('reports example suggestions as unavailable when TypeScript 7 has no compiler API Intent can use', async () => {
   fakeTypeScript7()
   const content =

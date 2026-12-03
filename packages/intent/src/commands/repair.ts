@@ -6,7 +6,7 @@ import { writeChanges } from '../maintainer/files.js'
 import { fail } from '../shared/cli-error.js'
 import { renderRepairPatch } from '../shared/patch.js'
 import { repositoryWritePath } from '../shared/write-path.js'
-import { planExampleRepairs } from '../validate/blocks.js'
+import { createExampleRepairs } from '../validate/blocks.js'
 import { planFrontmatterRepair } from '../validate/repairs.js'
 import {
   collectDefaultSkillsDirs,
@@ -63,29 +63,33 @@ export async function runRepairCommand(
   // A report-only run changes no file, so it may read a skills directory
   // that --write and --patch must refuse.
   const producesChanges = options.write || options.patch
-  for (const path of paths) {
-    const destination = producesChanges
-      ? repositoryWritePath(root, path)
-      : reportPath(root, path)
-    const file = relative(root, destination).replaceAll('\\', '/')
-    const source = readFileSync(destination, 'utf8')
-    const plan = planFrontmatterRepair(destination, source)
-    report.problems.push(...plan.problems.map((message) => ({ file, message })))
-    if (plan.change) {
-      changes.push(plan.change)
-      report.repairs.push({ file, changes: plan.changes })
+  const exampleRepairs = createExampleRepairs(root)
+  try {
+    for (const path of paths) {
+      const destination = producesChanges
+        ? repositoryWritePath(root, path)
+        : reportPath(root, path)
+      const file = relative(root, destination).replaceAll('\\', '/')
+      const source = readFileSync(destination, 'utf8')
+      const plan = planFrontmatterRepair(destination, source)
+      report.problems.push(
+        ...plan.problems.map((message) => ({ file, message })),
+      )
+      if (plan.change) {
+        changes.push(plan.change)
+        report.repairs.push({ file, changes: plan.changes })
+      }
+      const examples = await exampleRepairs.plan(plan.change?.content ?? source)
+      report.suggestions.push(
+        ...examples.suggestions.map((suggestion) => ({ file, ...suggestion })),
+      )
+      if (examples.skipped)
+        report.problems.push({ file, message: examples.skipped })
+      if (examples.content !== source)
+        proposed.push({ path: destination, source, content: examples.content })
     }
-    const examples = await planExampleRepairs(
-      root,
-      plan.change?.content ?? source,
-    )
-    report.suggestions.push(
-      ...examples.suggestions.map((suggestion) => ({ file, ...suggestion })),
-    )
-    if (examples.skipped)
-      report.problems.push({ file, message: examples.skipped })
-    if (examples.content !== source)
-      proposed.push({ path: destination, source, content: examples.content })
+  } finally {
+    await exampleRepairs.close()
   }
   if (options.write) writeChanges(root, changes)
   if (options.patch) process.stdout.write(renderRepairPatch(root, proposed))
