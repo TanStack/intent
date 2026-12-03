@@ -67,6 +67,8 @@ export function parseFrontmatter(
   return parseFrontmatterResult(filePath, fs).frontmatter
 }
 
+const OPENING_FENCE = /^\uFEFF?---\r?\n/
+
 /** Max bytes read when probing a file's leading frontmatter region. */
 const FRONTMATTER_READ_LIMIT = 16 * 1024
 /** Reused across calls; safe because reads are synchronous and single-threaded. */
@@ -98,9 +100,11 @@ function readFrontmatterRegion(
       )
       const region = frontmatterBuffer.toString('utf8', 0, bytesRead)
       // A full buffer means the file may extend past the probe window; only
-      // trust the bounded read when it captured the closing fence.
+      // trust the bounded read when it captured the closing fence. A file that
+      // does not open with a fence has no frontmatter, so its rest is not read.
       const truncated =
         bytesRead === FRONTMATTER_READ_LIMIT &&
+        OPENING_FENCE.test(region) &&
         !/\r?\n---[ \t]*\r?\n/.test(region.slice(3))
       // The positional probe leaves the descriptor at offset zero. Keep the
       // full-read fallback on that descriptor so replacement cannot redirect it.
