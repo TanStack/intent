@@ -378,6 +378,10 @@ export async function setupInitialPermissions({
       return { status: 'canceled' }
     }
     assertPolicyUnchanged()
+    // `intent list` shows a skill whose name cannot be shown here, so the
+    // install command counts those with its own scan.
+    const isCountExact =
+      review || !discoveredSkills.some((skill) => skill.unshowable)
     const unchanged =
       initial !== undefined &&
       JSON.stringify(skills) === JSON.stringify(initial) &&
@@ -387,7 +391,7 @@ export async function setupInitialPermissions({
       status: unchanged
         ? 'unchanged'
         : writePreparedPackageSkillsUpdate(update),
-      available: review
+      available: isCountExact
         ? { skills: enabled.length, packages: packageCount }
         : undefined,
     }

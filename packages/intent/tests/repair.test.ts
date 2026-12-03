@@ -14,7 +14,23 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Document, parse } from 'yaml'
 import { main } from '../src/cli.js'
-import { planExampleRepairs } from '../src/validate/blocks.js'
+import { createExampleRepairs } from '../src/validate/blocks.js'
+import type { ExampleRepairs } from '../src/validate/blocks.js'
+
+type ExampleRepairPlan = Awaited<ReturnType<ExampleRepairs['plan']>>
+
+// One file through its own repair session, opened and closed around it.
+async function planExampleRepairs(
+  root: string,
+  content: string,
+): Promise<ExampleRepairPlan> {
+  const examples = createExampleRepairs(root)
+  try {
+    return await examples.plan(content)
+  } finally {
+    await examples.close()
+  }
+}
 
 let root: string
 let previousCwd: string
@@ -305,6 +321,79 @@ describe.each(['TypeScript 6', 'TypeScript 7'])('with %s', (compiler) => {
     )
     expect(existsSync(join(root, '.intent'))).toBe(false)
   })
+})
+
+it('starts one TypeScript 7 compiler process and opens two projects per fence for a whole repair run', async () => {
+  linkTypeScript7()
+  const names = ['alpha', 'beta', 'gamma']
+  for (const name of names)
+    write(
+      `skills/${name}/SKILL.md`,
+      `---\nname: ${name}\ndescription: Use when testing.\n---\n\`\`\`ts\n// BEFORE\nconst count = 1\n// AFTER\nconst count = 2\n\`\`\`\n`,
+    )
+  const { API } = await import('typescript7/unstable/async')
+  const closed = vi.spyOn(API.prototype, 'close')
+  const opened = vi.spyOn(API.prototype, 'updateSnapshot')
+
+  expect(await main(['repair', '--json'])).toBe(0)
+
+  const result = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0])
+  expect(result.suggestions).toHaveLength(names.length)
+  expect(closed).toHaveBeenCalledTimes(1)
+  expect(opened).toHaveBeenCalledTimes(names.length * 2)
+})
+
+it('reports a parse failure and a failed compiler close together when TypeScript 7 fails', async () => {
+  linkTypeScript7()
+  const { API } = await import('typescript7/unstable/async')
+  const realClose = API.prototype.close
+  vi.spyOn(API.prototype, 'updateSnapshot').mockRejectedValue(
+    new Error('snapshot failed'),
+  )
+  vi.spyOn(API.prototype, 'close').mockImplementation(async function (
+    this: InstanceType<typeof API>,
+  ) {
+    await realClose.call(this)
+    throw new Error('pipe closed')
+  })
+  const content =
+    '```ts\n// BEFORE\nconst count = 1\n// AFTER\nconst count = 2\n```\n'
+
+  const result = await planExampleRepairs(root, content)
+
+  expect(result.suggestions).toEqual([])
+  expect(result.skipped).toMatch(
+    /could not parse the examples: snapshot failed; TypeScript \S+ could not close its compiler: pipe closed$/,
+  )
+})
+
+it('reports a TypeScript 7 compiler that fails to close as a problem and still prints the report', async () => {
+  linkTypeScript7()
+  write(
+    'skills/alpha/SKILL.md',
+    '---\nname: alpha\ndescription: Use when testing.\n---\n```ts\n// BEFORE\nconst count = 1\n// AFTER\nconst count = 2\n```\n',
+  )
+  const { API } = await import('typescript7/unstable/async')
+  const realClose = API.prototype.close
+  vi.spyOn(API.prototype, 'close').mockImplementation(async function (
+    this: InstanceType<typeof API>,
+  ) {
+    await realClose.call(this)
+    throw new Error('pipe closed')
+  })
+
+  expect(await main(['repair', '--json'])).toBe(1)
+
+  const result = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0])
+  expect(result.suggestions).toHaveLength(1)
+  expect(result.problems).toEqual([
+    {
+      file: 'skills/alpha/SKILL.md',
+      message: expect.stringMatching(
+        /^TypeScript \S+ could not close its compiler: pipe closed$/,
+      ),
+    },
+  ])
 })
 
 it('reports example suggestions as unavailable when TypeScript 7 has no compiler API Intent can use', async () => {

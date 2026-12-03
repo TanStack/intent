@@ -111,9 +111,6 @@ export async function runListCommand(
     return
   }
 
-  const { computeSkillNameWidth, printSkillTree, printTable } =
-    await import('../shared/display.js')
-
   if (result.packages.length === 0) {
     console.log('No intent-enabled packages found.')
     if (options.showHidden) {
@@ -126,6 +123,9 @@ export async function runListCommand(
     printNotices(result.notices, noticeOptions)
     return
   }
+
+  const { computeSkillNameWidth, printSkillTree, printTable } =
+    await import('../shared/display.js')
 
   const packageNoun = result.packages.length === 1 ? 'package' : 'packages'
   const skillNoun = result.skills.length === 1 ? 'skill' : 'skills'

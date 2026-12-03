@@ -1,11 +1,12 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   parseFrontmatter,
   parseFrontmatterResult,
 } from '../src/shared/frontmatter.js'
+import { nodeReadFs } from '../src/shared/fs-identity.js'
 
 let root: string
 
@@ -14,6 +15,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -41,6 +43,29 @@ describe('parseFrontmatter', () => {
     const path = write('large-body.md', `---\nname: big\n---\n\n${body}\n`)
 
     expect(parseFrontmatter(path)).toEqual({ name: 'big' })
+  })
+
+  it('does not read the rest of a large file that has no frontmatter', () => {
+    const path = write(
+      'large-plain.md',
+      `# Title\n\n${'x'.repeat(64 * 1024)}\n`,
+    )
+    const readFileSync = vi.spyOn(nodeReadFs, 'readFileSync')
+
+    expect(parseFrontmatter(path, nodeReadFs)).toBeNull()
+    expect(readFileSync).not.toHaveBeenCalled()
+  })
+
+  it('reads the whole file when its frontmatter exceeds the bounded read probe', () => {
+    const longValue = 'y'.repeat(32 * 1024)
+    const path = write(
+      'large-fence.md',
+      `---\nname: big\ndescription: ${longValue}\n---\n\nBody.\n`,
+    )
+    const readFileSync = vi.spyOn(nodeReadFs, 'readFileSync')
+
+    expect(parseFrontmatter(path, nodeReadFs)?.name).toBe('big')
+    expect(readFileSync).toHaveBeenCalledTimes(1)
   })
 
   it('parses frontmatter that exceeds the bounded read probe', () => {

@@ -59,17 +59,17 @@ function readPackageEntries(
 
 function forEachPackageDir(
   nodeModulesDir: string,
-  visit: (packageDir: string) => void,
+  visit: (packageDir: string, entry: Dirent<string>) => void,
   onUnreadableDir?: UnreadableDirHandler,
 ): void {
   for (const entry of readPackageEntries(nodeModulesDir, onUnreadableDir)) {
     const dirPath = join(nodeModulesDir, entry.name)
     if (entry.name.startsWith('@')) {
       for (const scoped of readPackageEntries(dirPath, onUnreadableDir)) {
-        visit(join(dirPath, scoped.name))
+        visit(join(dirPath, scoped.name), scoped)
       }
     } else if (!entry.name.startsWith('.')) {
-      visit(dirPath)
+      visit(dirPath, entry)
     }
   }
 }
@@ -96,8 +96,12 @@ export function listNestedNodeModulesPackageDirs(
   const visitedNodeModulesDirs = new Set<string>()
   const visitedPackageDirs = new Set<string>()
 
-  function addPackageDir(packageDir: string): void {
-    const key = getFsIdentity(packageDir)
+  function addPackageDir(packageDir: string, entry: Dirent<string>): void {
+    // A directory that is not a link is its own identity, so the lstat that
+    // getFsIdentity would run is skipped for it.
+    const key = entry.isSymbolicLink()
+      ? getFsIdentity(packageDir)
+      : resolve(packageDir)
     if (visitedPackageDirs.has(key)) return
     visitedPackageDirs.add(key)
 

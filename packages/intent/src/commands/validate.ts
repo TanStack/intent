@@ -423,13 +423,25 @@ export async function runValidateCommand(
   }
 }
 
+// The re-run after --fix or --set-version validates the same package files,
+// so it starts from what the first run learned. Only SKILL.md frontmatter
+// changes between the two runs.
+interface ValidationCaches {
+  fsCache: IntentFsCache
+  blockCache: SkillBlockCache
+}
+
 async function runValidateCommandInternal(
   dir: string | undefined,
   options: ValidateCommandOptions,
   additionalDirs: Array<string>,
   exampleSummaries: Map<string, string> | undefined,
+  caches: ValidationCaches = {
+    fsCache: createIntentFsCache(),
+    blockCache: {},
+  },
 ): Promise<ValidationOutcome> {
-  const fsCache = createIntentFsCache()
+  const { fsCache, blockCache } = caches
   const { findSkillFiles } = fsCache
   // Explicit directories are validated in one run, so a caller with several
   // skills roots gets every error in one report and one summary.
@@ -457,7 +469,6 @@ async function runValidateCommandInternal(
   const errors: Array<ValidationIssue> = []
   const warnings: Array<string> = []
   const skippedBlockChecks = new Set<string>()
-  const blockCache: SkillBlockCache = {}
   const fixPlans: Array<FrontmatterFixPlan> = []
   const setVersionPaths: Array<string> = []
   let validatedCount = 0
@@ -902,6 +913,7 @@ async function runValidateCommandInternal(
       },
       additionalDirs,
       exampleSummaries,
+      caches,
     )
   }
 

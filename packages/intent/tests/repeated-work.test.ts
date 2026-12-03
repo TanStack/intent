@@ -12,6 +12,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -24,6 +25,8 @@ import {
 import { rewriteLoadedSkillMarkdownDestinations } from '../src/core/markdown.js'
 import { nodeReadFs } from '../src/shared/fs-identity.js'
 import { checkStaleness } from '../src/staleness/check.js'
+import { describeSkillExamples } from '../src/validate/blocks.js'
+import { permissionPrompts } from './fixtures/permissions.js'
 import type * as NodeFs from 'node:fs'
 import type * as NodePath from 'node:path'
 
@@ -35,6 +38,9 @@ vi.mock('node:fs', async (importOriginal) => {
     readFileSync: vi.fn(fs.readFileSync),
     readdirSync: vi.fn(fs.readdirSync),
     lstatSync: vi.fn(fs.lstatSync),
+    realpathSync: Object.assign(vi.fn(fs.realpathSync), {
+      native: fs.realpathSync.native,
+    }),
   }
 })
 
@@ -129,6 +135,68 @@ describe('command work budgets', () => {
     expect(listIntentSkills({ cwd: root }).skills).toHaveLength(1)
     expect(
       vi.mocked(lstatSync).mock.calls.filter(([path]) => path === plainDir),
+    ).toHaveLength(0)
+  })
+
+  it('reads each skill file once when a load misses the skill name', () => {
+    write(
+      join(root, 'package.json'),
+      JSON.stringify({ name: 'consumer', dependencies: { example: '1.0.0' } }),
+    )
+    const packageDir = join(root, 'node_modules', 'example')
+    writePackage(packageDir, 'example')
+    vi.clearAllMocks()
+
+    expect(() => resolveIntentSkill('example#nope', { cwd: root })).toThrow(
+      'not found',
+    )
+    expect(
+      vi
+        .mocked(lstatSync)
+        .mock.calls.filter(
+          ([path]) => path === join(packageDir, 'skills', 'core', 'SKILL.md'),
+        ),
+    ).toHaveLength(1)
+  })
+
+  it('resolves a package-prefixed alias without listing the whole package', () => {
+    write(
+      join(root, 'package.json'),
+      JSON.stringify({ name: 'consumer', dependencies: { example: '1.0.0' } }),
+    )
+    const packageDir = join(root, 'node_modules', 'example')
+    writePackage(packageDir, 'example')
+    write(
+      join(packageDir, 'skills', 'example', 'example', 'core', 'SKILL.md'),
+      '---\nname: example/core\ndescription: Prefixed\n---\nGuide.\n',
+    )
+    vi.clearAllMocks()
+
+    expect(
+      resolveIntentSkill('example#example/core', { cwd: root }).skillName,
+    ).toBe('example/example/core')
+    expect(
+      vi
+        .mocked(lstatSync)
+        .mock.calls.filter(
+          ([path]) => path === join(packageDir, 'skills', 'core', 'SKILL.md'),
+        ),
+    ).toHaveLength(0)
+  })
+
+  it('skips lstat on plain package directories in the nested node_modules walk', () => {
+    write(join(root, 'package.json'), JSON.stringify({ name: 'consumer' }))
+    const outerDir = join(root, 'node_modules', 'outer')
+    write(
+      join(outerDir, 'package.json'),
+      JSON.stringify({ name: 'outer', version: '1.0.0' }),
+    )
+    writePackage(join(outerDir, 'node_modules', 'example'), 'example')
+    vi.clearAllMocks()
+
+    expect(listIntentSkills({ cwd: root }).skills).toHaveLength(1)
+    expect(
+      vi.mocked(lstatSync).mock.calls.filter(([path]) => path === outerDir),
     ).toHaveLength(0)
   })
 
@@ -360,6 +428,63 @@ describe('command work budgets', () => {
     },
   )
 
+  describe('example checks across a workspace', () => {
+    const packages = ['alpha', 'beta']
+    const manifests = () => [
+      join(root, 'package.json'),
+      ...packages.map((name) => join(root, 'packages', name, 'package.json')),
+    ]
+
+    beforeEach(() => {
+      // Pin the fixture to this repository's TypeScript, whatever sits above
+      // the temporary directory.
+      mkdirSync(join(root, 'node_modules'))
+      symlinkSync(
+        dirname(
+          createRequire(import.meta.url).resolve('typescript/package.json'),
+        ),
+        join(root, 'node_modules', 'typescript'),
+        'junction',
+      )
+      write(join(root, 'package.json'), '{"name":"workspace","private":true}')
+      write(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n')
+      for (const name of packages) {
+        write(
+          join(root, 'packages', name, 'package.json'),
+          JSON.stringify({ name: `@acme/${name}`, version: '1.0.0' }),
+        )
+        write(join(root, 'packages', name, 'src', 'index.ts'), 'export {}\n')
+        write(
+          join(root, 'packages', name, 'skills', 'core', 'SKILL.md'),
+          `---\nname: core\ndescription: Core workflow\n---\n\`\`\`ts\nconst value = 1\n\`\`\`\n`,
+        )
+      }
+      vi.clearAllMocks()
+    })
+
+    function readsOf(path: string): number {
+      return vi
+        .mocked(readFileSync)
+        .mock.calls.filter(([read]) => read === path).length
+    }
+
+    it('reads the workspace configuration and each manifest once during validate', async () => {
+      expect(await main(['validate'])).toBe(0)
+      expect(readsOf(join(root, 'pnpm-workspace.yaml'))).toBe(1)
+      for (const manifest of manifests()) expect(readsOf(manifest)).toBe(1)
+    })
+
+    it('reads the workspace configuration and each manifest once when describing examples', async () => {
+      const files = packages.map((name) =>
+        join('packages', name, 'skills', 'core', 'SKILL.md'),
+      )
+      expect((await describeSkillExamples(root, files)).size).toBe(2)
+      expect(readsOf(join(root, 'pnpm-workspace.yaml'))).toBe(1)
+      for (const manifest of manifests().slice(1))
+        expect(readsOf(manifest)).toBe(1)
+    })
+  })
+
   it('reuses discovered manifests and skill files in the fallback stale path', async () => {
     write(
       join(root, 'package.json'),
@@ -524,5 +649,59 @@ describe('command work budgets', () => {
           ),
       ).toHaveLength(1)
     }
+  })
+
+  it('scans node_modules once during a first install', async () => {
+    write(
+      join(root, 'package.json'),
+      JSON.stringify({ name: 'consumer', dependencies: { example: '1.0.0' } }),
+    )
+    writePackage(join(root, 'node_modules', 'example'), 'example')
+    vi.clearAllMocks()
+
+    expect(
+      await main(['install'], {
+        isTTY: true,
+        permissionPrompts: permissionPrompts({ selection: ['example'] }),
+      }),
+    ).toBe(0)
+    expect(vi.mocked(console.log).mock.calls.flat().join('\n')).toContain(
+      'Available: 1 skill from 1 package.',
+    )
+    expect(
+      vi
+        .mocked(readFileSync)
+        .mock.calls.filter(
+          ([path]) =>
+            path === join(root, 'node_modules', 'example', 'package.json'),
+        ),
+    ).toHaveLength(1)
+  })
+
+  it('resolves the repository root once for each guidance plan and reads fewer files during an install', async () => {
+    write(
+      join(root, 'package.json'),
+      JSON.stringify({ name: 'consumer', dependencies: { example: '1.0.0' } }),
+    )
+    write(join(root, 'AGENTS.md'), '# Agents\n')
+    write(join(root, 'CLAUDE.md'), '# Claude\n')
+    writePackage(join(root, 'node_modules', 'example'), 'example')
+    vi.clearAllMocks()
+
+    expect(
+      await main(['install'], {
+        isTTY: true,
+        permissionPrompts: permissionPrompts({ selection: ['example'] }),
+      }),
+    ).toBe(0)
+    // One plan before the prompts and one at the write.
+    expect(
+      vi.mocked(realpathSync).mock.calls.filter(([path]) => path === root),
+    ).toHaveLength(2)
+    expect(
+      vi
+        .mocked(readFileSync)
+        .mock.calls.filter(([path]) => path === join(root, 'AGENTS.md')),
+    ).toHaveLength(7)
   })
 })

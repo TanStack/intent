@@ -285,21 +285,26 @@ async function loadNativeTypeScript(
   return null
 }
 
+type OpenNativeProject = (
+  sources: Map<string, string>,
+  compilerOptions: Record<string, unknown>,
+) => Promise<NativeProject>
+
+interface NativeCompiler {
+  open: OpenNativeProject
+  close: () => Promise<void>
+}
+
 // TypeScript 7 compiles in a separate process. Examples reach it as virtual
 // files listed by a virtual project configuration, so nothing is written.
-async function withNativeCompiler<T>(
+function startNativeCompiler(
   native: NativeTypeScript,
   root: string,
   virtualDir: string,
-  run: (
-    open: (
-      sources: Map<string, string>,
-      compilerOptions: Record<string, unknown>,
-    ) => Promise<NativeProject>,
-  ) => Promise<T>,
-): Promise<T> {
+): NativeCompiler {
   const files = new Map<string, string>()
   let projects = 0
+  let previousConfig: string | undefined
   const api = new native.api.API({
     cwd: root,
     // Answers for virtual paths; undefined falls back to the real file system
@@ -313,33 +318,51 @@ async function withNativeCompiler<T>(
         `${virtualDir}/`.startsWith(`${slash(path)}/`) || undefined,
     },
   })
+  const open: OpenNativeProject = async (sources, compilerOptions) => {
+    // A new configuration per call opens a new project that lists only
+    // this call's files, whatever the compiler process kept from earlier.
+    const first = projects === 0
+    const config = `${virtualDir}/tsconfig-${projects++}.json`
+    // Open projects stay loaded until closed and slow every later update, so
+    // a project stays valid only until the next call opens another.
+    const closeProjects = previousConfig ? [previousConfig] : undefined
+    previousConfig = config
+    for (const [path, code] of sources) files.set(path, code)
+    files.set(
+      config,
+      JSON.stringify({ compilerOptions, files: [...sources.keys()] }),
+    )
+    // Spawn tsgo from the parent directory so Windows does not lock root
+    // while the child process closes its stdio pipe after api.close().
+    const cwd = process.cwd()
+    if (first) process.chdir(dirname(root))
+    let snapshot: NativeApi.Snapshot
+    try {
+      snapshot = await api.updateSnapshot({
+        openProjects: [config],
+        closeProjects,
+      })
+    } finally {
+      if (first) process.chdir(cwd)
+    }
+    const project = snapshot.getProject(config)
+    if (!project) throw new Error(`could not open ${config}`)
+    return project
+  }
+  return { open, close: () => api.close() }
+}
+
+async function withNativeCompiler<T>(
+  native: NativeTypeScript,
+  root: string,
+  virtualDir: string,
+  run: (open: OpenNativeProject) => Promise<T>,
+): Promise<T> {
+  const compiler = startNativeCompiler(native, root, virtualDir)
   try {
-    return await run(async (sources, compilerOptions) => {
-      // A new configuration per call opens a new project that lists only
-      // this call's files, whatever the compiler process kept from earlier.
-      const first = projects === 0
-      const config = `${virtualDir}/tsconfig-${projects++}.json`
-      for (const [path, code] of sources) files.set(path, code)
-      files.set(
-        config,
-        JSON.stringify({ compilerOptions, files: [...sources.keys()] }),
-      )
-      // Spawn tsgo from the parent directory so Windows does not lock root
-      // while the child process closes its stdio pipe after api.close().
-      const cwd = process.cwd()
-      if (first) process.chdir(dirname(root))
-      let snapshot: NativeApi.Snapshot
-      try {
-        snapshot = await api.updateSnapshot({ openProjects: [config] })
-      } finally {
-        if (first) process.chdir(cwd)
-      }
-      const project = snapshot.getProject(config)
-      if (!project) throw new Error(`could not open ${config}`)
-      return project
-    })
+    return await run(compiler.open)
   } finally {
-    await api.close()
+    await compiler.close()
   }
 }
 
@@ -390,7 +413,8 @@ interface ExampleParser {
     code: string,
     position: number,
   ) => ReadonlyArray<{ pos: number; end: number }>
-  parses: (filename: string, code: string) => Promise<boolean>
+  // True when every one of the codes parses.
+  parses: (filename: string, codes: Array<string>) => Promise<boolean>
 }
 
 function typeScriptParser(ts: typeof TS): ExampleParser {
@@ -403,20 +427,24 @@ function typeScriptParser(ts: typeof TS): ExampleParser {
       ),
     comments: (code, position) =>
       ts.getLeadingCommentRanges(code, position) ?? [],
-    parses: (filename, code) =>
+    parses: (filename, codes) =>
       Promise.resolve(
-        !(
-          ts.transpileModule(code, {
-            fileName: filename,
-            reportDiagnostics: true,
-            compilerOptions: {
-              target: ts.ScriptTarget.ESNext,
-              module: ts.ModuleKind.ESNext,
-              jsx: ts.JsxEmit.Preserve,
-            },
-          }).diagnostics ?? []
-        ).some(
-          (diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error,
+        codes.every(
+          (code) =>
+            !(
+              ts.transpileModule(code, {
+                fileName: filename,
+                reportDiagnostics: true,
+                compilerOptions: {
+                  target: ts.ScriptTarget.ESNext,
+                  module: ts.ModuleKind.ESNext,
+                  jsx: ts.JsxEmit.Preserve,
+                },
+              }).diagnostics ?? []
+            ).some(
+              (diagnostic) =>
+                diagnostic.category === ts.DiagnosticCategory.Error,
+            ),
         ),
       ),
   }
@@ -425,83 +453,135 @@ function typeScriptParser(ts: typeof TS): ExampleParser {
 function nativeParser(
   native: NativeTypeScript,
   virtualDir: string,
-  open: Parameters<Parameters<typeof withNativeCompiler>[3]>[0],
+  open: OpenNativeProject,
 ): ExampleParser {
   let files = 0
-  const program = async (filename: string, code: string) => {
+  const program = async (filename: string, codes: Array<string>) => {
     // A new name per parse, so no parse depends on whether the compiler
     // process re-reads a path it has already read. The filename keeps the
     // extension, which decides whether the code parses as JSX.
-    const path = `${virtualDir}/${files++}-${filename}`
-    const project = await open(new Map([[path, code]]), exampleCompilerOptions)
-    return { path, program: project.program }
+    const paths = codes.map(() => `${virtualDir}/${files++}-${filename}`)
+    const sources = new Map(paths.map((path, index) => [path, codes[index]!]))
+    const project = await open(sources, exampleCompilerOptions)
+    return { paths, program: project.program }
   }
   return {
     statements: async (filename, code) => {
-      const { path, program: parsed } = await program(filename, code)
+      const { paths, program: parsed } = await program(filename, [code])
+      const path = paths[0]!
       const source = await parsed.getSourceFile(path)
       if (!source) throw new Error(`could not read ${path}`)
       return source.statements.map((statement) => statement.pos)
     },
     comments: (code, position) =>
       native.scanner.getLeadingCommentRanges(code, position) ?? [],
-    parses: async (filename, code) => {
-      const { path, program: parsed } = await program(filename, code)
-      return !(await parsed.getSyntacticDiagnostics(path)).some(
-        (diagnostic) =>
-          diagnostic.category === native.api.DiagnosticCategory.Error,
-      )
+    // One project holds every code, so the compiler process loads once.
+    parses: async (filename, codes) => {
+      const { paths, program: parsed } = await program(filename, codes)
+      for (const path of paths) {
+        const diagnostics = await parsed.getSyntacticDiagnostics(path)
+        if (
+          diagnostics.some(
+            (diagnostic) =>
+              diagnostic.category === native.api.DiagnosticCategory.Error,
+          )
+        )
+          return false
+      }
+      return true
     },
   }
 }
 
-// These are suggestions for review, not automatic fixes: BEFORE/AFTER can
-// describe sequential work as well as alternative implementations.
-export async function planExampleRepairs(
-  root: string,
-  content: string,
-): Promise<{
+interface ExampleRepairPlan {
   content: string
   suggestions: Array<{ line: number; message: string }>
   skipped?: string
-}> {
-  const lines = content.split(/(?<=\n)/)
-  const fences = codeFences(content)
-    .reverse()
-    .filter(
-      (fence) =>
-        checkedLanguages.has(fence.language) &&
-        fence.closed &&
-        /^\s*\/\/\s*BEFORE\b/i.test(fence.code) &&
-        /\/\/\s*AFTER\b/i.test(fence.code),
-    )
-  if (!fences.length) return { content, suggestions: [] }
-  const skip = (skipped: string) => ({ content, suggestions: [], skipped })
-  const ts = loadTypeScript(root)
-  if (!ts || Number(ts.versionMajorMinor.split('.')[0]) < 5)
-    return skip(
-      'TypeScript 5.0 or newer is required to suggest example repairs.',
-    )
-  if (hasCompilerApi(ts))
-    return splitExamples(lines, fences, typeScriptParser(ts))
-  // TypeScript 7 without @typescript/typescript6 beside it.
-  const native = await loadNativeTypeScript(root)
-  if (!native)
-    return skip(
-      `TypeScript ${ts.version} has no compiler API that Intent can use; install @typescript/typescript6 beside it to suggest example repairs.`,
-    )
-  const virtualDir = slash(join(root, '.intent', 'skill-examples'))
-  // The native API is unstable, so a failure reports the skipped suggestions
-  // instead of stopping the repair command.
-  try {
-    return await withNativeCompiler(native, root, virtualDir, (open) =>
-      splitExamples(lines, fences, nativeParser(native, virtualDir, open)),
-    )
-  } catch (error) {
-    return skip(
-      `TypeScript ${ts.version} could not parse the examples: ${errorMessage(error)}`,
-    )
+}
+
+interface NativeRepairSession {
+  compiler: NativeCompiler
+  parser: ExampleParser
+  version: string
+}
+
+export interface ExampleRepairs {
+  plan: (content: string) => Promise<ExampleRepairPlan>
+  // Resolves to a problem message when the compiler fails to close; the
+  // native API is unstable, so a failed close never stops a repair run.
+  close: () => Promise<string | undefined>
+}
+
+// These are suggestions for review, not automatic fixes: BEFORE/AFTER can
+// describe sequential work as well as alternative implementations.
+// TypeScript 7 starts its compiler process on the first file that needs it
+// and keeps it for the rest, so a run pays for one process, not one per file.
+export function createExampleRepairs(root: string): ExampleRepairs {
+  let session: NativeRepairSession | undefined
+
+  async function close(): Promise<string | undefined> {
+    const ended = session
+    session = undefined
+    if (!ended) return undefined
+    try {
+      await ended.compiler.close()
+      return undefined
+    } catch (error) {
+      return `TypeScript ${ended.version} could not close its compiler: ${errorMessage(error)}`
+    }
   }
+
+  async function plan(content: string): Promise<ExampleRepairPlan> {
+    const lines = content.split(/(?<=\n)/)
+    const fences = codeFences(content)
+      .reverse()
+      .filter(
+        (fence) =>
+          checkedLanguages.has(fence.language) &&
+          fence.closed &&
+          /^\s*\/\/\s*BEFORE\b/i.test(fence.code) &&
+          /\/\/\s*AFTER\b/i.test(fence.code),
+      )
+    if (!fences.length) return { content, suggestions: [] }
+    const skip = (skipped: string) => ({ content, suggestions: [], skipped })
+    const ts = loadTypeScript(root)
+    if (!ts || Number(ts.versionMajorMinor.split('.')[0]) < 5)
+      return skip(
+        'TypeScript 5.0 or newer is required to suggest example repairs.',
+      )
+    if (hasCompilerApi(ts))
+      return splitExamples(lines, fences, typeScriptParser(ts))
+    // TypeScript 7 without @typescript/typescript6 beside it.
+    const native = await loadNativeTypeScript(root)
+    if (!native)
+      return skip(
+        `TypeScript ${ts.version} has no compiler API that Intent can use; install @typescript/typescript6 beside it to suggest example repairs.`,
+      )
+    const virtualDir = slash(join(root, '.intent', 'skill-examples'))
+    // The native API is unstable, so a failure reports the skipped suggestions
+    // instead of stopping the repair command. The next file starts a new
+    // compiler process rather than reusing one that failed.
+    try {
+      if (!session) {
+        const compiler = startNativeCompiler(native, root, virtualDir)
+        session = {
+          compiler,
+          parser: nativeParser(native, virtualDir, compiler.open),
+          version: ts.version,
+        }
+      }
+      return await splitExamples(lines, fences, session.parser)
+    } catch (error) {
+      // The parse failure is the reason; a failed close is reported with it.
+      const parseFailure = `TypeScript ${ts.version} could not parse the examples: ${errorMessage(error)}`
+      const closeFailure = await close()
+      return skip(
+        closeFailure ? `${parseFailure}; ${closeFailure}` : parseFailure,
+      )
+    }
+  }
+
+  return { plan, close }
 }
 
 async function splitExamples(
@@ -539,10 +619,7 @@ async function splitExamples(
       continue
     const split = markers[1]!.pos
     const halves = [fence.code.slice(0, split), fence.code.slice(split)]
-    let parses = true
-    for (const code of halves)
-      if (parses) parses = await parser.parses(filename, code)
-    if (!parses) continue
+    if (!(await parser.parses(filename, halves))) continue
     const at =
       fence.start + 1 + fence.code.slice(0, split).split('\n').length - 1
     const eol = lines[fence.start]!.endsWith('\r\n') ? '\r\n' : '\n'
@@ -693,6 +770,21 @@ function libraryEntry(
   return null
 }
 
+// The entry costs a Git process, and the workspace map and the package under
+// check both ask for it, so each package directory answers once per run.
+function cachedLibraryEntry(
+  packageDir: string,
+  manifest: Record<string, unknown>,
+  cache: SkillBlockCache,
+): string | null {
+  const entries = (cache.libraryEntries ??= new Map())
+  const known = entries.get(packageDir)
+  if (known !== undefined) return known
+  const entry = libraryEntry(packageDir, manifest)
+  entries.set(packageDir, entry)
+  return entry
+}
+
 // Every workspace package mapped to its own entry, so an example that imports
 // a sibling package (an adapter, a framework binding) is checked against it
 // instead of silently resolving to nothing. The workspace is the one that
@@ -700,11 +792,11 @@ function libraryEntry(
 function workspacePaths(
   packageDir: string,
   fsCache: IntentFsCache,
-  cached: WorkspacePaths | undefined,
+  cache: SkillBlockCache,
 ): WorkspacePaths {
-  const context = resolveProjectContext({ cwd: packageDir })
+  const context = resolveProjectContext({ cwd: packageDir, fsCache })
   const workspaceRoot = context.workspaceRoot ?? packageDir
-  if (cached?.root === workspaceRoot) return cached
+  if (cache.workspacePaths?.root === workspaceRoot) return cache.workspacePaths
   const paths: Record<string, Array<string>> = {}
   for (const dir of resolveWorkspacePackages(
     workspaceRoot,
@@ -713,7 +805,7 @@ function workspacePaths(
     const manifest = fsCache.readPackageJson(dir)
     if (!manifest || typeof manifest.name !== 'string') continue
     const { name } = manifest
-    const entry = libraryEntry(dir, manifest)
+    const entry = cachedLibraryEntry(dir, manifest, cache)
     if (!entry) continue
     paths[name] = [slash(entry)]
     paths[`${name}/*`] = [
@@ -752,6 +844,7 @@ interface WorkspacePaths {
 
 export interface SkillBlockCache {
   workspacePaths?: WorkspacePaths
+  libraryEntries?: Map<string, string | null>
   // A source file belongs to the compiler that parsed it: another version
   // cannot read it.
   sourceFiles?: WeakMap<typeof TS, Map<string, TS.SourceFile>>
@@ -820,7 +913,7 @@ export async function checkSkillBlocks(
       `TypeScript ${ts.version} has no compiler API that Intent can use; install @typescript/typescript6 beside it`,
     )
   const manifest = fsCache.readPackageJson(packageDir) ?? {}
-  const entry = libraryEntry(packageDir, manifest)
+  const entry = cachedLibraryEntry(packageDir, manifest, cache)
   const ownsLibrary = manifest.name === library
   if (ownsLibrary && !entry)
     return result(
@@ -832,7 +925,7 @@ export async function checkSkillBlocks(
   blocks.forEach((block, index) =>
     virtual.set(`${virtualDir}/block-${index}.${block.extension}`, block),
   )
-  const workspace = workspacePaths(packageDir, fsCache, cache.workspacePaths)
+  const workspace = workspacePaths(packageDir, fsCache, cache)
   cache.workspacePaths = workspace
   const compilerOptions = {
     ...exampleCompilerOptions,
@@ -1115,6 +1208,7 @@ export async function describeSkillExamples(
     const { packageRoot } = resolveProjectContext({
       cwd: root,
       targetPath: absolute,
+      fsCache,
     })
     if (!packageRoot) continue
     let library = readScalarField(parseFrontmatter(absolute), 'library')

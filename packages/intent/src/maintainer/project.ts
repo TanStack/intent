@@ -3,6 +3,7 @@ import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { parseDocument, stringify } from 'yaml'
 import { resolveProjectContext } from '../core/project-context.js'
+import { parseFrontmatter } from '../shared/frontmatter.js'
 import { isRecord } from '../shared/guards.js'
 import type { StdioOptions } from 'node:child_process'
 import type { IntentFsCache } from '../discovery/fs-cache.js'
@@ -224,6 +225,38 @@ export function skillPath(
   if (basename(path) !== 'SKILL.md')
     throw new Error(`Skill path must end in SKILL.md: ${entry.path}`)
   return path
+}
+
+export interface SkillFileCache {
+  frontmatter: Map<string, Record<string, unknown> | null>
+  needsAuthoring: Map<string, boolean>
+}
+
+export function createSkillFileCache(): SkillFileCache {
+  return { frontmatter: new Map(), needsAuthoring: new Map() }
+}
+
+// Sync reads each skill file for its own checks and again for the distribution
+// checks; a cache from one plan lets both share one read.
+export function readSkillFrontmatter(
+  path: string,
+  cache?: SkillFileCache,
+): Record<string, unknown> | null {
+  if (!cache) return parseFrontmatter(path)
+  if (!cache.frontmatter.has(path))
+    cache.frontmatter.set(path, parseFrontmatter(path))
+  return cache.frontmatter.get(path)!
+}
+
+export function skillNeedsAuthoring(
+  path: string,
+  cache?: SkillFileCache,
+): boolean {
+  const cached = cache?.needsAuthoring.get(path)
+  if (cached !== undefined) return cached
+  const needsAuthoring = readFileSync(path, 'utf8').includes(authoringMarker)
+  cache?.needsAuthoring.set(path, needsAuthoring)
+  return needsAuthoring
 }
 
 export function planSetupRecords(

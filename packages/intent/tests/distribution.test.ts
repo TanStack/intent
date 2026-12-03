@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -12,7 +13,14 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { parse, parseDocument, stringify } from 'yaml'
 import { main } from '../src/cli.js'
+import { nodeReadFs } from '../src/shared/fs-identity.js'
+import type * as NodeFs from 'node:fs'
 import type * as Yaml from 'yaml'
+
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof NodeFs>()
+  return { ...fs, readFileSync: vi.fn(fs.readFileSync) }
+})
 
 vi.mock('yaml', async (importOriginal) => {
   const actual = await importOriginal<typeof Yaml>()
@@ -112,6 +120,34 @@ it('plans selected distribution from one parsed skill tree', async () => {
   expect(readJson('.claude-plugin/plugin.json').skills).toEqual([
     './packages/client/skills/query',
   ])
+})
+
+it('reads each skill file and the Claude marketplace once while syncing selected distribution', async () => {
+  expect(
+    await main([
+      'maintainer',
+      'setup',
+      '--distribution',
+      'repo',
+      '--skill',
+      'query',
+    ]),
+  ).toBe(0)
+  expect(await main(['maintainer', 'sync'])).toBe(0)
+  const frontmatterRead = vi.spyOn(nodeReadFs, 'readSync')
+  vi.mocked(readFileSync).mockClear()
+
+  expect(await main(['maintainer', 'sync'])).toBe(0)
+  expect(frontmatterRead).toHaveBeenCalledTimes(2)
+  for (const path of [
+    'packages/client/skills/query/SKILL.md',
+    '.claude-plugin/marketplace.json',
+  ]) {
+    const file = join(realpathSync(root), path)
+    expect(
+      vi.mocked(readFileSync).mock.calls.filter(([read]) => read === file),
+    ).toHaveLength(1)
+  }
 })
 
 it('defaults to package-only distribution, remembers an opt-out, and does not ask again', async () => {

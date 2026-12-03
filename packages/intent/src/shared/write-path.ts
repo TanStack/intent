@@ -4,8 +4,11 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 // Resolve instruction aliases within the repository while rejecting escaping
 // or dangling links, including links in parent directories. Return the actual
 // in-repository destination so an atomic write preserves the alias itself.
-export function repositoryWritePath(root: string, path: string): string {
-  const canonicalRoot = realpathSync(root)
+export function repositoryWritePath(
+  root: string,
+  path: string,
+  canonicalRoot: string = realpathSync(root),
+): string {
   const check = (base: string, target: string) => {
     const local = relative(base, target)
     if (

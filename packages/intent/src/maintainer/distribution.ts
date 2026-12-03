@@ -1,20 +1,24 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, relative } from 'node:path'
 import { applyEdits, modify } from 'jsonc-parser'
-import { parseFrontmatter } from '../shared/frontmatter.js'
 import { errorMessage, isRecord } from '../shared/guards.js'
 import { stringList } from './add.js'
 import {
-  authoringMarker,
   isActive,
   projectPath,
   readRecord,
+  readSkillFrontmatter,
   skillEntries,
   skillNamePattern,
+  skillNeedsAuthoring,
   skillPath,
 } from './project.js'
 import type { FileChange } from './files.js'
-import type { MaintainerProject, SkillEntry } from './project.js'
+import type {
+  MaintainerProject,
+  SkillEntry,
+  SkillFileCache,
+} from './project.js'
 
 export interface DistributionOptions {
   distribution?: string
@@ -204,6 +208,7 @@ function exportedSkill(
   entries: ReadonlyArray<SkillEntry>,
   selected: ReadonlyArray<string>,
   name: string,
+  skillFiles?: SkillFileCache,
 ): ExportedSkill {
   const entry = distributionEntry(entries, name)
   if (!entry || !isActive(entry))
@@ -213,10 +218,10 @@ function exportedSkill(
   const path = skillPath(project, entry)
   if (!existsSync(path))
     throw new Error(`Distribution skill is missing: ${name}`)
-  const fm = parseFrontmatter(path)
+  const fm = readSkillFrontmatter(path, skillFiles)
   if (!isRecord(fm) || fm.name !== name || !skillNamePattern.test(name))
     throw new Error(`Invalid distribution skill identity: ${name}`)
-  if (readFileSync(path, 'utf8').includes(authoringMarker))
+  if (skillNeedsAuthoring(path, skillFiles))
     throw new Error(
       `Finish authoring ${name} before generating distribution files.`,
     )
@@ -275,6 +280,7 @@ export function planDistribution(
   project: MaintainerProject,
   tree: ReturnType<typeof readRecord>,
   entries: ReadonlyArray<SkillEntry>,
+  skillFiles?: SkillFileCache,
 ) {
   // Package-only distribution is the default; repository distribution is an
   // explicit opt-in through maintainer setup --distribution repo.
@@ -289,7 +295,9 @@ export function planDistribution(
   const exported: Array<ExportedSkill> = []
   for (const selectedName of selected) {
     try {
-      exported.push(exportedSkill(project, entries, selected, selectedName))
+      exported.push(
+        exportedSkill(project, entries, selected, selectedName, skillFiles),
+      )
     } catch (error) {
       problems.push(errorMessage(error))
     }
@@ -297,6 +305,7 @@ export function planDistribution(
   // No distribution file is planned from a partial selection.
   if (problems.length) return { changes, commands, mode: config.mode, problems }
   const paths = exported.map((skill) => `./${dirname(skill.path)}`)
+  let claudeMarketplaceName: unknown = name
   for (const directory of ['.claude-plugin', '.cursor-plugin']) {
     const pluginPath = `${directory}/plugin.json`
     if (
@@ -370,6 +379,8 @@ export function planDistribution(
         const next = plugins.filter((plugin) => plugin.name !== name)
         if (config.mode === 'repo')
           next.push({ ...existing[0], name, source: './', skills: paths })
+        if (directory === '.claude-plugin')
+          claudeMarketplaceName = current.name ?? name
         return {
           name: current.name ?? name,
           owner: current.owner ?? { name: repository!.split('/')[0] },
@@ -417,16 +428,9 @@ export function planDistribution(
       shellCommand(install.skills),
       ...install.github.map(shellCommand),
     )
-    const marketplace = projectPath(
-      project.root,
-      '.claude-plugin/marketplace.json',
-    )
-    const marketplaceName = existsSync(marketplace)
-      ? (readJson(marketplace).name ?? name)
-      : name
     commands.push(
       `/plugin marketplace add ${repository}`,
-      `/plugin install ${name}@${String(marketplaceName)}`,
+      `/plugin install ${name}@${String(claudeMarketplaceName)}`,
     )
   }
   return { changes, commands, mode: config.mode, problems }

@@ -233,14 +233,20 @@ function formatUnlistedNotice(
   hiddenSources: Array<IntentHiddenSourceSummary>,
   audience: IntentAudience,
 ): string {
-  const sorted = [...hiddenSources].sort((a, b) => a.name.localeCompare(b.name))
-  const sourceCount = sorted.length
-  const skillCount = sorted.reduce((sum, source) => sum + source.skillCount, 0)
+  const sourceCount = hiddenSources.length
+  const skillCount = hiddenSources.reduce(
+    (sum, source) => sum + source.skillCount,
+    0,
+  )
 
   if (audience === 'agent') {
     return `${sourceCount} discovered ${pluralize(sourceCount, 'skill source', 'skill sources')} with ${skillCount} ${pluralize(skillCount, 'skill', 'skills')} ${pluralize(sourceCount, 'is', 'are')} hidden because ${pluralize(sourceCount, 'it is', 'they are')} not listed in intent.skills. Ask the user to run \`intent list --show-hidden\` outside the agent session to review candidates.`
   }
 
+  // The first localeCompare in a process loads the ICU collator, so the agent
+  // notice, which names no package, never sorts. Code-unit order would change
+  // the order people see for mixed-case and non-ASCII names.
+  const sorted = [...hiddenSources].sort((a, b) => a.name.localeCompare(b.name))
   return `${sourceCount} discovered ${pluralize(sourceCount, 'package ships', 'packages ship')} skills but ${pluralize(sourceCount, 'is', 'are')} not listed in intent.skills: ${sorted.map((source) => source.name).join(', ')}. Add to opt in.`
 }
 

@@ -3,21 +3,23 @@ import { dirname, relative } from 'node:path'
 import { applyEdits, modify, parse } from 'jsonc-parser'
 import { resolveProjectContext } from '../core/project-context.js'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
-import { parseFrontmatter } from '../shared/frontmatter.js'
 import { errorMessage, isRecord } from '../shared/guards.js'
 import { stringList } from './add.js'
 import { planDistribution } from './distribution.js'
 import {
   authoringMarker,
+  createSkillFileCache,
   isActive,
   isMapEntryFor,
   projectPath,
   readRecord,
+  readSkillFrontmatter,
   recordPath,
   skillEntries,
   skillKey,
   skillName,
   skillNamePattern,
+  skillNeedsAuthoring,
   skillPath,
 } from './project.js'
 import type { ParseError } from 'jsonc-parser'
@@ -34,6 +36,7 @@ function shipsDirectory(file: string, directory: string): boolean {
 export function planMaintainerSync(project: MaintainerProject) {
   const fsCache = createIntentFsCache()
   const checked = new Set<string>()
+  const skillFiles = createSkillFileCache()
   const tree = readRecord(project, 'skill_tree.yaml')
   const originalTree = JSON.stringify(tree.document.toJS())
   const map = readRecord(project, 'domain_map.yaml').document.toJS()
@@ -93,7 +96,7 @@ export function planMaintainerSync(project: MaintainerProject) {
       problems.push(`Missing skill: ${location}`)
       continue
     }
-    const fm = parseFrontmatter(path)
+    const fm = readSkillFrontmatter(path, skillFiles)
     if (
       !isRecord(fm) ||
       typeof fm.description !== 'string' ||
@@ -141,7 +144,7 @@ export function planMaintainerSync(project: MaintainerProject) {
       if (value === undefined) tree.document.deleteIn(['skills', index, field])
       else tree.document.setIn(['skills', index, field], value)
     }
-    if (readFileSync(path, 'utf8').includes(authoringMarker))
+    if (skillNeedsAuthoring(path, skillFiles))
       problems.push(`${key}: skill still needs authoring.`)
     const packageRoot = entry.package
       ? projectPath(project.root, entry.package, checked)
@@ -263,7 +266,7 @@ export function planMaintainerSync(project: MaintainerProject) {
   const spec = readFileSync(specPath, 'utf8')
   if (!spec.trim() || spec.includes(authoringMarker))
     problems.push('skill_spec.md still needs authored coverage and decisions.')
-  const distribution = planDistribution(project, tree, entries)
+  const distribution = planDistribution(project, tree, entries, skillFiles)
   changes.push(...distribution.changes)
   problems.push(...distribution.problems)
   return { changes, problems, skills, distribution }

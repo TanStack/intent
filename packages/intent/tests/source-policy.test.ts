@@ -166,6 +166,23 @@ describe('applySourcePolicy — allowlist matrix', () => {
     ])
   })
 
+  it('does not sort unlisted package names for an agent audience', () => {
+    const compare = vi.spyOn(String.prototype, 'localeCompare')
+    const result = applySourcePolicy(
+      {
+        packages: [
+          pkg('@scope/a', ['x']),
+          pkg('@scope/c', ['y']),
+          pkg('@scope/b', ['z']),
+        ],
+      },
+      { audience: 'agent', config: config(['@scope/a']), excludeMatchers: [] },
+    )
+    expect(result.notices[0]).toContain('2 discovered skill sources')
+    expect(compare).not.toHaveBeenCalled()
+    compare.mockRestore()
+  })
+
   it('warns when a listed source was not discovered', () => {
     const result = applySourcePolicy(
       { packages: [pkg('@scope/a', ['x'])] },
