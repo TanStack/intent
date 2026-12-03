@@ -38,6 +38,9 @@ vi.mock('node:fs', async (importOriginal) => {
     readFileSync: vi.fn(fs.readFileSync),
     readdirSync: vi.fn(fs.readdirSync),
     lstatSync: vi.fn(fs.lstatSync),
+    realpathSync: Object.assign(vi.fn(fs.realpathSync), {
+      native: fs.realpathSync.native,
+    }),
   }
 })
 
@@ -673,5 +676,32 @@ describe('command work budgets', () => {
             path === join(root, 'node_modules', 'example', 'package.json'),
         ),
     ).toHaveLength(1)
+  })
+
+  it('resolves the repository root once for each guidance plan and reads fewer files during an install', async () => {
+    write(
+      join(root, 'package.json'),
+      JSON.stringify({ name: 'consumer', dependencies: { example: '1.0.0' } }),
+    )
+    write(join(root, 'AGENTS.md'), '# Agents\n')
+    write(join(root, 'CLAUDE.md'), '# Claude\n')
+    writePackage(join(root, 'node_modules', 'example'), 'example')
+    vi.clearAllMocks()
+
+    expect(
+      await main(['install'], {
+        isTTY: true,
+        permissionPrompts: permissionPrompts({ selection: ['example'] }),
+      }),
+    ).toBe(0)
+    // One plan before the prompts and one at the write.
+    expect(
+      vi.mocked(realpathSync).mock.calls.filter(([path]) => path === root),
+    ).toHaveLength(2)
+    expect(
+      vi
+        .mocked(readFileSync)
+        .mock.calls.filter(([path]) => path === join(root, 'AGENTS.md')),
+    ).toHaveLength(7)
   })
 })

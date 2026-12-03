@@ -144,17 +144,30 @@ function verifyManagedBlock(
   return { errors: [], ok: true }
 }
 
+// Where a block goes when the file of its own namespace does not exist: the
+// file that holds the other namespace's block, else AGENTS.md.
+function newBlockTargetPath(
+  root: string,
+  namespace: GuidanceNamespace,
+  canonicalRoot: string,
+): string {
+  const otherNamespace =
+    namespace === 'intent-skills' ? 'intent-maintainer' : 'intent-skills'
+  return (
+    findExistingConfigWithManagedBlock(root, otherNamespace, canonicalRoot)
+      ?.filePath ??
+    repositoryWritePath(root, join(root, 'AGENTS.md'), canonicalRoot)
+  )
+}
+
 export function resolveIntentSkillsBlockTargetPath(
   root: string,
   namespace: GuidanceNamespace = 'intent-skills',
 ): string {
+  const canonicalRoot = realpathSync(root)
   return (
-    findExistingConfigWithManagedBlock(root, namespace)?.filePath ??
-    findExistingConfigWithManagedBlock(
-      root,
-      namespace === 'intent-skills' ? 'intent-maintainer' : 'intent-skills',
-    )?.filePath ??
-    repositoryWritePath(root, join(root, 'AGENTS.md'))
+    findExistingConfigWithManagedBlock(root, namespace, canonicalRoot)
+      ?.filePath ?? newBlockTargetPath(root, namespace, canonicalRoot)
   )
 }
 
@@ -332,6 +345,7 @@ function withNewlineStyle(content: string, newline: string): string {
 function findExistingConfigWithManagedBlock(
   root: string,
   namespace: GuidanceNamespace,
+  canonicalRoot: string,
 ): {
   content: string
   filePath: string
@@ -340,7 +354,7 @@ function findExistingConfigWithManagedBlock(
   for (const file of SUPPORTED_AGENT_CONFIG_FILES) {
     let filePath: string
     try {
-      filePath = repositoryWritePath(root, join(root, file))
+      filePath = repositoryWritePath(root, join(root, file), canonicalRoot)
     } catch {
       // A link that leaves the repository or dangles cannot be the write
       // target, so it is not a candidate. The target that is chosen still
@@ -415,10 +429,15 @@ function planBlockChange({
     }
   }
 
-  const existingTarget = findExistingConfigWithManagedBlock(root, namespace)
+  const canonicalRoot = realpathSync(root)
+  const existingTarget = findExistingConfigWithManagedBlock(
+    root,
+    namespace,
+    canonicalRoot,
+  )
   const targetPath =
     existingTarget?.filePath ??
-    resolveIntentSkillsBlockTargetPath(root, namespace)
+    newBlockTargetPath(root, namespace, canonicalRoot)
 
   if (existingTarget) {
     const nextContent = replaceManagedBlock(
