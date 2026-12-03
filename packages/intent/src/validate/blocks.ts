@@ -572,18 +572,6 @@ export function createExampleRepairs(root: string): ExampleRepairs {
   return { plan, close }
 }
 
-export async function planExampleRepairs(
-  root: string,
-  content: string,
-): Promise<ExampleRepairPlan> {
-  const examples = createExampleRepairs(root)
-  try {
-    return await examples.plan(content)
-  } finally {
-    await examples.close()
-  }
-}
-
 async function splitExamples(
   lines: Array<string>,
   fences: ReturnType<typeof codeFences>,

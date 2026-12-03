@@ -14,7 +14,23 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Document, parse } from 'yaml'
 import { main } from '../src/cli.js'
-import { planExampleRepairs } from '../src/validate/blocks.js'
+import { createExampleRepairs } from '../src/validate/blocks.js'
+import type { ExampleRepairs } from '../src/validate/blocks.js'
+
+type ExampleRepairPlan = Awaited<ReturnType<ExampleRepairs['plan']>>
+
+// One file through its own repair session, opened and closed around it.
+async function planExampleRepairs(
+  root: string,
+  content: string,
+): Promise<ExampleRepairPlan> {
+  const examples = createExampleRepairs(root)
+  try {
+    return await examples.plan(content)
+  } finally {
+    await examples.close()
+  }
+}
 
 let root: string
 let previousCwd: string
