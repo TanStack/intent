@@ -12,6 +12,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -24,6 +25,7 @@ import {
 import { rewriteLoadedSkillMarkdownDestinations } from '../src/core/markdown.js'
 import { nodeReadFs } from '../src/shared/fs-identity.js'
 import { checkStaleness } from '../src/staleness/check.js'
+import { describeSkillExamples } from '../src/validate/blocks.js'
 import type * as NodeFs from 'node:fs'
 import type * as NodePath from 'node:path'
 
@@ -421,6 +423,63 @@ describe('command work budgets', () => {
       ).toHaveLength(1)
     },
   )
+
+  describe('example checks across a workspace', () => {
+    const packages = ['alpha', 'beta']
+    const manifests = () => [
+      join(root, 'package.json'),
+      ...packages.map((name) => join(root, 'packages', name, 'package.json')),
+    ]
+
+    beforeEach(() => {
+      // Pin the fixture to this repository's TypeScript, whatever sits above
+      // the temporary directory.
+      mkdirSync(join(root, 'node_modules'))
+      symlinkSync(
+        dirname(
+          createRequire(import.meta.url).resolve('typescript/package.json'),
+        ),
+        join(root, 'node_modules', 'typescript'),
+        'junction',
+      )
+      write(join(root, 'package.json'), '{"name":"workspace","private":true}')
+      write(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n')
+      for (const name of packages) {
+        write(
+          join(root, 'packages', name, 'package.json'),
+          JSON.stringify({ name: `@acme/${name}`, version: '1.0.0' }),
+        )
+        write(join(root, 'packages', name, 'src', 'index.ts'), 'export {}\n')
+        write(
+          join(root, 'packages', name, 'skills', 'core', 'SKILL.md'),
+          `---\nname: core\ndescription: Core workflow\n---\n\`\`\`ts\nconst value = 1\n\`\`\`\n`,
+        )
+      }
+      vi.clearAllMocks()
+    })
+
+    function readsOf(path: string): number {
+      return vi
+        .mocked(readFileSync)
+        .mock.calls.filter(([read]) => read === path).length
+    }
+
+    it('reads the workspace configuration and each manifest once during validate', async () => {
+      expect(await main(['validate'])).toBe(0)
+      expect(readsOf(join(root, 'pnpm-workspace.yaml'))).toBe(1)
+      for (const manifest of manifests()) expect(readsOf(manifest)).toBe(1)
+    })
+
+    it('reads the workspace configuration and each manifest once when describing examples', async () => {
+      const files = packages.map((name) =>
+        join('packages', name, 'skills', 'core', 'SKILL.md'),
+      )
+      expect((await describeSkillExamples(root, files)).size).toBe(2)
+      expect(readsOf(join(root, 'pnpm-workspace.yaml'))).toBe(1)
+      for (const manifest of manifests().slice(1))
+        expect(readsOf(manifest)).toBe(1)
+    })
+  })
 
   it('reuses discovered manifests and skill files in the fallback stale path', async () => {
     write(

@@ -702,7 +702,7 @@ function workspacePaths(
   fsCache: IntentFsCache,
   cached: WorkspacePaths | undefined,
 ): WorkspacePaths {
-  const context = resolveProjectContext({ cwd: packageDir })
+  const context = resolveProjectContext({ cwd: packageDir, fsCache })
   const workspaceRoot = context.workspaceRoot ?? packageDir
   if (cached?.root === workspaceRoot) return cached
   const paths: Record<string, Array<string>> = {}
@@ -1115,6 +1115,7 @@ export async function describeSkillExamples(
     const { packageRoot } = resolveProjectContext({
       cwd: root,
       targetPath: absolute,
+      fsCache,
     })
     if (!packageRoot) continue
     let library = readScalarField(parseFrontmatter(absolute), 'library')

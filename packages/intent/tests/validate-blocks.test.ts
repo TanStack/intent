@@ -1182,6 +1182,30 @@ it('never hands a source file built by one compiler to another when a run shares
   expect(built.some((path) => path.endsWith('/src/index.ts'))).toBe(true)
 })
 
+it('typechecks against the library files once when --set-version validates a second time', async () => {
+  skill(
+    "```ts\nimport { retry } from '@acme/client'\nawait retry(() => Promise.resolve(), { max: 3 })\n```\n",
+  )
+  // Pin the fixture to this repository's TypeScript 6, whatever sits above
+  // the temporary directory.
+  const load = createRequire(import.meta.url)
+  mkdirSync(join(root, 'node_modules'), { recursive: true })
+  symlinkSync(
+    dirname(load.resolve('typescript/package.json')),
+    join(root, 'node_modules', 'typescript'),
+    'junction',
+  )
+  const compiler = load('typescript') as typeof TS
+  const libraryReads = vi.spyOn(compiler.sys, 'readFile')
+
+  expect(await main(['validate', '--set-version', '2.0.0'])).toBe(0)
+
+  expect(
+    libraryReads.mock.calls.filter(([path]) => path.endsWith('/lib.es5.d.ts')),
+  ).toHaveLength(1)
+  expect(read('skills/retries/SKILL.md')).toContain('library_version: 2.0.0')
+})
+
 it('checks each package against its own workspace when one run shares a cache', async () => {
   const cache = {}
   const run = (workspace: string) =>
