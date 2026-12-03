@@ -466,7 +466,7 @@ export async function main(
 
     if (argv[0] === 'maintainer') {
       const { maintainerActions, maintainerHelp } =
-        await import('./commands/maintainer.js')
+        await import('./commands/maintainer-help.js')
       const action = argv[1]
       const wantsHelp = argv
         .slice(1)
