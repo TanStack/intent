@@ -132,6 +132,52 @@ describe('command work budgets', () => {
     ).toHaveLength(0)
   })
 
+  it('reads each skill file once when a load misses the skill name', () => {
+    write(
+      join(root, 'package.json'),
+      JSON.stringify({ name: 'consumer', dependencies: { example: '1.0.0' } }),
+    )
+    const packageDir = join(root, 'node_modules', 'example')
+    writePackage(packageDir, 'example')
+    vi.clearAllMocks()
+
+    expect(() => resolveIntentSkill('example#nope', { cwd: root })).toThrow(
+      'not found',
+    )
+    expect(
+      vi
+        .mocked(lstatSync)
+        .mock.calls.filter(
+          ([path]) => path === join(packageDir, 'skills', 'core', 'SKILL.md'),
+        ),
+    ).toHaveLength(1)
+  })
+
+  it('resolves a package-prefixed alias without listing the whole package', () => {
+    write(
+      join(root, 'package.json'),
+      JSON.stringify({ name: 'consumer', dependencies: { example: '1.0.0' } }),
+    )
+    const packageDir = join(root, 'node_modules', 'example')
+    writePackage(packageDir, 'example')
+    write(
+      join(packageDir, 'skills', 'example', 'example', 'core', 'SKILL.md'),
+      '---\nname: example/core\ndescription: Prefixed\n---\nGuide.\n',
+    )
+    vi.clearAllMocks()
+
+    expect(
+      resolveIntentSkill('example#example/core', { cwd: root }).skillName,
+    ).toBe('example/example/core')
+    expect(
+      vi
+        .mocked(lstatSync)
+        .mock.calls.filter(
+          ([path]) => path === join(packageDir, 'skills', 'core', 'SKILL.md'),
+        ),
+    ).toHaveLength(0)
+  })
+
   it('skips lstat on plain package directories in the nested node_modules walk', () => {
     write(join(root, 'package.json'), JSON.stringify({ name: 'consumer' }))
     const outerDir = join(root, 'node_modules', 'outer')

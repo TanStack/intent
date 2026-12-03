@@ -275,12 +275,12 @@ function discoverSkillByNameHint(
   const skillNameHints = getSkillNameHints(packageName, skillNameHint)
   let realPackageRoot: string | null | undefined
 
-  for (const hint of skillNameHints) {
+  function addHintedSkill(hint: string): void {
     const resolvedHint = resolveSkillNameHintPath(skillsDir, hint)
-    if (!resolvedHint) continue
+    if (!resolvedHint) return
 
     const { childDir, skillFile } = resolvedHint
-    if (!readFs.existsSync(skillFile)) continue
+    if (!readFs.existsSync(skillFile)) return
 
     if (includeMetadata) {
       realPackageRoot ??= resolveRealPackageRoot(skillsDir, readFs)
@@ -301,6 +301,17 @@ function discoverSkillByNameHint(
       description: '',
     }
     skills.push(skill)
+  }
+
+  for (const hint of skillNameHints) {
+    addHintedSkill(hint)
+  }
+
+  // `foo#foo/core` also names the skill `foo/foo/core`. Probing that path only
+  // after the direct path missed lets the load fast path decide a miss without
+  // scanning the whole package, and costs a direct hit nothing.
+  if (skills.length === 0 && skillNameHints.length === 1) {
+    addHintedSkill(`${getPackageShortName(packageName)}/${skillNameHint}`)
   }
 
   return skills

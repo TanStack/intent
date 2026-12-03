@@ -196,19 +196,6 @@ function resolveFromPackageRoots(
     })
     const directResolved = resolveScannedPackageSkill(scanned, parsedUse)
     if (directResolved) return directResolved
-
-    if (scanned.package?.name === parsedUse.packageName) {
-      const fallbackScanned = scanIntentPackageAtRoot(packageRoot, {
-        fallbackName: parsedUse.packageName,
-        fsCache,
-        projectRoot: cwd,
-      })
-      const fallbackResolved = resolveScannedPackageSkill(
-        fallbackScanned,
-        parsedUse,
-      )
-      if (fallbackResolved) return fallbackResolved
-    }
   }
 
   return null
