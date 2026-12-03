@@ -55,6 +55,16 @@ describe('parseSkillOptions', () => {
       'Option "framework": "references" names "b", which is not one of "choices"',
     ],
     [
+      'a detection entry for a value that is not a choice',
+      '{"framework":{"question":"Which?","choices":["a"],"default":"a","detect":{"b":"pkg-b"}}}',
+      'Option "framework": "detect" names "b", which is not one of "choices"',
+    ],
+    [
+      'a detection entry that is not a package name',
+      '{"framework":{"question":"Which?","choices":["a"],"default":"a","detect":{"a":""}}}',
+      'Option "framework": the package for "a" in "detect" must be a non-empty string',
+    ],
+    [
       'a reference path that leaves the references folder',
       '{"framework":{"question":"Which?","choices":["a"],"default":"a","references":{"a":"references/../a.md"}}}',
       'Option "framework": the reference for "a" must be a references/<name>.md path inside the skill directory',

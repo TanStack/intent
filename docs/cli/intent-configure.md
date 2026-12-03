@@ -25,7 +25,7 @@ id: intent-configure
 
 ## Show the current choices
 
-Without a choice, `intent configure` prints the same `## Project options` section that `intent load` appends. It lists each recorded choice, and the default with the question and the choices for anything not recorded.
+Without a choice, `intent configure` prints the same `## Project options` section that `intent load` appends. Each line names the choice in effect and whether it is recorded, detected from an installed package, or the skill's default.
 
 ## Record a choice
 

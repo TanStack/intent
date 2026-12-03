@@ -195,20 +195,28 @@ Record a choice with [`intent configure`](../cli/intent-configure), or edit `pac
 
 <!-- ::end:tabs -->
 
-When a skill has an `options.json` file, `intent load` appends a `## Project options` section to its content. The section lists each recorded choice. For an option you have not recorded, it lists the skill's default with the question and the available choices:
+When a skill has an `options.json` file, `intent load` appends a `## Project options` section to its content. Each line names the choice in effect and where it came from:
 
 ```text
 ## Project options
 
-Choices this project made for `@acme/client#setup`, from `intent.options` in `package.json`. Follow the guidance that matches them.
+Choices in effect for `@acme/client#setup`. Follow the guidance that matches them.
 
-- framework: tanstack-start
-- fragmentColocation: yes (default, not recorded). Set up fragment colocation? Choices: yes, no.
+- framework: tanstack-start (detected from @tanstack/react-start)
+- fragmentColocation: yes (default). Set up fragment colocation? Choices: yes, no.
 
-To record a choice, check the repository or ask the user, then run `intent configure @acme/client#setup <option>=<choice>` with the same runner as `intent load`.
+To record a choice, check the repository or ask the user, then run `pnpm exec intent configure @acme/client#setup <option>=<choice>`.
 ```
 
-A skill can attach a reference file to a choice. `intent load` then appends the reference for each choice in effect, recorded or default, after the section. References for other choices are not included, so an agent receives only the guidance that applies to your project.
+Intent settles each option in this order, so a load never waits for an answer:
+
+1. **Recorded:** the value in `intent.options`.
+2. **Detected:** a skill can name the package that implies a choice. When your project depends on exactly one of those packages, that choice applies. Intent reads `dependencies`, `devDependencies`, and `peerDependencies` from the same `package.json` files it reads for `intent.options`.
+3. **Default:** the skill's default. The line then shows the question and the choices, and the section ends with the command that records one.
+
+A recorded choice always wins, so record one when detection picks the wrong value. When two packages match, the default applies and the line names both.
+
+A skill can attach a reference file to a choice. `intent load` then appends the reference for each choice in effect after the section. References for other choices are not included, so an agent receives only the guidance that applies to your project.
 
 Intent reads `options.json` and its references as data. It does not run code from the package. A skill without `options.json` loads unchanged, even when `intent.options` has an entry for it.
 
@@ -218,7 +226,7 @@ Intent reads `options.json` and its references as data. It does not run code fro
 
 | Situation | Result |
 | --- | --- |
-| A recorded value is not one of the declared choices | The skill's default applies. |
+| A recorded value is not one of the declared choices | The value is ignored; a detected choice or the default applies. |
 | A recorded option is not declared by the skill | The entry is ignored. |
 | The skill's `options.json` is invalid or links outside its package | The skill loads without the section. |
 | A reference for a choice is missing or links outside its package | The section is kept; that reference is left out. |

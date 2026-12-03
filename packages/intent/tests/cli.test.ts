@@ -4056,7 +4056,7 @@ describe('cli commands', () => {
       expect(await main(['configure', use])).toBe(0)
 
       expect(logSpy.mock.calls.flat().join('\n')).toContain(
-        '- framework: other (default, not recorded). Which framework does this app use? Choices: nextjs, other.',
+        '- framework: other (default). Which framework does this app use? Choices: nextjs, other.',
       )
     })
 

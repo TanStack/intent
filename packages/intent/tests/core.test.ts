@@ -1363,12 +1363,12 @@ describe('loadIntentSkill — project options', () => {
         '',
         '## Project options',
         '',
-        'Choices this project made for `@apollo/client#apollo-client`, from `intent.options` in `package.json`. Follow the guidance that matches them.',
+        'Choices in effect for `@apollo/client#apollo-client`. Follow the guidance that matches them.',
         '',
-        '- framework: tanstack-start',
-        '- fragmentColocation: yes (default, not recorded). Set up fragment colocation? Choices: yes, no.',
+        '- framework: tanstack-start (recorded)',
+        '- fragmentColocation: yes (default). Set up fragment colocation? Choices: yes, no.',
         '',
-        'To record a choice, check the repository or ask the user, then run `intent configure @apollo/client#apollo-client <option>=<choice>` with the same runner as `intent load`.',
+        'To record a choice, check the repository or ask the user, then run `npm exec --no -- intent configure @apollo/client#apollo-client <option>=<choice>`.',
         '',
       ].join('\n'),
     )
@@ -1393,8 +1393,8 @@ describe('loadIntentSkill — project options', () => {
 
     const { content } = loadIntentSkill(use, { cwd: appDir })
 
-    expect(content).toContain('- framework: tanstack-start\n')
-    expect(content).toContain('- fragmentColocation: no\n')
+    expect(content).toContain('- framework: tanstack-start (recorded)\n')
+    expect(content).toContain('- fragmentColocation: no (recorded)\n')
   })
 
   it('reads choices recorded under the short skill name', () => {
@@ -1426,7 +1426,7 @@ describe('loadIntentSkill — project options', () => {
     const { content } = loadIntentSkill('@apollo/client#setup', { cwd: root })
 
     expect(content).toContain('for `@apollo/client#client/setup`')
-    expect(content).toContain('- framework: nextjs\n')
+    expect(content).toContain('- framework: nextjs (recorded)\n')
   })
 
   it('uses the default and warns when a recorded choice is not declared', () => {
@@ -1438,11 +1438,9 @@ describe('loadIntentSkill — project options', () => {
 
     const result = loadIntentSkill(use, { cwd: root })
 
-    expect(result.content).toContain(
-      '- framework: other (default, not recorded).',
-    )
+    expect(result.content).toContain('- framework: other (default).')
     expect(result.warnings).toEqual([
-      'intent.options for "@apollo/client#apollo-client": "framework" is "remix", which is not one of: nextjs, tanstack-start, other. Using the default.',
+      'intent.options for "@apollo/client#apollo-client": "framework" is "remix", which is not one of: nextjs, tanstack-start, other. It was ignored.',
     ])
   })
 
@@ -1549,9 +1547,9 @@ describe('loadIntentSkill — project options', () => {
           '',
           '## Project options',
           '',
-          'Choices this project made for `@apollo/client#apollo-client`, from `intent.options` in `package.json`. Follow the guidance that matches them.',
+          'Choices in effect for `@apollo/client#apollo-client`. Follow the guidance that matches them.',
           '',
-          '- framework: tanstack-start',
+          '- framework: tanstack-start (recorded)',
           '',
           '# TanStack Start setup',
           '',
@@ -1598,6 +1596,86 @@ describe('loadIntentSkill — project options', () => {
       expect(result.warnings).toEqual([
         'Ignored reference "references/nextjs.md" for "@apollo/client#apollo-client": the file is outside the package',
       ])
+    })
+  })
+
+  describe('choices detected from installed packages', () => {
+    const withDetection = {
+      framework: {
+        ...options.framework,
+        detect: {
+          nextjs: 'next',
+          'tanstack-start': '@tanstack/react-start',
+        },
+      },
+    }
+
+    it('uses the choice whose package the project depends on, without asking', () => {
+      writeApolloSkill(JSON.stringify(withDetection))
+      writeJson(join(root, 'package.json'), {
+        name: 'app',
+        devDependencies: { '@tanstack/react-start': '1.0.0' },
+      })
+
+      const result = loadIntentSkill(use, { cwd: root })
+
+      expect(result.content).toContain(
+        '- framework: tanstack-start (detected from @tanstack/react-start)\n',
+      )
+      expect(result.content).not.toContain('Which framework')
+      expect(result.content).not.toContain('To record a choice')
+      expect(result.warnings).toEqual([])
+    })
+
+    it('prefers a recorded choice over a detected one', () => {
+      writeApolloSkill(JSON.stringify(withDetection))
+      writeJson(join(root, 'package.json'), {
+        name: 'app',
+        dependencies: { next: '15.0.0' },
+        intent: { options: { [use]: { framework: 'other' } } },
+      })
+
+      const { content } = loadIntentSkill(use, { cwd: root })
+
+      expect(content).toContain('- framework: other (recorded)\n')
+    })
+
+    it('falls back to the default and names both packages when two choices match', () => {
+      writeApolloSkill(JSON.stringify(withDetection))
+      writeJson(join(root, 'package.json'), {
+        name: 'app',
+        dependencies: { next: '15.0.0', '@tanstack/react-start': '1.0.0' },
+      })
+
+      const { content } = loadIntentSkill(use, { cwd: root })
+
+      expect(content).toContain(
+        '- framework: other (default; found next and @tanstack/react-start). Which framework does this app use? Choices: nextjs, tanstack-start, other.',
+      )
+    })
+
+    it('appends the reference for a detected choice', () => {
+      const skillDir = writeApolloSkill(
+        JSON.stringify({
+          framework: {
+            ...withDetection.framework,
+            references: { nextjs: 'references/nextjs.md' },
+          },
+        }),
+      )
+      mkdirSync(join(skillDir, 'references'))
+      writeFileSync(
+        join(skillDir, 'references', 'nextjs.md'),
+        '# Next.js setup\n',
+      )
+      writeJson(join(root, 'package.json'), {
+        name: 'app',
+        dependencies: { next: '15.0.0' },
+      })
+
+      const { content } = loadIntentSkill(use, { cwd: root })
+
+      expect(content).toContain('# Next.js setup')
     })
   })
 })

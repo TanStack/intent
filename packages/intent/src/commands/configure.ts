@@ -12,10 +12,9 @@ import {
   preparePackageOptionsUpdate,
   writePreparedPackageSkillsUpdate,
 } from './install/package-json.js'
+import type { IntentSkillOptions } from '../core/index.js'
 
-function readSkillOptions(
-  use: string,
-): ReturnType<typeof readIntentSkillOptions> {
+function readSkillOptions(use: string): IntentSkillOptions {
   try {
     return readIntentSkillOptions(use)
   } catch (err) {
@@ -47,7 +46,7 @@ export function runConfigureCommand(
     const current = resolveProjectOptions(
       skill.optionsText,
       skill.use,
-      skill.recorded,
+      skill.inputs,
     )
     console.log(current.section.trimEnd())
     for (const warning of current.warnings) console.error(`Warning: ${warning}`)
@@ -65,9 +64,12 @@ export function runConfigureCommand(
 
   let result: ReturnType<typeof writePreparedPackageSkillsUpdate>
   try {
-    result = writePreparedPackageSkillsUpdate(
-      preparePackageOptionsUpdate(packageJsonPath, skill.keys, parsed.choices),
+    const update = preparePackageOptionsUpdate(
+      packageJsonPath,
+      skill.keys,
+      parsed.choices,
     )
+    result = writePreparedPackageSkillsUpdate(update)
   } catch (err) {
     fail(err instanceof Error ? err.message : String(err))
   }
