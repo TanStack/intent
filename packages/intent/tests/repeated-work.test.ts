@@ -26,6 +26,7 @@ import { rewriteLoadedSkillMarkdownDestinations } from '../src/core/markdown.js'
 import { nodeReadFs } from '../src/shared/fs-identity.js'
 import { checkStaleness } from '../src/staleness/check.js'
 import { describeSkillExamples } from '../src/validate/blocks.js'
+import { permissionPrompts } from './fixtures/permissions.js'
 import type * as NodeFs from 'node:fs'
 import type * as NodePath from 'node:path'
 
@@ -645,5 +646,32 @@ describe('command work budgets', () => {
           ),
       ).toHaveLength(1)
     }
+  })
+
+  it('scans node_modules once during a first install', async () => {
+    write(
+      join(root, 'package.json'),
+      JSON.stringify({ name: 'consumer', dependencies: { example: '1.0.0' } }),
+    )
+    writePackage(join(root, 'node_modules', 'example'), 'example')
+    vi.clearAllMocks()
+
+    expect(
+      await main(['install'], {
+        isTTY: true,
+        permissionPrompts: permissionPrompts({ selection: ['example'] }),
+      }),
+    ).toBe(0)
+    expect(vi.mocked(console.log).mock.calls.flat().join('\n')).toContain(
+      'Available: 1 skill from 1 package.',
+    )
+    expect(
+      vi
+        .mocked(readFileSync)
+        .mock.calls.filter(
+          ([path]) =>
+            path === join(root, 'node_modules', 'example', 'package.json'),
+        ),
+    ).toHaveLength(1)
   })
 })

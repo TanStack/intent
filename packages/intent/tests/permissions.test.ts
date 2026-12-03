@@ -198,6 +198,29 @@ describe('interactive permission selection', () => {
     ])
   })
 
+  it('returns the available counts of a first install so the command needs no second scan', async () => {
+    const { result } = await configure({
+      permissionPrompts: prompts({ selection: ['@scope/*'] }),
+    })
+
+    expect(result).toMatchObject({
+      status: 'updated',
+      available: { skills: 2, packages: 1 },
+    })
+  })
+
+  it('leaves the count to the command when a skill name cannot be shown', async () => {
+    const pkg = packageCandidate('pkg', 'npm', ['two  words', 'plain'])
+
+    const { result } = await configure({
+      packages: [pkg],
+      permissionPrompts: prompts({ selection: ['pkg'] }),
+    })
+
+    expect(result).toMatchObject({ status: 'updated' })
+    expect(result).not.toHaveProperty('available', expect.anything())
+  })
+
   it('counts only skills named by intent.exclude as excluded when a skill name changes in the picker', async () => {
     const pkg = packageCandidate('pkg', 'npm', [
       'two  words',
