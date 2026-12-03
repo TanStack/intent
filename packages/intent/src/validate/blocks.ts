@@ -693,6 +693,21 @@ function libraryEntry(
   return null
 }
 
+// The entry costs a Git process, and the workspace map and the package under
+// check both ask for it, so each package directory answers once per run.
+function cachedLibraryEntry(
+  packageDir: string,
+  manifest: Record<string, unknown>,
+  cache: SkillBlockCache,
+): string | null {
+  const entries = (cache.libraryEntries ??= new Map())
+  const known = entries.get(packageDir)
+  if (known !== undefined) return known
+  const entry = libraryEntry(packageDir, manifest)
+  entries.set(packageDir, entry)
+  return entry
+}
+
 // Every workspace package mapped to its own entry, so an example that imports
 // a sibling package (an adapter, a framework binding) is checked against it
 // instead of silently resolving to nothing. The workspace is the one that
@@ -700,11 +715,11 @@ function libraryEntry(
 function workspacePaths(
   packageDir: string,
   fsCache: IntentFsCache,
-  cached: WorkspacePaths | undefined,
+  cache: SkillBlockCache,
 ): WorkspacePaths {
   const context = resolveProjectContext({ cwd: packageDir, fsCache })
   const workspaceRoot = context.workspaceRoot ?? packageDir
-  if (cached?.root === workspaceRoot) return cached
+  if (cache.workspacePaths?.root === workspaceRoot) return cache.workspacePaths
   const paths: Record<string, Array<string>> = {}
   for (const dir of resolveWorkspacePackages(
     workspaceRoot,
@@ -713,7 +728,7 @@ function workspacePaths(
     const manifest = fsCache.readPackageJson(dir)
     if (!manifest || typeof manifest.name !== 'string') continue
     const { name } = manifest
-    const entry = libraryEntry(dir, manifest)
+    const entry = cachedLibraryEntry(dir, manifest, cache)
     if (!entry) continue
     paths[name] = [slash(entry)]
     paths[`${name}/*`] = [
@@ -752,6 +767,7 @@ interface WorkspacePaths {
 
 export interface SkillBlockCache {
   workspacePaths?: WorkspacePaths
+  libraryEntries?: Map<string, string | null>
   // A source file belongs to the compiler that parsed it: another version
   // cannot read it.
   sourceFiles?: WeakMap<typeof TS, Map<string, TS.SourceFile>>
@@ -820,7 +836,7 @@ export async function checkSkillBlocks(
       `TypeScript ${ts.version} has no compiler API that Intent can use; install @typescript/typescript6 beside it`,
     )
   const manifest = fsCache.readPackageJson(packageDir) ?? {}
-  const entry = libraryEntry(packageDir, manifest)
+  const entry = cachedLibraryEntry(packageDir, manifest, cache)
   const ownsLibrary = manifest.name === library
   if (ownsLibrary && !entry)
     return result(
@@ -832,7 +848,7 @@ export async function checkSkillBlocks(
   blocks.forEach((block, index) =>
     virtual.set(`${virtualDir}/block-${index}.${block.extension}`, block),
   )
-  const workspace = workspacePaths(packageDir, fsCache, cache.workspacePaths)
+  const workspace = workspacePaths(packageDir, fsCache, cache)
   cache.workspacePaths = workspace
   const compilerOptions = {
     ...exampleCompilerOptions,

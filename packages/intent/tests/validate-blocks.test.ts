@@ -18,7 +18,13 @@ import {
   describeSkillExamples,
 } from '../src/validate/blocks.js'
 import * as blockChecks from '../src/validate/blocks.js'
+import type * as NodeChildProcess from 'node:child_process'
 import type TS from 'typescript'
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const childProcess = await importOriginal<typeof NodeChildProcess>()
+  return { ...childProcess, execFileSync: vi.fn(childProcess.execFileSync) }
+})
 
 // Typechecking examples against a real package takes longer than a unit test.
 vi.setConfig({ testTimeout: 30_000 })
@@ -1186,16 +1192,7 @@ it('typechecks against the library files once when --set-version validates a sec
   skill(
     "```ts\nimport { retry } from '@acme/client'\nawait retry(() => Promise.resolve(), { max: 3 })\n```\n",
   )
-  // Pin the fixture to this repository's TypeScript 6, whatever sits above
-  // the temporary directory.
-  const load = createRequire(import.meta.url)
-  mkdirSync(join(root, 'node_modules'), { recursive: true })
-  symlinkSync(
-    dirname(load.resolve('typescript/package.json')),
-    join(root, 'node_modules', 'typescript'),
-    'junction',
-  )
-  const compiler = load('typescript') as typeof TS
+  const compiler = linkTypeScript6()
   const libraryReads = vi.spyOn(compiler.sys, 'readFile')
 
   expect(await main(['validate', '--set-version', '2.0.0'])).toBe(0)
@@ -1204,6 +1201,30 @@ it('typechecks against the library files once when --set-version validates a sec
     libraryReads.mock.calls.filter(([path]) => path.endsWith('/lib.es5.d.ts')),
   ).toHaveLength(1)
   expect(read('skills/retries/SKILL.md')).toContain('library_version: 2.0.0')
+})
+
+it('asks Git for each workspace package entry once across both validation runs', async () => {
+  linkTypeScript6()
+  write('pnpm-workspace.yaml', 'packages:\n  - packages/*\n')
+  for (const name of ['alpha', 'beta']) {
+    write(
+      `packages/${name}/package.json`,
+      JSON.stringify({ name: `@acme/${name}`, types: 'src/index.ts' }),
+    )
+    write(`packages/${name}/src/index.ts`, 'export {}\n')
+    write(
+      `packages/${name}/skills/core/SKILL.md`,
+      `---\nname: core\ndescription: Use when testing.\n---\n\`\`\`ts\nconst value = 1\n\`\`\`\n`,
+    )
+  }
+  vi.mocked(execFileSync).mockClear()
+
+  expect(await main(['validate', '--set-version', '2.0.0'])).toBe(0)
+
+  const lookups = vi
+    .mocked(execFileSync)
+    .mock.calls.filter(([, args]) => args?.includes('ls-files'))
+  expect(lookups).toHaveLength(2)
 })
 
 it('checks each package against its own workspace when one run shares a cache', async () => {
@@ -1274,6 +1295,19 @@ it('checks sibling workspace imports when validate runs from outside the workspa
 
 function read(path: string) {
   return readFileSync(join(root, path), 'utf8')
+}
+
+// Pins the fixture to this repository's TypeScript 6, whatever sits above the
+// temporary directory, and returns that compiler.
+function linkTypeScript6(): typeof TS {
+  const load = createRequire(import.meta.url)
+  mkdirSync(join(root, 'node_modules'), { recursive: true })
+  symlinkSync(
+    dirname(load.resolve('typescript/package.json')),
+    join(root, 'node_modules', 'typescript'),
+    'junction',
+  )
+  return load('typescript') as typeof TS
 }
 
 // Links the TypeScript 7 devDependency in as the fixture's own typescript.
