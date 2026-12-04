@@ -336,6 +336,42 @@ describe('resolveWorkspacePackages', () => {
     ).toEqual([join(root, 'packages', 'alpha')])
   })
 
+  it('matches a prefix, a suffix, and a middle wildcard inside one segment', () => {
+    const root = createRoot()
+
+    writePackage(root, 'packages', 'lib-a')
+    writePackage(root, 'packages', 'lib-b')
+    writePackage(root, 'packages', 'a-pkg')
+    writePackage(root, 'packages', 'x-core-y')
+    writePackage(root, 'packages', 'other')
+
+    expect(resolveWorkspacePackages(root, ['packages/lib-*'])).toEqual([
+      join(root, 'packages', 'lib-a'),
+      join(root, 'packages', 'lib-b'),
+    ])
+    expect(resolveWorkspacePackages(root, ['packages/*-pkg'])).toEqual([
+      join(root, 'packages', 'a-pkg'),
+    ])
+    expect(resolveWorkspacePackages(root, ['packages/x-*-y'])).toEqual([
+      join(root, 'packages', 'x-core-y'),
+    ])
+  })
+
+  it('combines an in-segment wildcard with later segments and exclusions', () => {
+    const root = createRoot()
+
+    writePackage(root, 'apps', 'web-app', 'packages', 'ui')
+    writePackage(root, 'apps', 'web-app', 'packages', 'old')
+    writePackage(root, 'apps', 'docs', 'packages', 'ui')
+
+    expect(
+      resolveWorkspacePackages(root, [
+        'apps/web-*/packages/*',
+        '!apps/web-*/packages/old',
+      ]),
+    ).toEqual([join(root, 'apps', 'web-app', 'packages', 'ui')])
+  })
+
   it('resolves Deno-only workspace members', () => {
     const root = createRoot()
 

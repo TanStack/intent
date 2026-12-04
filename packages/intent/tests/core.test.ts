@@ -1697,3 +1697,177 @@ describe('loadIntentSkill — kind-mismatch late gate', () => {
     )
   })
 })
+
+describe('workspace package scope', () => {
+  function writeIntentPackage(
+    dir: string,
+    {
+      name,
+      skills,
+      version,
+    }: { name: string; skills: Array<string>; version: string },
+  ): void {
+    writeJson(join(dir, 'package.json'), {
+      name,
+      version,
+      intent: { version: 1, repo: 'acme/repo', docs: 'docs/' },
+    })
+    for (const skill of skills) {
+      writeSkillMd({
+        dir: join(dir, 'skills', skill),
+        frontmatter: { name: skill, description: `${skill} skill` },
+      })
+    }
+  }
+
+  function writeWorkspace(intent?: Record<string, unknown>): void {
+    writeJson(join(root, 'package.json'), {
+      name: 'acme-monorepo',
+      private: true,
+      workspaces: ['packages/*'],
+      ...(intent ? { intent } : {}),
+    })
+  }
+
+  function writeMember(
+    name: string,
+    uiVersion: string | null,
+    uiSkills: Array<string> = ['core'],
+  ): string {
+    const dir = join(root, 'packages', name)
+    writeJson(join(dir, 'package.json'), {
+      name: `@acme/${name}`,
+      ...(uiVersion ? { dependencies: { '@acme/ui': uiVersion } } : {}),
+    })
+    if (uiVersion) {
+      writeIntentPackage(join(dir, 'node_modules', '@acme', 'ui'), {
+        name: '@acme/ui',
+        skills: uiSkills,
+        version: uiVersion,
+      })
+    }
+    return dir
+  }
+
+  it('does not load a dependency of another workspace package from a package folder', () => {
+    writeWorkspace()
+    const apiDir = writeMember('api', null)
+    writeMember('web', '1.0.0')
+
+    expect(listIntentSkills({ cwd: apiDir }).skills).toEqual([])
+    expect(() => loadIntentSkill('@acme/ui#core', { cwd: apiDir })).toThrow(
+      'Cannot resolve skill use "@acme/ui#core": package "@acme/ui" was not found.',
+    )
+    expect(loadIntentSkill('@acme/ui#core', { cwd: root }).packageRoot).toBe(
+      join(root, 'packages', 'web', 'node_modules', '@acme', 'ui'),
+    )
+  })
+
+  it('does not load a skill from another package folder copy of the same package', () => {
+    writeWorkspace()
+    const webDir = writeMember('web', '1.0.0')
+    writeMember('api', '2.0.0', ['core', 'v2-only'])
+
+    expect(() => loadIntentSkill('@acme/ui#v2-only', { cwd: webDir })).toThrow(
+      'skill "v2-only" was not found in package "@acme/ui"',
+    )
+  })
+
+  it('lists the skills a workspace package ships itself, as root load finds them', () => {
+    writeWorkspace()
+    writeIntentPackage(join(root, 'packages', 'ui'), {
+      name: '@acme/ui',
+      skills: ['core'],
+      version: '1.0.0',
+    })
+    writeMember('api', null)
+
+    const list = listIntentSkills({ cwd: root })
+
+    expect(list.skills.map((skill) => skill.use)).toEqual(['@acme/ui#core'])
+    expect(list.packages).toMatchObject([
+      { name: '@acme/ui', packageRoot: join(root, 'packages', 'ui') },
+    ])
+    expect(loadIntentSkill('@acme/ui#core', { cwd: root }).packageRoot).toBe(
+      list.packages[0]!.packageRoot,
+    )
+  })
+
+  it('applies the allowlist and excludes to a listed workspace package like root load does', () => {
+    writeWorkspace({
+      skills: ['workspace:@acme/ui#core', 'workspace:@acme/hidden'],
+      exclude: ['@acme/gone'],
+    })
+    writeIntentPackage(join(root, 'packages', 'ui'), {
+      name: '@acme/ui',
+      skills: ['core', 'extra'],
+      version: '1.0.0',
+    })
+    writeIntentPackage(join(root, 'packages', 'unlisted'), {
+      name: '@acme/unlisted',
+      skills: ['core'],
+      version: '1.0.0',
+    })
+    writeIntentPackage(join(root, 'packages', 'gone'), {
+      name: '@acme/gone',
+      skills: ['core'],
+      version: '1.0.0',
+    })
+
+    const list = listIntentSkills({ cwd: root })
+
+    expect(list.skills.map((skill) => skill.use)).toEqual(['@acme/ui#core'])
+    expect(list.hiddenSourceCount).toBe(1)
+    expect(() => loadIntentSkill('@acme/ui#extra', { cwd: root })).toThrow(
+      'package "@acme/ui" is not listed in intent.skills',
+    )
+    expect(() => loadIntentSkill('@acme/unlisted#core', { cwd: root })).toThrow(
+      'package "@acme/unlisted" is not listed in intent.skills',
+    )
+    expect(() => loadIntentSkill('@acme/gone#core', { cwd: root })).toThrow(
+      'package "@acme/gone" is excluded by Intent configuration',
+    )
+  })
+
+  it('reports the version conflict when the load fast path sees two copies', () => {
+    writeWorkspace()
+    writeMember('api', '1.0.0')
+    writeMember('web', '2.0.0')
+
+    const listed = listIntentSkills({ cwd: root })
+    const loaded = loadIntentSkill('@acme/ui#core', { cwd: root })
+
+    expect(listed.conflicts).toHaveLength(1)
+    expect(loaded.conflict).toEqual(listed.conflicts[0])
+    expect(loaded.warnings).toEqual([
+      expect.stringContaining('Found 2 installed variants of @acme/ui'),
+    ])
+  })
+
+  it('keeps the fast path when every visible copy is one directory', () => {
+    writeWorkspace()
+    const storeDir = join(root, '.store', 'ui')
+    writeIntentPackage(storeDir, {
+      name: '@acme/ui',
+      skills: ['core'],
+      version: '1.0.0',
+    })
+    for (const name of ['api', 'web']) {
+      const dir = writeMember(name, null)
+      writeJson(join(dir, 'package.json'), {
+        name: `@acme/${name}`,
+        dependencies: { '@acme/ui': '1.0.0' },
+      })
+      mkdirSync(join(dir, 'node_modules', '@acme'), { recursive: true })
+      symlinkSync(storeDir, join(dir, 'node_modules', '@acme', 'ui'), 'dir')
+    }
+
+    const loaded = loadIntentSkill('@acme/ui#core', {
+      cwd: root,
+      debug: true,
+    })
+
+    expect(loaded.conflict).toBeNull()
+    expect(loaded.debug?.resolution).toBe('fast-path')
+  })
+})

@@ -24,10 +24,6 @@ function readWorkspacePackageInfos(
 ): Array<WorkspacePackageInfo> {
   const dirs = new Set<string>()
 
-  if (context.packageRoot) {
-    dirs.add(context.packageRoot)
-  }
-
   if (context.workspaceRoot) {
     dirs.add(context.workspaceRoot)
 
@@ -123,6 +119,7 @@ function getWorkspaceLoadFastPathCandidateDirs(
   packageName: string,
   context: ProjectContext,
   fsCache: IntentFsCache,
+  includeMemberDependencies: boolean,
 ): Array<string> {
   const candidates: Array<string> = []
   const seen = new Set<string>()
@@ -133,6 +130,8 @@ function getWorkspaceLoadFastPathCandidateDirs(
       addCandidateDir(candidates, seen, pkg.dir)
     }
   }
+
+  if (!includeMemberDependencies) return candidates
 
   for (const pkg of workspacePackages) {
     if (!getDeps(pkg.packageJson).includes(packageName)) continue
@@ -145,6 +144,16 @@ function getWorkspaceLoadFastPathCandidateDirs(
   }
 
   return candidates
+}
+
+// Copies that differ in place can differ in version; only the full scan
+// reports that as a conflict.
+function hasSeveralCopies(
+  dirs: Array<string>,
+  fsCache: IntentFsCache,
+): boolean {
+  if (dirs.length < 2) return false
+  return new Set(dirs.map((dir) => fsCache.getFsIdentity(dir))).size > 1
 }
 
 interface FastPathResolveResult extends ResolveSkillResult {
@@ -222,8 +231,15 @@ export function resolveSkillUseFastPath(
     if (dir && findPnpFileInDir(dir)) return null
   }
 
+  const directDirs = getDirectLoadFastPathCandidateDirs(
+    parsedUse.packageName,
+    context,
+    cwd,
+  )
+  if (hasSeveralCopies(directDirs, fsCache)) return null
+
   const directResolved = resolveFromPackageRoots(
-    getDirectLoadFastPathCandidateDirs(parsedUse.packageName, context, cwd),
+    directDirs,
     parsedUse,
     cwd,
     fsCache,
@@ -234,14 +250,16 @@ export function resolveSkillUseFastPath(
     return null
   }
 
-  return resolveFromPackageRoots(
-    getWorkspaceLoadFastPathCandidateDirs(
-      parsedUse.packageName,
-      context,
-      fsCache,
-    ),
-    parsedUse,
-    cwd,
+  // From a member folder the full scan reads only what that package resolves,
+  // so the dependencies of its sibling members are out of reach there.
+  const workspaceDirs = getWorkspaceLoadFastPathCandidateDirs(
+    parsedUse.packageName,
+    context,
     fsCache,
+    context.packageRoot === null ||
+      context.packageRoot === context.workspaceRoot,
   )
+  if (hasSeveralCopies(workspaceDirs, fsCache)) return null
+
+  return resolveFromPackageRoots(workspaceDirs, parsedUse, cwd, fsCache)
 }
