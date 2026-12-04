@@ -146,6 +146,9 @@ const EDIT_TOOLS = new Set(${JSON.stringify(editTools)})
 const GATE_DENY_REASON = ${JSON.stringify(GATE_DENY_REASON)}
 const INTENT_INVOCATION_PATTERN = ${INTENT_INVOCATION_PATTERN}
 const STATE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
+// Hook context over 10,000 characters is saved to a file and the model sees
+// only its first 2,000, so the catalog stays within the limit.
+const MAX_CONTEXT_CHARACTERS = 10000
 
 // No process.exit() after this: it would end the process before a catalog
 // larger than the pipe buffer has reached the agent.
@@ -236,28 +239,42 @@ function readIntentList(root) {
 function formatSessionCatalog(result, loadCommand) {
   if (!Array.isArray(result.skills) || result.skills.length === 0) return ''
 
-  return [
+  const header = [
     'TanStack Intent skills are available in this repository.',
-    '',
     'These are Intent skills, not native agent skills.',
     'Load a matching skill with: \`' + loadCommand + '\`.',
-    '',
     'Before substantial work, check whether one listed skill clearly matches the user task. If one clearly matches, load that full skill guidance with the Intent CLI before proceeding.',
-    '',
     'If no skill clearly matches, continue normally. Do not load a skill just to improve phrasing or gather nonessential context.',
-    '',
     'Available local Intent skills:',
-    formatSkillCatalog(result.skills),
-    formatWarnings(result),
   ]
+  const skillLines = formatSkillCatalog(result.skills)
+  const catalog = [...header, ...skillLines, formatWarnings(result)]
     .filter(Boolean)
     .join('\\n')
+  if (catalog.length <= MAX_CONTEXT_CHARACTERS) return catalog
+
+  // Keep the skills that fit, and name the command that lists the rest.
+  const shown = []
+  let length = header.join('\\n').length
+  for (const line of skillLines) {
+    const next = length + 1 + line.length
+    const remaining = skillLines.length - shown.length - 1
+    if (next + 1 + omittedLine(remaining).length > MAX_CONTEXT_CHARACTERS) break
+    shown.push(line)
+    length = next
+  }
+  const omitted = omittedLine(skillLines.length - shown.length)
+  return [...header, ...shown, omitted].join('\\n')
+}
+
+function omittedLine(count) {
+  return count + ' more skill(s) and any warnings do not fit here. Run \`' + CATALOG_COMMAND + '\` to see all of them.'
 }
 
 function formatSkillCatalog(skills) {
-  return skills
-    .map((skill) => \`- \${normalizeText(skill.use)}: \${normalizeText(skill.description)}\`)
-    .join('\\n')
+  return skills.map(
+    (skill) => \`- \${normalizeText(skill.use)}: \${normalizeText(skill.description)}\`,
+  )
 }
 
 // Package text reaches the model unseen by the user, so control and format
