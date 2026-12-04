@@ -200,6 +200,7 @@ describe('packed release', () => {
         hookSpecificOutput: { permissionDecision: 'deny' },
       })
       const observed = hook({
+        hook_event_name: 'PostToolUse',
         tool_name: 'Bash',
         tool_input: {
           command: 'npm test || pnpm exec intent load release-fixture#core',

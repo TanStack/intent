@@ -125,6 +125,7 @@ describe('hook installer', () => {
         expect(JSON.parse(before.stdout)).toMatchObject(denial)
         const observation = runHookScript(scriptPath, {
           ...event,
+          hook_event_name: 'PostToolUse',
           toolName: 'Bash',
           toolArgs: JSON.stringify({ command }),
         })
@@ -166,6 +167,77 @@ describe('hook installer', () => {
       }
     },
   )
+
+  it.each(['claude', 'codex'] as const)(
+    'does not count a %s lookup that was only proposed',
+    (agent) => {
+      const root = tempRoot(`intent-hooks-proposed-${agent}-`)
+      const scriptPath = join(root, `intent-${agent}-gate.mjs`)
+      writeFileSync(
+        scriptPath,
+        buildHookRunnerScript(agent, CATALOG_COMMAND, LOAD_COMMAND),
+      )
+      const event = { cwd: root, session_id: 'session-a' }
+
+      runHookScript(scriptPath, {
+        ...event,
+        hook_event_name: 'PreToolUse',
+        tool_name: 'Bash',
+        tool_input: { command: 'pnpm exec intent list' },
+      })
+      const edit = runHookScript(scriptPath, {
+        ...event,
+        hook_event_name: 'PreToolUse',
+        tool_name: agent === 'codex' ? 'apply_patch' : 'Edit',
+      })
+
+      expect(JSON.parse(edit.stdout)).toMatchObject({
+        hookSpecificOutput: { permissionDecision: 'deny' },
+      })
+    },
+  )
+
+  it.each([
+    [
+      'PascalCase',
+      {
+        hook_event_name: 'PostToolUse',
+        session_id: 's',
+        tool_name: 'bash',
+        tool_input: { command: 'intent list' },
+        tool_result: { result_type: 'failure' },
+      },
+    ],
+    [
+      'camelCase',
+      {
+        sessionId: 's',
+        toolName: 'bash',
+        toolArgs: JSON.stringify({ command: 'intent list' }),
+        toolResult: { resultType: 'failure' },
+      },
+    ],
+  ])('does not count a Copilot %s lookup that failed', (_case, lookup) => {
+    const root = tempRoot('intent-hooks-copilot-failed-')
+    const scriptPath = join(root, 'intent-copilot-gate.mjs')
+    writeFileSync(
+      scriptPath,
+      buildHookRunnerScript('copilot', CATALOG_COMMAND, LOAD_COMMAND),
+    )
+
+    runHookScript(scriptPath, { cwd: root, ...lookup })
+    const edit = runHookScript(scriptPath, {
+      cwd: root,
+      hook_event_name: 'PreToolUse',
+      session_id: 's',
+      sessionId: 's',
+      tool_name: 'Edit',
+    })
+
+    expect(JSON.parse(edit.stdout)).toMatchObject({
+      permissionDecision: 'deny',
+    })
+  })
 
   it('declares supported scopes in the adapter registry', () => {
     expect(HOOK_AGENT_ADAPTERS.claude.supportedScopes.has('project')).toBe(true)
@@ -211,8 +283,14 @@ describe('hook installer', () => {
     })
     expect(claudeConfig.hooks.PreToolUse).toHaveLength(1)
     expect(claudeConfig.hooks.PreToolUse[0].matcher).toBe(
-      'Bash|Write|Edit|MultiEdit|NotebookEdit',
+      'Write|Edit|MultiEdit|NotebookEdit',
     )
+    expect(claudeConfig.hooks.PostToolUse).toHaveLength(1)
+    expect(claudeConfig.hooks.PostToolUse[0].matcher).toBe('Bash')
+    expect(claudeConfig.hooks.PostToolUse[0].hooks[0]).toMatchObject({
+      command: 'node',
+      args: ['${CLAUDE_PROJECT_DIR}/.intent/hooks/intent-claude-gate.mjs'],
+    })
     expect(claudeConfig.hooks.PreToolUse[0].hooks[0]).toMatchObject({
       command: 'node',
       args: ['${CLAUDE_PROJECT_DIR}/.intent/hooks/intent-claude-gate.mjs'],
@@ -227,7 +305,11 @@ describe('hook installer', () => {
       '.intent/hooks/intent-codex-gate.mjs',
     )
     expect(codexConfig.hooks.PreToolUse[0].matcher).toBe(
-      'Bash|apply_patch|Edit|Write',
+      'apply_patch|Edit|Write',
+    )
+    expect(codexConfig.hooks.PostToolUse[0].matcher).toBe('Bash')
+    expect(codexConfig.hooks.PostToolUse[0].hooks[0].command).toContain(
+      '.intent/hooks/intent-codex-gate.mjs',
     )
     expect(codexConfig.hooks.PreToolUse[0].hooks[0].command).toContain(
       '.intent/hooks/intent-codex-gate.mjs',
@@ -257,6 +339,7 @@ describe('hook installer', () => {
     const config = readJson(join(copilotHome, 'hooks', 'hooks.json'))
     const sessionCommand = config.hooks.SessionStart[0].command as string
     const command = config.hooks.PreToolUse[0].command as string
+    expect(config.hooks.PostToolUse[0].command).toBe(command)
 
     expect(sessionCommand).toContain(join(homeDir, '.tanstack'))
     expect(sessionCommand).toContain('intent-copilot-gate.mjs')
@@ -472,7 +555,7 @@ describe('hook installer', () => {
     })
     const load = runHookScript(scriptPath, {
       cwd: root,
-      hook_event_name: 'PreToolUse',
+      hook_event_name: 'PostToolUse',
       session_id: 'session-a',
       tool_name: 'Bash',
       tool_input: { command: 'intent load @tanstack/router#routing' },
@@ -505,7 +588,7 @@ describe('hook installer', () => {
 
     const list = runHookScript(scriptPath, {
       cwd: root,
-      hook_event_name: 'PreToolUse',
+      hook_event_name: 'PostToolUse',
       session_id: 'session-a',
       tool_name: 'Bash',
       tool_input: { command: 'intent list' },
@@ -659,8 +742,12 @@ describe('hook installer', () => {
     })
 
     expect(result.status).toBe(0)
-    expect(result.stdout).toBe('')
     expect(result.stderr).toContain('missing.mjs')
+    const output = JSON.parse(result.stdout)
+    expect(output.systemMessage).toContain('Intent skill catalog unavailable')
+    expect(output.hookSpecificOutput.additionalContext).toContain(
+      'could not build its skill catalog for this session, so no Intent skills were checked. Edits are not blocked.',
+    )
 
     const edit = runHookScript(scriptPath, {
       cwd: root,
@@ -769,7 +856,7 @@ describe('hook installer', () => {
         scriptPath,
         {
           cwd: root,
-          hook_event_name: 'PreToolUse',
+          hook_event_name: 'PostToolUse',
           session_id: 'earlier-session',
           tool_name: 'Bash',
           tool_input: { command: 'intent list' },
@@ -794,7 +881,7 @@ describe('hook installer', () => {
         scriptPath,
         {
           cwd: root,
-          hook_event_name: 'PreToolUse',
+          hook_event_name: 'PostToolUse',
           session_id: 'session-a',
           tool_name: 'Bash',
           tool_input: { command: 'intent list' },
@@ -873,6 +960,7 @@ describe('hook installer', () => {
       sessionId: 'session-a',
       toolName: 'Bash',
       toolArgs: JSON.stringify({ command: 'intent list' }),
+      toolResult: { resultType: 'success', textResultForLlm: '' },
     })
     const editInOtherSession = runHookScript(scriptPath, {
       cwd: root,
@@ -897,7 +985,7 @@ describe('hook installer', () => {
 
     const list = runHookScript(scriptPath, {
       cwd: root,
-      hook_event_name: 'PreToolUse',
+      hook_event_name: 'PostToolUse',
       session_id: 'session-a',
       tool_name: 'Bash',
       tool_input: { command: 'intent list' },
@@ -925,7 +1013,7 @@ describe('hook installer', () => {
 
     const echoLoad = runHookScript(scriptPath, {
       cwd: root,
-      hook_event_name: 'PreToolUse',
+      hook_event_name: 'PostToolUse',
       session_id: 'session-a',
       tool_name: 'Bash',
       tool_input: { command: 'echo intent load @tanstack/router#routing' },
@@ -956,7 +1044,7 @@ describe('hook installer', () => {
 
     const load = runHookScript(scriptPath, {
       cwd: root,
-      hook_event_name: 'PreToolUse',
+      hook_event_name: 'PostToolUse',
       session_id: 'session-a',
       tool_name: 'Bash',
       tool_input: {
