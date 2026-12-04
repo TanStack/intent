@@ -14,10 +14,12 @@ import { detectIntentRunner } from '../discovery/package-manager.js'
 import { fail } from '../shared/cli-error.js'
 import { formatIntentCommand } from '../shared/command-runner.js'
 import { failureMessage } from './support.js'
+import type { StalenessReport } from '../shared/types.js'
 import type { resolveStaleTargets } from './support.js'
 
 export interface StaleCommandOptions {
   json?: boolean
+  check?: boolean
   githubReview?: boolean
   packageLabel?: string
 }
@@ -29,8 +31,8 @@ export async function runStaleCommand(
   options: StaleCommandOptions,
   resolveStaleTargets: StaleTargetResolver,
 ): Promise<void> {
-  if (options.githubReview && options.json)
-    fail('--github-review cannot be combined with --json.')
+  if (options.githubReview && (options.json || options.check))
+    fail('--github-review cannot be combined with --json or --check.')
   if (options.packageLabel !== undefined && !options.githubReview)
     fail('--package-label requires --github-review.')
 
@@ -46,6 +48,7 @@ export async function runStaleCommand(
 
   if (options.json) {
     console.log(JSON.stringify(reports, null, 2))
+    if (options.check) failWhenReviewNeeded(reports)
     return
   }
 
@@ -109,6 +112,17 @@ export async function runStaleCommand(
       `Next: ask your coding agent to run \`${command}\` and follow it with this report and the relevant code/docs change.`,
     )
   }
+  if (options.check) failWhenReviewNeeded(reports)
+}
+
+function failWhenReviewNeeded(reports: Array<StalenessReport>): void {
+  const flagged = reports.filter(
+    (report) =>
+      report.skills.some((skill) => skill.needsReview) ||
+      report.signals.some((signal) => signal.needsReview),
+  )
+  if (flagged.length)
+    fail(`${flagged.length} package(s) have skills that need review.`)
 }
 
 async function runGithubReview(

@@ -43,7 +43,7 @@ const optionHelp = {
     'Write a GitHub Actions step summary when GITHUB_STEP_SUMMARY is set',
   ],
   fix: ['--fix', 'Rewrite fixable SKILL.md frontmatter issues'],
-  check: ['--check', 'Fail without writing when fixes or review items remain'],
+  check: ['--check', 'Exit 1 when fixes or review items remain'],
   setVersion: [
     '--set-version <version>',
     'Set metadata.library_version on matched skills, then validate',
@@ -161,11 +161,11 @@ export const maintainerActions: Record<string, MaintainerAction> = {
     options: ['artifacts', 'base', 'githubSummary'],
   },
   stale: {
-    usage: 'maintainer stale [dir] [--json] [--github-review]',
+    usage: 'maintainer stale [dir] [--json] [--check] [--github-review]',
     summary: 'Check skills for staleness in the current package or workspace.',
     writes:
       'GitHub Actions review files with --github-review; nothing otherwise.',
-    options: ['json', 'githubReview', 'packageLabel'],
+    options: ['json', 'check', 'githubReview', 'packageLabel'],
   },
 }
 

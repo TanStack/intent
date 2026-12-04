@@ -337,13 +337,15 @@ function createCli(
       'stale [dir]',
       'Check skills for staleness in the current package or workspace',
     )
-    .usage('maintainer stale [dir] [--json] [--github-review]')
+    .usage('maintainer stale [dir] [--json] [--check] [--github-review]')
     .option('--json', 'Output JSON')
+    .option('--check', 'Exit 1 when any skill needs review')
     .option('--github-review', 'Write GitHub Actions review PR files')
     .option('--package-label <label>', 'Fallback package label for review PRs')
     .example('maintainer stale')
     .example('maintainer stale packages/query')
     .example('maintainer stale --json')
+    .example('maintainer stale --check')
     .action(
       async (targetDir: string | undefined, options: StaleCommandOptions) => {
         const [{ resolveStaleTargets }, { runStaleCommand }] =

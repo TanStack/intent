@@ -5504,7 +5504,7 @@ describe('cli commands', () => {
 
     expect(exitCode).toBe(1)
     expect(errorSpy).toHaveBeenCalledWith(
-      '--github-review cannot be combined with --json.',
+      '--github-review cannot be combined with --json or --check.',
     )
     expect(existsSync(join(root, 'review-items.json'))).toBe(false)
   })
