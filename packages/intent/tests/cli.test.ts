@@ -221,20 +221,20 @@ describe('intent meta', () => {
   })
 
   it('fails cleanly when a meta-skill does not exist', async () => {
-    const exitCode = await main(['meta', 'missing-skill'])
+    const exitCode = await main(['maintainer', 'meta', 'missing-skill'])
 
     expect(exitCode).toBe(1)
     expect(errorSpy).toHaveBeenCalledWith(
-      'Meta-skill "missing-skill" not found. Run `intent meta` to list available meta-skills.',
+      'Meta-skill "missing-skill" not found. Run `intent maintainer meta` to list available meta-skills.',
     )
   })
 
   it('ends the list with the command that prints one meta-skill', async () => {
-    const exitCode = await main(['meta'])
+    const exitCode = await main(['maintainer', 'meta'])
     const output = logSpy.mock.calls.flat().join('\n')
 
     expect(exitCode).toBe(0)
-    expect(output).toContain('Run: intent meta <name>')
+    expect(output).toContain('Run: intent maintainer meta <name>')
     expect(output).not.toContain('node_modules/@tanstack/intent/meta')
   })
 
@@ -287,12 +287,43 @@ describe('cli commands', () => {
     expect(output).toContain('Commands:')
   })
 
-  it('prints command help for help subcommands', async () => {
-    const exitCode = await main(['help', 'validate'])
+  it('lists maintainer commands only under maintainer', async () => {
+    const exitCode = await main(['--help'])
     const output = getHelpOutput()
 
     expect(exitCode).toBe(0)
-    expect(output).toContain('$ intent validate [dir]')
+    expect(output).toMatch(/^ {2}maintainer <action> \[name\] /m)
+    expect(output).not.toMatch(/^ {2}(validate|repair|stale|meta|review)\b/m)
+  })
+
+  it('still runs a maintainer command under its old top-level name', async () => {
+    const exitCode = await main(['meta'])
+    const output = logSpy.mock.calls.flat().join('\n')
+
+    expect(exitCode).toBe(0)
+    expect(output).toContain('generate-skill')
+  })
+
+  it('passes review workflow options through maintainer review', async () => {
+    const exitCode = await main([
+      'maintainer',
+      'review',
+      '--github-review',
+      '--json',
+    ])
+
+    expect(exitCode).toBe(1)
+    expect(errorSpy).toHaveBeenCalledWith(
+      '--github-review cannot be combined with --json, --record or --check.',
+    )
+  })
+
+  it('prints command help for help subcommands', async () => {
+    const exitCode = await main(['help', 'list'])
+    const output = getHelpOutput()
+
+    expect(exitCode).toBe(0)
+    expect(output).toContain('$ intent list [--json]')
   })
 
   it('fails cleanly for unknown help subcommands', async () => {

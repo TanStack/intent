@@ -62,6 +62,9 @@ export interface MaintainerCommandOptions extends DistributionOptions {
   unchanged?: string
   updated?: string
   githubSummary?: boolean
+  check?: boolean
+  githubReview?: boolean
+  packageLabel?: string
 }
 
 const repeatableOptions: ReadonlyArray<string> = [
@@ -107,7 +110,7 @@ export async function runMaintainerCommand(
       `Unknown maintainer action: ${action}. Expected ${actions.slice(0, -1).join(', ')}, or ${actions.at(-1)}.`,
     )
   }
-  if (name !== undefined && action !== 'add' && action !== 'remove')
+  if (name !== undefined && !['add', 'remove', 'review'].includes(action))
     fail(`maintainer ${action} does not take a skill name.`)
   for (const key of Object.keys(options)) {
     if (key !== '--' && !allowed.includes(key))
@@ -123,6 +126,7 @@ export async function runMaintainerCommand(
       fail(`--${kebab(key)} takes one value, but it was given more than once.`)
   }
   if (action === 'review') {
+    const reviewRoot = resolve(name ?? process.cwd())
     const oneShot =
       options.unchanged !== undefined
         ? ('no-change' as const)
@@ -145,7 +149,7 @@ export async function runMaintainerCommand(
           `--${oneShot === 'no-change' ? 'unchanged' : 'updated'} needs a reason.`,
         )
       const count = recordPendingReview(
-        process.cwd(),
+        reviewRoot,
         options.base,
         oneShot,
         reason,
@@ -167,11 +171,11 @@ export async function runMaintainerCommand(
       const prompts =
         runtime.reviewPrompts ??
         (await import('../review/prompts.js')).createReviewPrompts()
-      await runInteractiveReview(process.cwd(), options.base, prompts)
+      await runInteractiveReview(reviewRoot, options.base, prompts)
       return
     }
     const { runReviewCommand } = await import('./review.js')
-    runReviewCommand(undefined, options)
+    runReviewCommand(reviewRoot, options)
     return
   }
   const artifacts =

@@ -42,6 +42,19 @@ const optionHelp = {
     '--github-summary',
     'Write a GitHub Actions step summary when GITHUB_STEP_SUMMARY is set',
   ],
+  fix: ['--fix', 'Rewrite fixable SKILL.md frontmatter issues'],
+  check: ['--check', 'Fail without writing when fixes or review items remain'],
+  setVersion: [
+    '--set-version <version>',
+    'Set metadata.library_version on matched skills, then validate',
+  ],
+  write: ['--write', 'Apply unambiguous frontmatter repairs'],
+  patch: ['--patch', 'Print a reviewable patch without editing skill files'],
+  githubReview: ['--github-review', 'Write GitHub Actions review files'],
+  packageLabel: [
+    '--package-label <label>',
+    'Package label for the GitHub Actions review files',
+  ],
 } satisfies Record<string, [flag: string, description: string]>
 
 type MaintainerOption = keyof typeof optionHelp
@@ -81,6 +94,26 @@ export const maintainerActions: Record<string, MaintainerAction> = {
       'task',
     ],
   },
+  meta: {
+    usage: 'maintainer meta [name]',
+    summary: 'List meta-skills, or print one by name.',
+    writes: 'Nothing.',
+    options: [],
+  },
+  validate: {
+    usage:
+      'maintainer validate [dir] [--fix | --check] [--set-version <version>] [--github-summary]',
+    summary: 'Validate skill files and their code examples.',
+    writes:
+      'SKILL.md frontmatter with --fix or --set-version; nothing otherwise.',
+    options: ['fix', 'check', 'setVersion', 'githubSummary'],
+  },
+  repair: {
+    usage: 'maintainer repair [dir] [--write | --patch | --json]',
+    summary: 'Plan conservative skill repairs without full validation.',
+    writes: 'SKILL.md frontmatter with --write; nothing otherwise.',
+    options: ['write', 'patch', 'json'],
+  },
   remove: {
     usage: 'maintainer remove <name> [--package <directory>]',
     summary: 'Retire a registered skill without deleting its guidance.',
@@ -104,10 +137,21 @@ export const maintainerActions: Record<string, MaintainerAction> = {
   },
   review: {
     usage:
-      'maintainer review [--unchanged <reason> | --updated <reason> | --json | --interactive | --record <report.json>] [--base <ref>]',
+      'maintainer review [dir] [--unchanged <reason> | --updated <reason> | --json | --interactive | --record <report.json> | --check | --github-review] [--base <ref>]',
     summary: 'Find guidance affected by Git changes and record outcomes.',
-    writes: '.intent/review-state.json when recording; nothing otherwise.',
-    options: ['base', 'unchanged', 'updated', 'json', 'record', 'interactive'],
+    writes:
+      '.intent/review-state.json when recording, GitHub Actions review files with --github-review; nothing otherwise.',
+    options: [
+      'base',
+      'unchanged',
+      'updated',
+      'json',
+      'record',
+      'interactive',
+      'check',
+      'githubReview',
+      'packageLabel',
+    ],
   },
   check: {
     usage: 'maintainer check [--base <ref>] [--github-summary]',
@@ -115,6 +159,13 @@ export const maintainerActions: Record<string, MaintainerAction> = {
       'Fail when authoring issues, stale generated files, or pending reviews remain.',
     writes: 'Nothing. Use it as the CI gate.',
     options: ['artifacts', 'base', 'githubSummary'],
+  },
+  stale: {
+    usage: 'maintainer stale [dir] [--json] [--github-review]',
+    summary: 'Check skills for staleness in the current package or workspace.',
+    writes:
+      'GitHub Actions review files with --github-review; nothing otherwise.',
+    options: ['json', 'githubReview', 'packageLabel'],
   },
 }
 

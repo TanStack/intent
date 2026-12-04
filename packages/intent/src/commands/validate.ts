@@ -948,7 +948,7 @@ function writeGithubValidationSummary({
       'Run locally:',
       '',
       '```bash',
-      'intent validate',
+      'intent maintainer validate',
       '```',
       '',
       'Command output:',

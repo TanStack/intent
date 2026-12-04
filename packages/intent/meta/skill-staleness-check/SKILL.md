@@ -51,14 +51,14 @@ file.
 
 If no skills match, exit silently.
 
-### Using `intent stale`
+### Using `intent maintainer stale`
 
-`intent stale [dir] [--json]` is the staleness signal (see
+`intent maintainer stale [dir] [--json]` is the staleness signal (see
 `docs/cli/intent-stale.md`). It is **read-only**: it reports drift, it does
 not write anything. For a given library:
 
 ```bash
-intent stale packages/query --json
+intent maintainer stale packages/query --json
 ```
 
 This reports:
@@ -69,9 +69,9 @@ This reports:
   (a conservative signal — it flags gaps in the stored SHA record, not
   remote content differences; see the doc's Notes section).
 
-`intent stale` does not classify "needs regeneration" vs "version bump only"
+`intent maintainer stale` does not classify "needs regeneration" vs "version bump only"
 the way a dedicated sync tool might — that classification is this skill's own
-job, done in Step 2 below using the source diff, not `intent stale`'s
+job, done in Step 2 below using the source diff, not `intent maintainer stale`'s
 output alone.
 
 ---
@@ -206,7 +206,7 @@ Exit silently (no PR, no notification, no issue) when ANY of these are true:
 
 - No changed files match any skill's `sources`
 - All matched diffs are classified as "no impact" in Step 2
-- `intent stale` reports all skills up-to-date (`All skills up-to-date`, per
+- `intent maintainer stale` reports all skills up-to-date (`All skills up-to-date`, per
   `docs/cli/intent-stale.md`)
 
 ---
@@ -238,10 +238,10 @@ webhook-triggered flow:
 
 ```bash
 # Check a specific library
-intent stale packages/db
+intent maintainer stale packages/db
 
 # JSON output
-intent stale packages/db --json
+intent maintainer stale packages/db --json
 ```
 
 This only reports drift (version drift, missing source SHAs) — it does not

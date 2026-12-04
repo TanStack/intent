@@ -1,15 +1,17 @@
 ---
-title: intent meta
+title: intent maintainer meta
 id: intent-meta
 ---
 
-`intent meta` lists bundled meta-skills or prints one meta-skill file.
+`intent maintainer meta` lists bundled meta-skills or prints one meta-skill file.
+
+Earlier versions listed this command as `intent meta`. That name still runs, so existing scripts and CI jobs keep working.
 
 <!-- ::start:tabs variant="package-manager" mode="local-install" -->
 
 ```text
-@tanstack/intent@latest meta
-@tanstack/intent@latest meta <name>
+@tanstack/intent@latest maintainer meta
+@tanstack/intent@latest maintainer meta <name>
 ```
 
 <!-- ::end:tabs -->
