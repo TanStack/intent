@@ -636,6 +636,22 @@ async function runValidateCommandInternal(
         })
       }
 
+      // Format characters render as nothing, so a person reading the guidance
+      // cannot see the text they hide or reorder.
+      const formatCharacters =
+        typeof fm.description === 'string'
+          ? new Set(fm.description.match(/\p{Cf}/gu))
+          : new Set<string>()
+      if (formatCharacters.size > 0) {
+        const codePoints = [...formatCharacters].map(
+          (character) =>
+            `U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`,
+        )
+        warnings.push(
+          `${rel}: description contains invisible format characters (${codePoints.join(', ')}); Intent removes them from agent guidance`,
+        )
+      }
+
       if (
         readScalarField(fm, 'type') === 'framework' &&
         !Array.isArray(fm.requires)

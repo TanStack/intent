@@ -573,6 +573,39 @@ describe('hook installer', () => {
     },
   )
 
+  it('removes invisible format characters from the session catalog', () => {
+    const root = tempRoot('intent-hooks-session-catalog-cf-')
+    const catalogCommand = writeFakeIntentListCommand(root, {
+      ...ROUTER_LIST_RESULT,
+      skills: [
+        {
+          description: 'Router‮ routing‍ guidance\u{E0041}\u{E0042}',
+          use: '@tanstack/router#rout​ing',
+        },
+      ],
+    })
+    const scriptPath = join(root, '.intent', 'hooks', 'intent-claude-gate.mjs')
+    mkdirSync(join(root, '.intent', 'hooks'), { recursive: true })
+    writeFileSync(
+      scriptPath,
+      buildHookRunnerScript('claude', catalogCommand, LOAD_COMMAND),
+    )
+
+    const result = runHookScript(scriptPath, {
+      cwd: root,
+      hook_event_name: 'SessionStart',
+      session_id: 'session-a',
+      source: 'startup',
+    })
+
+    const context = JSON.parse(result.stdout).hookSpecificOutput
+      .additionalContext as string
+    expect(context).toContain(
+      '- @tanstack/router#rout ing: Router routing guidance',
+    )
+    expect(context).not.toMatch(/\p{Cf}/u)
+  })
+
   it('unlocks edits after session catalog context', () => {
     const root = tempRoot('intent-hooks-session-catalog-gate-')
     const catalogCommand = writeFakeIntentListCommand(root)
@@ -667,7 +700,7 @@ describe('hook installer', () => {
     )
   })
 
-  it('emits a session catalog larger than the pipe buffer to a slow reader', async () => {
+  it('keeps a catalog of 2,000 skills within the hook context limit for a slow reader', async () => {
     const root = tempRoot('intent-hooks-session-catalog-large-')
     const description = 'Routing guidance. '.repeat(12)
     const skills = Array.from({ length: 2_000 }, (_, index) => ({
@@ -709,9 +742,15 @@ describe('hook installer', () => {
     expect(status).toBe(0)
     const context = JSON.parse(stdout).hookSpecificOutput
       .additionalContext as string
-    expect(context).toContain(
-      '- @tanstack/router#skill-1999: Routing guidance.',
-    )
+    expect(context.length).toBeLessThanOrEqual(10_000)
+    expect(context).toContain('- @tanstack/router#skill-0: Routing guidance.')
+    expect(context).not.toContain('#skill-1999:')
+    const shown = context.match(/^- @tanstack\/router#skill-/gm)!.length
+    expect(
+      context.endsWith(
+        `${2_000 - shown} more skill(s) and any warnings do not fit here. Run \`${catalogCommand}\` to see all of them.`,
+      ),
+    ).toBe(true)
   })
 
   it.skipIf(process.platform === 'win32')(
