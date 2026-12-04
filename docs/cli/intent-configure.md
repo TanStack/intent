@@ -23,9 +23,29 @@ id: intent-configure
 
 <!-- ::end:tabs -->
 
-## Show the current choices
+## Show every option
 
-Without a choice, `intent configure` prints the same `## Project options` section that `intent load` appends. Each line names the choice in effect and whether it is recorded, detected from an installed package, or the skill's default.
+Without a choice, `intent configure` lists every option the skill declares: its question, all of its choices, and the choice in effect with its source (recorded, detected from an installed package, or the skill's default).
+
+```text
+Options for @acme/client#setup
+
+framework: tanstack-start (detected from @tanstack/react-start)
+  Which framework does this app use?
+  Choices: nextjs, tanstack-start, react-router, other
+
+queryLoading: suspense-hooks (default)
+  How do you prefer to load your queries?
+  Choices: loaders, suspense-hooks
+
+spaMode: not applicable (applies when framework is react-router)
+  Use SPA mode?
+  Choices: yes, no
+
+Record a choice with `pnpm exec intent configure @acme/client#setup <option>=<choice>`.
+```
+
+An option marked `not applicable` depends on an earlier option, and its condition is not met.
 
 ## Record a choice
 
@@ -44,6 +64,7 @@ The change is an ordinary edit to `package.json`, so it appears in `git diff` an
 - Writes nothing when any argument is invalid, and reports every invalid argument
 - Keeps the formatting and other content of `package.json`
 - Updates an entry in place when it is recorded under the short skill name
+- Records a choice for an option that is not applicable, and prints a note that it is not in effect
 
 ## Common errors
 

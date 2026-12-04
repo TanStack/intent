@@ -4050,13 +4050,48 @@ describe('cli commands', () => {
       )
     })
 
-    it('prints the current choices when no choice is given', async () => {
-      writeConfigureFixture(options)
+    const withFollowUp = {
+      ...options,
+      spaMode: {
+        question: 'Use SPA mode?',
+        choices: ['yes', 'no'],
+        default: 'no',
+        when: { framework: ['nextjs'] },
+      },
+    }
+
+    it('lists every option with its question, choices and choice in effect', async () => {
+      writeConfigureFixture(withFollowUp)
 
       expect(await main(['configure', use])).toBe(0)
 
-      expect(logSpy.mock.calls.flat().join('\n')).toContain(
-        '- framework: other (default). Which framework does this app use? Choices: nextjs, other.',
+      expect(logSpy.mock.calls.flat().join('\n')).toBe(
+        [
+          'Options for @apollo/client#apollo-client',
+          '',
+          'framework: other (default)',
+          '  Which framework does this app use?',
+          '  Choices: nextjs, other',
+          '',
+          'spaMode: not applicable (applies when framework is nextjs)',
+          '  Use SPA mode?',
+          '  Choices: yes, no',
+          '',
+          'Record a choice with `npm exec --no -- intent configure @apollo/client#apollo-client <option>=<choice>`.',
+        ].join('\n'),
+      )
+    })
+
+    it('says so when a recorded option does not apply yet', async () => {
+      writeConfigureFixture(withFollowUp)
+
+      expect(await main(['configure', use, 'spaMode=yes'])).toBe(0)
+
+      expect(logSpy.mock.calls.flat().join('\n')).toBe(
+        [
+          'Recorded spaMode=yes for @apollo/client#apollo-client in package.json.',
+          'Note: spaMode is not in effect. It applies when framework is nextjs.',
+        ].join('\n'),
       )
     })
 

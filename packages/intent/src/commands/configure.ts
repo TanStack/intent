@@ -4,9 +4,10 @@ import { IntentCoreError, readIntentSkillOptions } from '../core/index.js'
 import { resolveProjectContext } from '../core/project-context.js'
 import {
   SKILL_OPTIONS_FILE,
+  findSkippedOptions,
+  listProjectOptions,
   parseChoiceArguments,
   parseSkillOptions,
-  resolveProjectOptions,
 } from '../core/skill-options.js'
 import {
   preparePackageOptionsUpdate,
@@ -36,31 +37,26 @@ export function runConfigureCommand(
   const skill = readSkillOptions(use)
   const { options, errors } = parseSkillOptions(skill.optionsText)
   if (errors.length > 0) {
-    fail(
-      `Invalid ${SKILL_OPTIONS_FILE} for "${skill.use}": ${errors.join('; ')}`,
-    )
+    const problems = errors.join('; ')
+    fail(`Invalid ${SKILL_OPTIONS_FILE} for "${skill.use}": ${problems}`)
   }
   if (options.length === 0) fail(`Skill "${skill.use}" declares no options.`)
 
   if (args.length === 0) {
-    const current = resolveProjectOptions(
-      skill.optionsText,
-      skill.use,
-      skill.inputs,
-    )
-    console.log(current.section.trimEnd())
-    for (const warning of current.warnings) console.error(`Warning: ${warning}`)
+    const list = listProjectOptions(options, skill.use, skill.inputs)
+    console.log(list.text)
+    for (const warning of list.warnings) console.error(`Warning: ${warning}`)
     return
   }
 
   const parsed = parseChoiceArguments(args, options, skill.use)
   if (parsed.errors.length > 0) fail(parsed.errors.join('\n'))
 
-  const packageJsonPath = resolveProjectContext({
-    cwd: process.cwd(),
-  }).targetPackageJsonPath
-  if (!packageJsonPath)
+  const projectContext = resolveProjectContext({ cwd: process.cwd() })
+  const packageJsonPath = projectContext.targetPackageJsonPath
+  if (!packageJsonPath) {
     fail('Cannot record choices: no package.json was found.')
+  }
 
   let result: ReturnType<typeof writePreparedPackageSkillsUpdate>
   try {
@@ -77,7 +73,16 @@ export function runConfigureCommand(
   const summary = Object.entries(parsed.choices)
     .map(([name, value]) => `${name}=${value}`)
     .join(', ')
-  console.log(
-    `${result === 'updated' ? 'Recorded' : 'Already recorded'} ${summary} for ${skill.use} in ${relative(process.cwd(), packageJsonPath)}.`,
-  )
+  const verb = result === 'updated' ? 'Recorded' : 'Already recorded'
+  const packageJsonLabel = relative(process.cwd(), packageJsonPath)
+  console.log(`${verb} ${summary} for ${skill.use} in ${packageJsonLabel}.`)
+
+  // A recorded choice can sit under a condition that is false today; saying so avoids a silent no-op.
+  const recordedAfter = { ...skill.inputs.recorded, ...parsed.choices }
+  const inputsAfter = { ...skill.inputs, recorded: recordedAfter }
+  const skipped = findSkippedOptions(options, skill.use, inputsAfter)
+  for (const { name, condition } of skipped) {
+    if (!(name in parsed.choices)) continue
+    console.log(`Note: ${name} is not in effect. It ${condition}.`)
+  }
 }

@@ -65,12 +65,39 @@ describe('parseSkillOptions', () => {
       'Option "framework": the package for "a" in "detect" must be a non-empty string',
     ],
     [
+      'a condition on an option that is not declared earlier',
+      '{"mode":{"question":"Which?","choices":["a"],"default":"a","when":{"framework":["x"]}}}',
+      'Option "mode": "when" names "framework", which is not an option declared before this one',
+    ],
+    [
       'a reference path that leaves the references folder',
       '{"framework":{"question":"Which?","choices":["a"],"default":"a","references":{"a":"references/../a.md"}}}',
       'Option "framework": the reference for "a" must be a references/<name>.md path inside the skill directory',
     ],
   ])('rejects %s', (_case, text, error) => {
     expect(parseSkillOptions(text)).toEqual({ options: [], errors: [error] })
+  })
+})
+
+describe('parseSkillOptions with a condition', () => {
+  const framework = { question: 'Which?', choices: ['a'], default: 'a' }
+
+  it('rejects a condition on a value the earlier option does not offer', () => {
+    const mode = {
+      question: 'Which?',
+      choices: ['b'],
+      default: 'b',
+      when: { framework: ['z'] },
+    }
+
+    const parsed = parseSkillOptions(JSON.stringify({ framework, mode }))
+
+    expect(parsed).toEqual({
+      options: [['framework', framework]],
+      errors: [
+        'Option "mode": "when" lists "z" for "framework", which is not one of its choices',
+      ],
+    })
   })
 })
 

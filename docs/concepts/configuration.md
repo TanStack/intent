@@ -216,6 +216,10 @@ Intent settles each option in this order, so a load never waits for an answer:
 
 A recorded choice always wins, so record one when detection picks the wrong value. When two packages match, the default applies and the line names both.
 
+An option can depend on an earlier one. For example, a skill can ask about SPA mode only when the framework is React Router. An option whose condition is not met is left out of the section and adds no reference. A choice you recorded for it is kept and applies again when the condition is met.
+
+To see every option a skill has, with its question and all of its choices, run [`intent configure`](../cli/intent-configure) with the skill and no values.
+
 A skill can attach a reference file to a choice. `intent load` then appends the reference for each choice in effect after the section. References for other choices are not included, so an agent receives only the guidance that applies to your project.
 
 Intent reads `options.json` and its references as data. It does not run code from the package. A skill without `options.json` loads unchanged, even when `intent.options` has an entry for it.

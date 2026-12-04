@@ -1678,4 +1678,58 @@ describe('loadIntentSkill — project options', () => {
       expect(content).toContain('# Next.js setup')
     })
   })
+
+  describe('an option that depends on an earlier option', () => {
+    const withFollowUp = {
+      framework: {
+        question: 'Which framework does this app use?',
+        choices: ['nextjs', 'react-router', 'other'],
+        default: 'other',
+      },
+      spaMode: {
+        question: 'Use SPA mode?',
+        choices: ['yes', 'no'],
+        default: 'no',
+        when: { framework: ['react-router'] },
+        references: { yes: 'references/spa.md' },
+      },
+    }
+
+    function writeFollowUpSkill(): void {
+      const skillDir = writeApolloSkill(JSON.stringify(withFollowUp))
+      mkdirSync(join(skillDir, 'references'))
+      writeFileSync(join(skillDir, 'references', 'spa.md'), '# SPA mode\n')
+    }
+
+    it('shows the option when the earlier choice matches', () => {
+      writeFollowUpSkill()
+      writeJson(join(root, 'package.json'), {
+        name: 'app',
+        intent: { options: { [use]: { framework: 'react-router' } } },
+      })
+
+      const { content } = loadIntentSkill(use, { cwd: root })
+
+      expect(content).toContain(
+        '- spaMode: no (default). Use SPA mode? Choices: yes, no.',
+      )
+    })
+
+    it('leaves the option and its reference out when the earlier choice does not match', () => {
+      writeFollowUpSkill()
+      writeJson(join(root, 'package.json'), {
+        name: 'app',
+        intent: {
+          options: { [use]: { framework: 'nextjs', spaMode: 'yes' } },
+        },
+      })
+
+      const result = loadIntentSkill(use, { cwd: root })
+
+      expect(result.content).toContain('- framework: nextjs (recorded)')
+      expect(result.content).not.toContain('spaMode')
+      expect(result.content).not.toContain('# SPA mode')
+      expect(result.warnings).toEqual([])
+    })
+  })
 })
