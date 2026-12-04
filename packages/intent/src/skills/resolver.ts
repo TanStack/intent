@@ -1,5 +1,5 @@
 import { warningMentionsPackage } from '../core/excludes.js'
-import { getPackageShortName, parseSkillUse } from './use.js'
+import { getPackagePrefixedSkillAlias, parseSkillUse } from './use.js'
 import type {
   IntentPackage,
   ScanResult,
@@ -77,14 +77,6 @@ export function isResolveSkillUseError(
 interface ResolveSkillEntryResult {
   skill: SkillEntry | null
   suggestedSkills: Array<string>
-}
-
-function getPackagePrefixedSkillAlias(
-  packageName: string,
-  skillName: string,
-): string | null {
-  const prefix = `${getPackageShortName(packageName)}/`
-  return skillName.startsWith(prefix) ? skillName.slice(prefix.length) : null
 }
 
 function getSuggestedSkills(

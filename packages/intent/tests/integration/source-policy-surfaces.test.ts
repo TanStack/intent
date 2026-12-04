@@ -261,8 +261,10 @@ describe('source policy — all four surfaces filter excluded and unlisted', () 
     expect(loadIntentSkill(`${LISTED}#allowed`, { cwd: root }).skillName).toBe(
       'allowed',
     )
+    // A skill the exact selector leaves out is refused as list hides it, on
+    // the fast path and the full scan alike.
     expect(() => loadIntentSkill(`${LISTED}#hidden`, { cwd: root })).toThrow(
-      'is not listed in intent.skills',
+      expect.objectContaining({ code: 'skill-not-found' }),
     )
 
     process.chdir(root)

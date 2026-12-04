@@ -1519,6 +1519,60 @@ describe('list and load agree on exact selectors and aliases', () => {
       expect.objectContaining({ code: 'skill-excluded' }),
     )
   })
+
+  it('excludes only the named skill when another skill has its name as a short alias', () => {
+    writePolicy({ skills: ['*'], exclude: ['foo#core'] })
+    writePrefixedSkillPackage('foo', 'core')
+    writePrefixedSkillPackage('foo', 'foo/core')
+
+    expect(listedUses()).toEqual(['foo#foo/core'])
+    expect(loadIntentSkill('foo#foo/core', { cwd: root }).skillName).toBe(
+      'foo/core',
+    )
+    expect(() => loadIntentSkill('foo#core', { cwd: root })).toThrow(
+      expect.objectContaining({ code: 'skill-excluded' }),
+    )
+  })
+
+  it('refuses a skill that an exact entry leaves out as not found', () => {
+    writePolicy({ skills: ['foo#foo/core'] })
+    writePrefixedSkillPackage('foo', 'foo/core')
+    writePrefixedSkillPackage('foo', 'foo/other')
+
+    expect(listedUses()).toEqual(['foo#foo/core'])
+    expect(() => loadIntentSkill('foo#foo/other', { cwd: root })).toThrow(
+      expect.objectContaining({ code: 'skill-not-found' }),
+    )
+  })
+
+  it('lists a workspace package that nothing links into node_modules', () => {
+    const appDir = join(root, 'packages', 'app')
+    const libDir = join(root, 'packages', 'lib')
+    writeJson(join(root, 'package.json'), {
+      name: 'test-monorepo',
+      private: true,
+      workspaces: ['packages/*'],
+      intent: { skills: ['workspace:@test/lib'] },
+    })
+    writeJson(join(appDir, 'package.json'), { name: '@test/app' })
+    writeJson(join(libDir, 'package.json'), {
+      name: '@test/lib',
+      version: '1.0.0',
+      intent: { version: 1, repo: 'TanStack/test', docs: 'docs/' },
+    })
+    writeSkillMd({
+      dir: join(libDir, 'skills', 'core'),
+      frontmatter: { name: 'core', description: 'Workspace skill' },
+    })
+
+    for (const cwd of [root, appDir]) {
+      const listed = listIntentSkills({ cwd }).skills.map((skill) => skill.use)
+      expect(listed).toEqual(['@test/lib#core'])
+      expect(loadIntentSkill('@test/lib#core', { cwd }).packageRoot).toBe(
+        libDir,
+      )
+    }
+  })
 })
 
 describe('loadIntentSkill — kind-mismatch late gate', () => {

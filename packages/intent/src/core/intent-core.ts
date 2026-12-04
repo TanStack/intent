@@ -4,18 +4,24 @@ import { detectIntentAudience } from '../shared/environment.js'
 import { resolveRealRoot } from '../shared/fs-identity.js'
 import { errorMessage } from '../shared/guards.js'
 import { isWithinOrEqual } from '../shared/paths.js'
-import { ResolveSkillUseError, resolveSkillUse } from '../skills/resolver.js'
+import {
+  ResolveSkillUseError,
+  resolveSkillEntry,
+  resolveSkillUse,
+} from '../skills/resolver.js'
 import { formatSkillUse, parseSkillUse } from '../skills/use.js'
 import {
   compileExcludePatterns,
   getEffectiveExcludePatterns,
+  hasSkillExcludes,
 } from './excludes.js'
 import { resolveSkillUseFastPath } from './load-resolution.js'
 import { rewriteLoadedSkillMarkdownDestinations } from './markdown.js'
 import { resolveProjectContext } from './project-context.js'
 import {
   checkLoadAllowed,
-  checkResolvedLoadAllowed,
+  checkResolvedSkillExcluded,
+  isSourcePermitted,
   packageNotListedRefusal,
   readSkillSourcesConfig,
   scanForPolicedIntents,
@@ -287,20 +293,40 @@ function resolveIntentSkillInCwd(
   }
 
   const scope = toScanScope(options)
+  // An exclude can name a skill by its short name only when no other skill
+  // has that name, so the fast path then lists every skill of the package.
+  const skillExcludesApply = hasSkillExcludes(
+    parsedUse.packageName,
+    excludeMatchers,
+  )
   const fastPathResolved = resolveSkillUseFastPath(
     parsedUse,
     options,
     projectContext,
     cwd,
     fsCache,
+    skillExcludesApply,
   )
-  if (fastPathResolved) {
-    const lateRefusal = checkResolvedLoadAllowed(use, fastPathResolved, {
+  // A skill the policy does not permit is left to the full scan, which
+  // refuses it as list hides it: not among the package's listed skills.
+  const fastPathPermitted =
+    fastPathResolved !== null &&
+    isSourcePermitted(
       config,
+      fastPathResolved.packageName,
+      fastPathResolved.kind,
+      fastPathResolved.skillName,
+    )
+  if (fastPathResolved && fastPathPermitted) {
+    const excludedRefusal = checkResolvedSkillExcluded(
+      use,
+      parsedUse,
+      fastPathResolved.skillName,
       excludeMatchers,
-    })
-    if (lateRefusal) {
-      throw new IntentCoreError(lateRefusal.code, lateRefusal.message)
+      fastPathResolved.packageSkillNames,
+    )
+    if (excludedRefusal) {
+      throw new IntentCoreError(excludedRefusal.code, excludedRefusal.message)
     }
     const fastPathSkill = toResolvedIntentSkill(
       cwd,
@@ -332,6 +358,7 @@ function resolveIntentSkillInCwd(
     scan: scanResult,
     scanRoot,
     droppedNames,
+    scannedPackages,
   } = scanForPolicedIntents({
     cwd,
     scanOptions: { scope, fsCache },
@@ -340,6 +367,32 @@ function resolveIntentSkillInCwd(
     config,
     excludePatterns,
   })
+  // Excludes are decided before the policy, as load's pre-check decides them
+  // before scanning. The policed scan has dropped excluded skills, so an
+  // excluded skill named by its alias is found among the scanned skills.
+  const scannedPackage = skillExcludesApply
+    ? scannedPackages.find((pkg) => pkg.name === parsedUse.packageName)
+    : undefined
+  const target = scannedPackage
+    ? resolveSkillEntry(
+        scannedPackage.name,
+        parsedUse.skillName,
+        scannedPackage.skills,
+      ).skill
+    : null
+  if (scannedPackage && target) {
+    const scannedSkillNames = scannedPackage.skills.map((skill) => skill.name)
+    const excludedRefusal = checkResolvedSkillExcluded(
+      use,
+      parsedUse,
+      target.name,
+      excludeMatchers,
+      scannedSkillNames,
+    )
+    if (excludedRefusal) {
+      throw new IntentCoreError(excludedRefusal.code, excludedRefusal.message)
+    }
+  }
   if (droppedNames.includes(parsedUse.packageName)) {
     const lateRefusal = packageNotListedRefusal(use, parsedUse.packageName)
     throw new IntentCoreError(lateRefusal.code, lateRefusal.message)

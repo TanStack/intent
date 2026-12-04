@@ -20,7 +20,9 @@ describe('exclude matching — package level (backward compatible)', () => {
 
   it('treats a whole-package exclusion as excluding all of its skills', () => {
     const matchers = compileExcludePatterns(['@scope/pkg'])
-    expect(isSkillExcluded('@scope/pkg', 'anything', matchers)).toBe(true)
+    expect(
+      isSkillExcluded('@scope/pkg', 'anything', matchers, ['anything']),
+    ).toBe(true)
   })
 
   it('rejects an overly long pattern', () => {
@@ -54,40 +56,66 @@ describe('exclude matching — wildcard semantics', () => {
 describe('exclude matching — skill level', () => {
   it('excludes a single named skill without removing the package', () => {
     const matchers = compileExcludePatterns(['@scope/pkg#search-params'])
+    const skills = ['search-params', 'routing']
     expect(isPackageExcluded('@scope/pkg', matchers)).toBe(false)
-    expect(isSkillExcluded('@scope/pkg', 'search-params', matchers)).toBe(true)
-    expect(isSkillExcluded('@scope/pkg', 'routing', matchers)).toBe(false)
+    expect(
+      isSkillExcluded('@scope/pkg', 'search-params', matchers, skills),
+    ).toBe(true)
+    expect(isSkillExcluded('@scope/pkg', 'routing', matchers, skills)).toBe(
+      false,
+    )
   })
 
   it('excludes skills matching a skill-segment glob', () => {
     const matchers = compileExcludePatterns(['@scope/pkg#experimental-*'])
-    expect(isSkillExcluded('@scope/pkg', 'experimental-router', matchers)).toBe(
-      true,
-    )
-    expect(isSkillExcluded('@scope/pkg', 'stable-router', matchers)).toBe(false)
+    const skills = ['experimental-router', 'stable-router']
+    expect(
+      isSkillExcluded('@scope/pkg', 'experimental-router', matchers, skills),
+    ).toBe(true)
+    expect(
+      isSkillExcluded('@scope/pkg', 'stable-router', matchers, skills),
+    ).toBe(false)
     expect(isPackageExcluded('@scope/pkg', matchers)).toBe(false)
   })
 
   it('does not match a skill-level pattern against a different package', () => {
     const matchers = compileExcludePatterns(['@scope/pkg#search-params'])
-    expect(isSkillExcluded('@scope/other', 'search-params', matchers)).toBe(
-      false,
-    )
+    expect(
+      isSkillExcluded('@scope/other', 'search-params', matchers, [
+        'search-params',
+      ]),
+    ).toBe(false)
   })
 
-  it('matches a prefixed skill excluded by its canonical name when queried by short alias', () => {
+  it('excludes a prefixed skill named by its canonical name, and not a skill with its short name', () => {
     const matchers = compileExcludePatterns(['@tanstack/router#router/guards'])
-    expect(isSkillExcluded('@tanstack/router', 'guards', matchers)).toBe(true)
-    expect(isSkillExcluded('@tanstack/router', 'router/guards', matchers)).toBe(
-      true,
-    )
+    const skills = ['guards', 'router/guards']
+    expect(
+      isSkillExcluded('@tanstack/router', 'router/guards', matchers, skills),
+    ).toBe(true)
+    expect(
+      isSkillExcluded('@tanstack/router', 'guards', matchers, skills),
+    ).toBe(false)
   })
 
-  it('matches a prefixed skill excluded by short alias when queried by canonical name', () => {
+  it('excludes a prefixed skill named by its short alias when no skill has that name', () => {
     const matchers = compileExcludePatterns(['@tanstack/router#guards'])
-    expect(isSkillExcluded('@tanstack/router', 'router/guards', matchers)).toBe(
-      true,
-    )
+    expect(
+      isSkillExcluded('@tanstack/router', 'router/guards', matchers, [
+        'router/guards',
+      ]),
+    ).toBe(true)
+  })
+
+  it('excludes only the skill with the exact name when another skill has it as a short alias', () => {
+    const matchers = compileExcludePatterns(['@tanstack/router#guards'])
+    const skills = ['guards', 'router/guards']
+    expect(
+      isSkillExcluded('@tanstack/router', 'guards', matchers, skills),
+    ).toBe(true)
+    expect(
+      isSkillExcluded('@tanstack/router', 'router/guards', matchers, skills),
+    ).toBe(false)
   })
 })
 
@@ -95,7 +123,9 @@ describe('exclude matching — #* whole-package shortcut', () => {
   it('treats pkg#* as a whole-package exclusion', () => {
     const matchers = compileExcludePatterns(['@scope/pkg#*'])
     expect(isPackageExcluded('@scope/pkg', matchers)).toBe(true)
-    expect(isSkillExcluded('@scope/pkg', 'anything', matchers)).toBe(true)
+    expect(
+      isSkillExcluded('@scope/pkg', 'anything', matchers, ['anything']),
+    ).toBe(true)
   })
 
   it('treats *#* as excluding every package', () => {
@@ -107,15 +137,17 @@ describe('exclude matching — #* whole-package shortcut', () => {
   it('treats a multi-star skill segment (pkg#**) as the whole-package shortcut', () => {
     const matchers = compileExcludePatterns(['@scope/pkg#**'])
     expect(isPackageExcluded('@scope/pkg', matchers)).toBe(true)
-    expect(isSkillExcluded('@scope/pkg', 'anything', matchers)).toBe(true)
+    expect(
+      isSkillExcluded('@scope/pkg', 'anything', matchers, ['anything']),
+    ).toBe(true)
   })
 })
 
 describe('exclude matching — degenerate patterns are safe no-ops', () => {
   it('keeps the skill after the first # when the name has multiple #', () => {
     const matchers = compileExcludePatterns(['@scope/pkg#a#b'])
-    expect(isSkillExcluded('@scope/pkg', 'a#b', matchers)).toBe(true)
-    expect(isSkillExcluded('@scope/pkg', 'a', matchers)).toBe(false)
+    expect(isSkillExcluded('@scope/pkg', 'a#b', matchers, ['a#b'])).toBe(true)
+    expect(isSkillExcluded('@scope/pkg', 'a', matchers, ['a'])).toBe(false)
   })
 })
 
@@ -148,9 +180,19 @@ describe('exclude matching — malformed patterns are rejected', () => {
 describe('exclude matching — cross-package skill patterns', () => {
   it('excludes a skill name across every package with *#experimental-*', () => {
     const matchers = compileExcludePatterns(['*#experimental-*'])
-    expect(isSkillExcluded('@scope/a', 'experimental-x', matchers)).toBe(true)
-    expect(isSkillExcluded('@other/b', 'experimental-y', matchers)).toBe(true)
-    expect(isSkillExcluded('@scope/a', 'stable', matchers)).toBe(false)
+    expect(
+      isSkillExcluded('@scope/a', 'experimental-x', matchers, [
+        'experimental-x',
+      ]),
+    ).toBe(true)
+    expect(
+      isSkillExcluded('@other/b', 'experimental-y', matchers, [
+        'experimental-y',
+      ]),
+    ).toBe(true)
+    expect(isSkillExcluded('@scope/a', 'stable', matchers, ['stable'])).toBe(
+      false,
+    )
     expect(isPackageExcluded('@scope/a', matchers)).toBe(false)
   })
 })
@@ -163,9 +205,13 @@ describe('exclude matching — combined patterns', () => {
     ])
     expect(isPackageExcluded('@scope/gone', matchers)).toBe(true)
     expect(isPackageExcluded('@scope/kept', matchers)).toBe(false)
-    expect(isSkillExcluded('@scope/kept', 'experimental-x', matchers)).toBe(
-      true,
+    expect(
+      isSkillExcluded('@scope/kept', 'experimental-x', matchers, [
+        'experimental-x',
+      ]),
+    ).toBe(true)
+    expect(isSkillExcluded('@scope/kept', 'stable', matchers, ['stable'])).toBe(
+      false,
     )
-    expect(isSkillExcluded('@scope/kept', 'stable', matchers)).toBe(false)
   })
 })
