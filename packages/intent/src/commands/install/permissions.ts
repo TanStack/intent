@@ -124,6 +124,7 @@ function permissionPackages(
     const skills = [...pkg.skills].sort((left, right) =>
       compareText(left.name, right.name),
     )
+    const skillNames = skills.map((skill) => skill.name)
     return {
       id,
       version: terminalSafeText(pkg.version),
@@ -138,7 +139,7 @@ function permissionPackages(
           excluded:
             isUnshowable ||
             isPackageExcluded(pkg.name, excludes) ||
-            isSkillExcluded(pkg.name, skill.name, excludes),
+            isSkillExcluded(pkg.name, skill.name, excludes, skillNames),
           ...(isUnshowable && { unshowable: true as const }),
         }
       }),
@@ -154,11 +155,12 @@ export function selectedPermissionSkills(
   const excludes = compileExcludePatterns(selection.exclude)
   return packages.flatMap((pkg) => {
     const { kind, name } = parsePermissionPackageId(pkg.id)
+    const skillNames = pkg.skills.map((skill) => skill.name)
     return pkg.skills.filter(
       (skill) =>
         !skill.excluded &&
         policy.permits(name, kind, skill.name) &&
-        !isSkillExcluded(name, skill.name, excludes),
+        !isSkillExcluded(name, skill.name, excludes, skillNames),
     )
   })
 }

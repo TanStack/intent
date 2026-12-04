@@ -315,13 +315,15 @@ export function createPermissionPrompts(
           const reasons = new Map<string, string>()
           for (const pkg of packages) {
             const { kind, name } = parsePermissionPackageId(pkg.id)
+            const skillNames = pkg.skills.map((skill) => skill.name)
             for (const skill of pkg.skills) {
               const matcher = policy.matchers.find((entry) =>
                 ruleCoversSkill(entry, name, kind, skill.name),
               )
               reasons.set(
                 skill.id,
-                skill.excluded || isSkillExcluded(name, skill.name, excludes)
+                skill.excluded ||
+                  isSkillExcluded(name, skill.name, excludes, skillNames)
                   ? 'Blocked by intent.exclude'
                   : config.mode === 'allow-all'
                     ? 'Permitted by * (all sources)'

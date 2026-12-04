@@ -686,6 +686,18 @@ export function scanForIntents(
         scanPnpPackages(api)
       }
     }
+
+    registerWorkspaceMembers()
+  }
+
+  // A workspace package is a source even when nothing links it into a
+  // scanned node_modules, as load finds it by name. It runs last, so a linked
+  // member keeps its node_modules path.
+  function registerWorkspaceMembers(): void {
+    if (!workspaceRoot) return
+    for (const dir of findWorkspacePackages(workspaceRoot, fsCache)) {
+      tryRegister(dir, null)
+    }
   }
 
   function scanGlobalPackages(): void {

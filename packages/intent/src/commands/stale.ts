@@ -172,14 +172,22 @@ async function resolveFilteredReports(
   if (!fromInstalledDependencies) return { reports, workflowAdvisories }
 
   return {
-    reports: reports.map((report) => ({
-      ...report,
-      skills: report.skills.filter(
-        (skill) =>
-          sourcePolicy.permits(report.library, undefined, skill.name) &&
-          !isSkillExcluded(report.library, skill.name, excludeMatchers),
-      ),
-    })),
+    reports: reports.map((report) => {
+      const skillNames = report.skills.map((skill) => skill.name)
+      return {
+        ...report,
+        skills: report.skills.filter(
+          (skill) =>
+            sourcePolicy.permits(report.library, undefined, skill.name) &&
+            !isSkillExcluded(
+              report.library,
+              skill.name,
+              excludeMatchers,
+              skillNames,
+            ),
+        ),
+      }
+    }),
     workflowAdvisories,
   }
 }

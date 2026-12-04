@@ -332,17 +332,20 @@ describe('command work budgets', () => {
 
       unlinkSync(workspaceLink)
       symlinkSync(second, workspaceLink, 'dir')
-      expect(() => resolveIntentSkill('example#core', { cwd: root })).toThrow(
-        'not listed',
-      )
+      // node_modules/example still points at first, which is no longer a
+      // workspace package, so the workspace member itself answers.
+      const fromMember = resolveIntentSkill('example#core', { cwd: root })
+      expect(fromMember.packageRoot).toBe(workspaceLink)
       unlinkSync(dependencyLink)
       symlinkSync(second, dependencyLink, 'dir')
       expect(resolveIntentSkill('example#core', { cwd: root }).skillName).toBe(
         'core',
       )
+      // The second load takes the full scan, because the copy the fast path
+      // finds is not the workspace member, which reads root once more.
       expect(
         vi.mocked(readdirSync).mock.calls.filter(([path]) => path === root),
-      ).toHaveLength(hasSibling ? 3 : 0)
+      ).toHaveLength(hasSibling ? 4 : 0)
     },
   )
   it('reuses repeated Markdown destinations only within a document', () => {

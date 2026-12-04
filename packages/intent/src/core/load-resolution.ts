@@ -149,6 +149,9 @@ function getWorkspaceLoadFastPathCandidateDirs(
 
 interface FastPathResolveResult extends ResolveSkillResult {
   kind: 'npm' | 'workspace'
+  // Every skill of the package only when the scan listed all of them; a
+  // hinted scan lists the skills its hints name.
+  packageSkillNames: Array<string>
 }
 
 function resolveScannedPackageSkill(
@@ -173,6 +176,7 @@ function resolveScannedPackageSkill(
     version: pkg.version,
     packageRoot: pkg.packageRoot,
     kind: pkg.kind,
+    packageSkillNames: pkg.skills.map((entry) => entry.name),
     warnings: scanned.warnings.filter((warning) =>
       warningMentionsPackage(warning, pkg.name),
     ),
@@ -185,14 +189,16 @@ function resolveFromPackageRoots(
   parsedUse: SkillUse,
   cwd: string,
   fsCache: IntentFsCache,
+  listAllSkills: boolean,
 ): FastPathResolveResult | null {
+  const skillNameHint = listAllSkills ? undefined : parsedUse.skillName
   for (const packageRoot of packageRoots) {
     const scanned = scanIntentPackageAtRoot(packageRoot, {
       fallbackName: parsedUse.packageName,
       fsCache,
       includeSkillMetadata: false,
       projectRoot: cwd,
-      skillNameHint: parsedUse.skillName,
+      skillNameHint,
     })
     const directResolved = resolveScannedPackageSkill(scanned, parsedUse)
     if (directResolved) return directResolved
@@ -207,6 +213,7 @@ export function resolveSkillUseFastPath(
   context: ProjectContext,
   cwd: string,
   fsCache: IntentFsCache,
+  listAllSkills: boolean,
 ): FastPathResolveResult | null {
   if (options.globalOnly) return null
 
@@ -227,6 +234,7 @@ export function resolveSkillUseFastPath(
     parsedUse,
     cwd,
     fsCache,
+    listAllSkills,
   )
   if (directResolved) return directResolved
 
@@ -243,5 +251,6 @@ export function resolveSkillUseFastPath(
     parsedUse,
     cwd,
     fsCache,
+    listAllSkills,
   )
 }
