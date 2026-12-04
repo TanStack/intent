@@ -943,11 +943,17 @@ describe('loadIntentSkill', () => {
 
     const result = loadIntentSkill(
       '@tanstack/router-core#router-core/auth-and-guards',
-      { cwd: appDir },
+      { cwd: root },
     )
 
     expect(result.packageRoot).toBe(routerDir)
-    expect(result.path).toBe(
+    // A member folder loads only what that package depends on.
+    expect(() =>
+      loadIntentSkill('@tanstack/router-core#router-core/auth-and-guards', {
+        cwd: appDir,
+      }),
+    ).toThrow(/was not found/)
+    expect(join(root, result.path)).toBe(
       join(routerDir, 'skills', 'router-core', 'auth-and-guards', 'SKILL.md'),
     )
   })
@@ -977,11 +983,11 @@ describe('loadIntentSkill', () => {
     })
 
     const result = loadIntentSkill('@tanstack/router-core#auth-and-guards', {
-      cwd: appDir,
+      cwd: root,
     })
 
     expect(result.skillName).toBe('router-core/auth-and-guards')
-    expect(result.path).toBe(
+    expect(join(root, result.path)).toBe(
       join(routerDir, 'skills', 'router-core', 'auth-and-guards', 'SKILL.md'),
     )
   })
@@ -1643,7 +1649,7 @@ describe('loadIntentSkill — kind-mismatch late gate', () => {
     })
 
     const result = loadIntentSkill('@tanstack/router-core#core', {
-      cwd: appDir,
+      cwd: root,
     })
 
     expect(result.packageName).toBe('@tanstack/router-core')

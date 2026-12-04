@@ -119,7 +119,6 @@ function getWorkspaceLoadFastPathCandidateDirs(
   packageName: string,
   context: ProjectContext,
   fsCache: IntentFsCache,
-  includeMemberDependencies: boolean,
 ): Array<string> {
   const candidates: Array<string> = []
   const seen = new Set<string>()
@@ -130,8 +129,6 @@ function getWorkspaceLoadFastPathCandidateDirs(
       addCandidateDir(candidates, seen, pkg.dir)
     }
   }
-
-  if (!includeMemberDependencies) return candidates
 
   for (const pkg of workspacePackages) {
     if (!getDeps(pkg.packageJson).includes(packageName)) continue
@@ -246,18 +243,17 @@ export function resolveSkillUseFastPath(
   )
   if (directResolved) return directResolved
 
-  if (!context.workspaceRoot) {
-    return null
-  }
-
   // From a member folder the full scan reads only what that package resolves,
-  // so the dependencies of its sibling members are out of reach there.
+  // so sibling members and their dependencies are out of reach there.
+  const atWorkspaceRoot =
+    context.packageRoot === null ||
+    context.packageRoot === context.workspaceRoot
+  if (!context.workspaceRoot || !atWorkspaceRoot) return null
+
   const workspaceDirs = getWorkspaceLoadFastPathCandidateDirs(
     parsedUse.packageName,
     context,
     fsCache,
-    context.packageRoot === null ||
-      context.packageRoot === context.workspaceRoot,
   )
   if (hasSeveralCopies(workspaceDirs, fsCache)) return null
 

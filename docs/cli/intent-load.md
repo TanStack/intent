@@ -28,7 +28,7 @@ id: intent-load
 - Validates `<package>#<skill>` before scanning
 - Scans project-local packages by default
 - From a workspace root, also reads the dependencies of every workspace package and the skills the workspace packages ship themselves
-- From a workspace package folder, reads only what that package resolves, plus workspace packages named by the skill identity; it does not read the dependencies of sibling packages
+- From a workspace package folder, reads only what that package resolves, so it matches `list` from the same folder; a sibling workspace package loads there only when the package depends on it
 - Includes global packages only when `--global` or `--global-only` is passed
 - Checks the target package name against `package.json#intent.skills` before resolution, then enforces its source kind after resolution
 - Refuses before scanning when the target package or skill matches `intent.exclude`
