@@ -1632,6 +1632,25 @@ describe('cli commands', () => {
     expect(output).not.toContain('\u0007')
   })
 
+  it('removes invisible format characters from a description in install --map --dry-run', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-install-map-cf-'))
+    tempDirs.push(root)
+    // A bidi override, a zero-width joiner, and two tag characters.
+    writeInstalledIntentPackage(root, {
+      name: '@tanstack/query',
+      version: '5.0.0',
+      skillName: 'fetching',
+      description: 'Fetch\\u202E data\\u200D now\\U000E0041\\U000E0042',
+    })
+    process.chdir(root)
+
+    expect(await main(['install', '--map', '--dry-run'])).toBe(0)
+    const output = logSpy.mock.calls.flat().join('\n')
+
+    expect(output).toContain('for: "Fetch data now"')
+    expect(output).not.toMatch(/\p{Cf}/u)
+  })
+
   it('skips a skill whose name cannot be written as a command and names it', async () => {
     const root = mkdtempSync(join(realTmpdir, 'intent-cli-install-map-skip-'))
     tempDirs.push(root)
@@ -4747,6 +4766,25 @@ describe('cli commands', () => {
         `  ⚠ ${manifest}: Missing "tanstack-intent" in keywords array`,
       )
     }
+  })
+
+  it('warns about invisible format characters in a description', async () => {
+    const root = mkdtempSync(join(realTmpdir, 'intent-cli-validate-cf-'))
+    tempDirs.push(root)
+    writeSkillMd(join(root, 'skills', 'db-core'), {
+      name: 'db-core',
+      description: 'Core database‮ concepts‍\u{E0041}',
+    })
+    process.chdir(root)
+
+    await main(['validate'])
+
+    const output = [...logSpy.mock.calls, ...errorSpy.mock.calls]
+      .flat()
+      .join('\n')
+    expect(output).toContain(
+      `${join('skills', 'db-core', 'SKILL.md')}: description contains invisible format characters (U+202E, U+200D, U+E0041); Intent removes them from agent guidance`,
+    )
   })
 
   it('labels the warnings of a failed validation without calling all of them packaging warnings', async () => {

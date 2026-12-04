@@ -185,11 +185,13 @@ function quoteYamlString(value: string): string {
 // printed by --dry-run, so it must hold no terminal control character and no
 // HTML comment delimiter (a delimiter could hide or imitate a block marker).
 // Stripping whole escape sequences can leave a bare ESC, so every remaining
-// control character goes too. Each removed part becomes a space, so the text
-// around it cannot join into a new sequence or delimiter.
+// control character goes too. Format characters (bidi overrides, zero-width
+// and tag characters) render as nothing, so they go as well: they could hide
+// text from a person reading the file. Each removed part becomes a space, so
+// the text around it cannot join into a new sequence or delimiter.
 function formatWhen(packageName: string, skill: SkillEntry): string {
   const description = stripVTControlCharacters(skill.description)
-    .replace(/\p{Cc}|<!--|-->/gu, ' ')
+    .replace(/\p{Cc}|\p{Cf}|<!--|-->/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
   if (description === '') return `Use ${packageName} ${skill.name}`

@@ -256,12 +256,16 @@ function formatSessionCatalog(result, loadCommand) {
 
 function formatSkillCatalog(skills) {
   return skills
-    .map((skill) => \`- \${skill.use}: \${normalizeDescription(skill.description)}\`)
+    .map((skill) => \`- \${normalizeText(skill.use)}: \${normalizeText(skill.description)}\`)
     .join('\\n')
 }
 
-function normalizeDescription(description) {
-  return typeof description === 'string' ? description.replace(/\\s+/g, ' ').trim() : ''
+// Package text reaches the model unseen by the user, so control and format
+// characters (bidi overrides, zero-width and tag characters) cannot hide in it.
+function normalizeText(text) {
+  return typeof text === 'string'
+    ? text.replace(/[\\p{Cc}\\p{Cf}]/gu, ' ').replace(/\\s+/g, ' ').trim()
+    : ''
 }
 
 function formatWarnings(result) {

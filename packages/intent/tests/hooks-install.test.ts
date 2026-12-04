@@ -573,6 +573,39 @@ describe('hook installer', () => {
     },
   )
 
+  it('removes invisible format characters from the session catalog', () => {
+    const root = tempRoot('intent-hooks-session-catalog-cf-')
+    const catalogCommand = writeFakeIntentListCommand(root, {
+      ...ROUTER_LIST_RESULT,
+      skills: [
+        {
+          description: 'Router‮ routing‍ guidance\u{E0041}\u{E0042}',
+          use: '@tanstack/router#rout​ing',
+        },
+      ],
+    })
+    const scriptPath = join(root, '.intent', 'hooks', 'intent-claude-gate.mjs')
+    mkdirSync(join(root, '.intent', 'hooks'), { recursive: true })
+    writeFileSync(
+      scriptPath,
+      buildHookRunnerScript('claude', catalogCommand, LOAD_COMMAND),
+    )
+
+    const result = runHookScript(scriptPath, {
+      cwd: root,
+      hook_event_name: 'SessionStart',
+      session_id: 'session-a',
+      source: 'startup',
+    })
+
+    const context = JSON.parse(result.stdout).hookSpecificOutput
+      .additionalContext as string
+    expect(context).toContain(
+      '- @tanstack/router#rout ing: Router routing guidance',
+    )
+    expect(context).not.toMatch(/\p{Cf}/u)
+  })
+
   it('unlocks edits after session catalog context', () => {
     const root = tempRoot('intent-hooks-session-catalog-gate-')
     const catalogCommand = writeFakeIntentListCommand(root)
