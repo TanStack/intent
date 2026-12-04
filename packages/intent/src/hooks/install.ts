@@ -67,7 +67,7 @@ type HookInstallPlan = {
   scriptWrite: FileWrite
 }
 
-type HookEvent = 'PreToolUse' | 'SessionStart'
+type HookEvent = 'PostToolUse' | 'PreToolUse' | 'SessionStart'
 
 type HookGroupUpsert = {
   event: HookEvent
@@ -164,21 +164,32 @@ function main() {
   const stateFile = stateFileForEvent(event)
 
   if (isSessionStartEvent(event)) {
-    const additionalContext = createSessionCatalogContext(rootForEvent(event))
-    if (additionalContext) {
-      process.stdout.write(JSON.stringify(sessionStartOutput(additionalContext)))
-    }
+    const catalog = readSessionCatalog(rootForEvent(event))
+    const output = catalog.failure
+      ? sessionStartOutput(catalogFailureContext(catalog.failure), catalogFailureNotice(catalog.failure))
+      : catalog.context
+        ? sessionStartOutput(catalog.context)
+        : undefined
+    if (output) process.stdout.write(JSON.stringify(output))
     // The state steps throw when the state directory cannot be used, so they
-    // run after the catalog is written.
-    appendObservation(stateFile, { action: 'list', raw: CATALOG_COMMAND })
+    // run after the catalog is written. A failed catalog still lets edits
+    // through, so a session without a working Intent CLI is never blocked.
+    appendObservation(
+      stateFile,
+      catalog.failure
+        ? { action: 'catalog-unavailable', raw: CATALOG_COMMAND }
+        : { action: 'list', raw: CATALOG_COMMAND },
+    )
     removeExpiredStateFiles(dirname(stateFile))
     return
   }
 
-  const observation = observationFromEvent(event)
-
-  if (observation) {
-    appendObservation(stateFile, observation)
+  // A lookup counts once it has run. PreToolUse sees only the proposed
+  // command, which may never run, may fail, or may be declined.
+  if (isPostToolUseEvent(event)) {
+    const observation = observationFromEvent(event)
+    if (observation && reportsSuccess(event)) appendObservation(stateFile, observation)
+    return
   }
 
   const toolName = event?.tool_name ?? event?.toolName
@@ -205,18 +216,42 @@ function isSessionStartEvent(event) {
   return (event?.hook_event_name ?? event?.hookEventName) === 'SessionStart'
 }
 
+// The copilot agent's camelCase payloads carry no event name; only the
+// post-command one carries a tool result.
+function isPostToolUseEvent(event) {
+  const name = event?.hook_event_name ?? event?.hookEventName
+  if (name !== undefined) return name === 'PostToolUse' || name === 'postToolUse'
+  return event?.toolResult !== undefined || event?.tool_result !== undefined
+}
+
+// The claude agent runs PostToolUse only after a tool succeeds, and copilot
+// reports a result type. Codex gives hooks no exit code, so a command that
+// ran and failed still counts there.
+function reportsSuccess(event) {
+  const resultType = event.tool_result?.result_type ?? event.toolResult?.resultType
+  return resultType === undefined || resultType === 'success'
+}
+
 function rootForEvent(event) {
   return typeof event?.cwd === 'string' && event.cwd ? event.cwd : process.cwd()
 }
 
-function createSessionCatalogContext(root) {
+function readSessionCatalog(root) {
   try {
     const result = readIntentList(root)
-    return formatSessionCatalog(result, LOAD_COMMAND)
+    return { context: formatSessionCatalog(result, LOAD_COMMAND) }
   } catch (error) {
     console.error(\`[intent-\${AGENT}-gate] No Intent skill catalog for this session: \${error}\`)
-    return ''
+    return { failure: normalizeText(String(error?.message ?? error)).slice(0, 500) }
   }
+}
+
+function catalogFailureContext(reason) {
+  return 'TanStack Intent could not build its skill catalog for this session, so no Intent skills were checked. Edits are not blocked. Reason: ' + reason
+}
+
+function catalogFailureNotice(reason) {
+  return 'Intent skill catalog unavailable; the agent was shown no Intent skills. ' + reason
 }
 
 // The catalog command comes from the installer's runner table. Under that
@@ -300,17 +335,19 @@ function formatWarnings(result) {
   return \`\\nWarnings:\\n\${warnings.map((warning) => \`- \${warning}\`).join('\\n')}\`
 }
 
-function sessionStartOutput(additionalContext) {
+function sessionStartOutput(additionalContext, userNotice) {
   if (AGENT === 'copilot') {
     return { additionalContext }
   }
 
-  return {
+  const output = {
     hookSpecificOutput: {
       hookEventName: 'SessionStart',
       additionalContext,
     },
   }
+  // Only the claude agent documents systemMessage as a notice to the user.
+  return AGENT === 'claude' && userNotice ? { systemMessage: userNotice, ...output } : output
 }
 
 function stateFileForEvent(event) {
@@ -339,7 +376,8 @@ function observationFromEvent(event) {
   if (!event || typeof event !== 'object') return undefined
   const toolName = event.tool_name ?? event.toolName
   const toolInput = event.tool_input ?? event.toolArgs
-  if (toolName !== 'Bash') return undefined
+  // The copilot agent names its shell tool bash in camelCase payloads.
+  if (typeof toolName !== 'string' || toolName.toLowerCase() !== 'bash') return undefined
   const command = typeof toolInput === 'string' ? safeCommandFromString(toolInput) : commandFromObject(toolInput)
   const parsed = parseIntentInvocation(command)
   if (!parsed) return undefined
@@ -397,7 +435,7 @@ function hasIntentCheck(stateFile) {
     .some((line) => {
       try {
         const action = JSON.parse(line).action
-        return action === 'list' || action === 'load'
+        return action === 'list' || action === 'load' || action === 'catalog-unavailable'
       } catch {
         return false
       }
@@ -577,6 +615,7 @@ function hookGroupUpserts({
       return [
         { event: 'SessionStart', group: { command } },
         { event: 'PreToolUse', group: { command } },
+        { event: 'PostToolUse', group: { command } },
       ]
     }
   }
@@ -597,9 +636,13 @@ function gateGroupUpserts(
     {
       event: 'PreToolUse',
       group: {
-        matcher: ['Bash', ...EDIT_TOOLS_BY_AGENT[agent]].join('|'),
+        matcher: [...EDIT_TOOLS_BY_AGENT[agent]].join('|'),
         hooks: [{ ...entry, statusMessage: GATE_STATUS_MESSAGE }],
       },
+    },
+    {
+      event: 'PostToolUse',
+      group: { matcher: 'Bash', hooks: [entry] },
     },
   ]
 }
