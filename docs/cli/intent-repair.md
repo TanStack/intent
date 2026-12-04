@@ -3,9 +3,10 @@ id: intent-repair
 title: intent maintainer repair
 ---
 
-`intent maintainer repair` handles mechanical skill maintenance before validation and source review. It does not call an agent, typecheck the library, execute examples, change version claims, or record review outcomes.
+> [!WARNING] Deprecated
+> `repair` is deprecated. Use `intent maintainer validate --fix` to apply frontmatter repairs and `intent maintainer validate --patch` for a reviewable patch. `intent repair` and `intent maintainer repair` still run, because the reusable CI workflow calls `repair` on whatever Intent version a repository pins.
 
-`repair` is not listed in `intent --help` or `intent maintainer --help`. Use `intent maintainer validate --fix` to apply frontmatter repairs and `intent maintainer validate --patch` for a reviewable patch. `intent repair` and `intent maintainer repair` still run, because the reusable CI workflow calls `repair` on whatever Intent version a repository pins.
+`intent maintainer repair` handles mechanical skill maintenance before validation and source review. It does not call an agent, typecheck the library, execute examples, change version claims, or record review outcomes.
 
 Run the CLI from your repository:
 
