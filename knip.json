@@ -15,7 +15,10 @@
       ]
     },
     "packages/intent": {
-      "ignoreDependencies": ["verdaccio"]
+      "ignoreDependencies": ["verdaccio"],
+      "vitest": {
+        "config": ["vitest.config.ts", "vitest.oracle.config.ts"]
+      }
     }
   }
 }

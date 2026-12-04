@@ -30,8 +30,10 @@
   ],
   "devDependencies": {
     "@clack/prompts": "1.9.0",
+    "@tanstack/oracles": "https://pkg.pr.new/TanStack/oracles/@tanstack/oracles@fee6439",
     "@types/semver": "^7.8.0",
     "cac": "^7.1.1",
+    "fast-check": "^4.11.0",
     "jsonc-parser": "^3.3.1",
     "semver": "^7.8.6",
     "std-env": "^4.3.0",
