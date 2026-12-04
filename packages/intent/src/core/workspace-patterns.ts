@@ -1,9 +1,10 @@
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { parse as parseJsonc } from 'jsonc-parser/lib/esm/main.js'
 import { YAMLParseError, parse as parseYaml } from 'yaml'
 import { errorMessage, isRecord } from '../shared/guards.js'
 import { hasAnySkillFile } from '../shared/skill-files.js'
+import { compileWildcardPattern } from './excludes.js'
 import { readPackageJson } from './package-json.js'
 import type { ParseError } from 'jsonc-parser/lib/esm/main.js'
 import type { IntentFsCache } from '../discovery/fs-cache.js'
@@ -256,7 +257,7 @@ export function resolveWorkspacePackages(
   return [...includedDirs].filter((dir) => !excludedDirs.has(dir)).sort()
 }
 
-/** Recursively matches path segments: `*` matches one level, `**` matches zero or more levels. */
+/** Recursively matches path segments: `*` matches one level, `**` matches zero or more levels, and a segment with `*` inside it (`lib-*`) matches by name. */
 function resolveWorkspacePatternSegments(
   dir: string,
   segments: Array<string>,
@@ -283,6 +284,16 @@ function resolveWorkspacePatternSegments(
   if (segment === '*') {
     for (const childDir of readChildDirectories(dir)) {
       resolveWorkspacePatternSegments(childDir, remainingSegments, result)
+    }
+    return
+  }
+
+  if (segment.includes('*')) {
+    const matchesName = compileWildcardPattern(segment)
+    for (const childDir of readChildDirectories(dir)) {
+      if (matchesName(basename(childDir))) {
+        resolveWorkspacePatternSegments(childDir, remainingSegments, result)
+      }
     }
     return
   }

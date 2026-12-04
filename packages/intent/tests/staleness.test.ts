@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createReview, recordReview } from '../src/review/review.js'
 import { readIntentArtifacts } from '../src/staleness/artifact-coverage.js'
 import { checkStaleness } from '../src/staleness/index.js'
 
@@ -26,12 +28,6 @@ function writeSkill(
     .join('\n')
 
   writeFileSync(join(skillDir, 'SKILL.md'), `---\n${fmStr}\n---\n${body}`)
-}
-
-function writeSyncState(dir: string, state: Record<string, unknown>): void {
-  const skillsDir = join(dir, 'skills')
-  mkdirSync(skillsDir, { recursive: true })
-  writeFileSync(join(skillsDir, 'sync-state.json'), JSON.stringify(state))
 }
 
 function writeArtifact(
@@ -236,70 +232,6 @@ describe('checkStaleness', () => {
     const report = await checkStaleness(tmpDir, '@example/lib')
     expect(report.currentVersion).toBeNull()
     expect(report.versionDrift).toBeNull()
-  })
-
-  it('flags new sources not present in sync-state', async () => {
-    writeSkill(tmpDir, 'core', {
-      name: 'core',
-      description: 'Core',
-      sources: ['docs/api.md', 'docs/guide.md'],
-    })
-
-    writeSyncState(tmpDir, {
-      skills: {
-        core: {
-          sources_sha: {
-            'docs/api.md': 'abc123',
-            // docs/guide.md intentionally missing
-          },
-        },
-      },
-    })
-
-    mockFetchNotOk()
-
-    const report = await checkStaleness(tmpDir, '@example/lib')
-    const skill = requireFirstSkill(report)
-    expect(skill.needsReview).toBe(true)
-    expect(skill.reasons).toEqual(
-      expect.arrayContaining([expect.stringContaining('new source')]),
-    )
-  })
-
-  it('does not flag sources when no sync-state exists', async () => {
-    writeSkill(tmpDir, 'core', {
-      name: 'core',
-      description: 'Core',
-      sources: ['docs/api.md'],
-    })
-
-    mockFetchNotOk()
-
-    const report = await checkStaleness(tmpDir, '@example/lib')
-    expect(requireFirstSkill(report).needsReview).toBe(false)
-  })
-
-  it('ignores malformed sync-state entries instead of flagging false positives', async () => {
-    writeSkill(tmpDir, 'core', {
-      name: 'core',
-      description: 'Core',
-      sources: ['docs/api.md'],
-    })
-
-    writeSyncState(tmpDir, {
-      skills: {
-        core: {
-          sources_sha: ['not', 'a', 'record'],
-        },
-      },
-    })
-
-    mockFetchNotOk()
-
-    const report = await checkStaleness(tmpDir, '@example/lib')
-    const skill = requireFirstSkill(report)
-    expect(skill.needsReview).toBe(false)
-    expect(skill.reasons).toEqual([])
   })
 
   it('handles nested skill directories', async () => {
@@ -749,49 +681,116 @@ skills:
     expect(report.skillVersion).toBe('1.0.0')
   })
 
-  it('names an unreadable sync-state.json instead of silencing source checks', async () => {
-    writeSkill(tmpDir, 'core', {
-      name: 'core',
-      description: 'Core',
-      sources: ['docs/api.md'],
+  describe('with review state', () => {
+    let repo: string
+
+    function git(...args: Array<string>): void {
+      execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], {
+        cwd: repo,
+        stdio: 'ignore',
+      })
+    }
+
+    function writeRepoFile(path: string, content: string): void {
+      mkdirSync(dirname(join(repo, path)), { recursive: true })
+      writeFileSync(join(repo, path), content)
+    }
+
+    function writeRepoSkill(name: string, source: string): void {
+      writeRepoFile(
+        `skills/${name}/SKILL.md`,
+        `---\nname: ${name}\ndescription: ${name}\nlibrary_version: 1.0.0\nsources:\n  - ${source}\n---\n# ${name}\n`,
+      )
+    }
+
+    function recordReviewOutcomes(): void {
+      const report = createReview(repo)
+      for (const item of report.items) {
+        item.outcome = 'no-change'
+        item.reason = 'Compared the source with the skill.'
+        item.evidence = ['src/api.ts']
+      }
+      recordReview(repo, report)
+    }
+
+    beforeEach(() => {
+      repo = join(tmpDir, 'repo')
+      mkdirSync(repo)
+      git('init', '-q')
+      git('config', 'core.excludesFile', join(repo, '.no-global-excludes'))
+      git('config', 'user.name', 'Fixture')
+      git('config', 'user.email', 'fixture@example.invalid')
+      writeRepoFile(
+        'package.json',
+        '{"name":"@example/lib","version":"1.0.0"}\n',
+      )
+      writeRepoFile('src/api.ts', 'export const fetchUser = 1\n')
+      writeRepoSkill('core', 'src/api.ts')
+      git('add', '.')
+      git('commit', '-qm', 'fixture')
     })
-    mkdirSync(join(tmpDir, 'skills'), { recursive: true })
-    writeFileSync(
-      join(tmpDir, 'skills', 'sync-state.json'),
-      '<<<<<<< HEAD\n{}\n=======\n{}\n>>>>>>> main\n',
-    )
-    mockFetchNotOk()
 
-    const report = await checkStaleness(tmpDir, '@example/lib')
+    it('flags a source renamed at the same version once review was recorded', async () => {
+      recordReviewOutcomes()
 
-    expect(report.signals).toEqual([
-      expect.objectContaining({
-        needsReview: true,
-        reasons: [expect.stringContaining('sync-state.json')],
-      }),
-    ])
-  })
+      const upToDate = await checkStaleness(repo)
+      expect(upToDate.skills).toEqual([
+        { name: 'core', reasons: [], needsReview: false },
+      ])
 
-  it('flags the sources of a skill missing from an existing sync-state skills map', async () => {
-    writeSkill(tmpDir, 'core', {
-      name: 'core',
-      description: 'Core',
-      sources: ['docs/api.md'],
+      writeRepoFile('src/api.ts', 'export const loadUser = 1\n')
+
+      const report = await checkStaleness(repo)
+      expect(report.versionDrift).toBeNull()
+      expect(report.skills).toEqual([
+        {
+          name: 'core',
+          reasons: ['changed since last review (src/api.ts)'],
+          needsReview: true,
+        },
+      ])
     })
-    writeSkill(tmpDir, 'added', {
-      name: 'added',
-      description: 'Added after the first sync',
-      sources: ['docs/new.md'],
-    })
-    writeSyncState(tmpDir, {
-      skills: { core: { sources_sha: { 'docs/api.md': 'abc123' } } },
-    })
-    mockFetchNotOk()
 
-    const report = await checkStaleness(tmpDir, '@example/lib')
+    it('flags a skill that has no recorded review', async () => {
+      recordReviewOutcomes()
+      writeRepoFile('src/other.ts', 'export const other = 1\n')
+      writeRepoSkill('added', 'src/other.ts')
 
-    const added = report.skills.find((skill) => skill.name === 'added')
-    expect(added?.reasons).toEqual(['new source (docs/new.md)'])
+      const report = await checkStaleness(repo)
+
+      expect(report.skills).toEqual([
+        {
+          name: 'added',
+          reasons: ['no review is recorded for this skill'],
+          needsReview: true,
+        },
+        { name: 'core', reasons: [], needsReview: false },
+      ])
+    })
+
+    it('names review state that cannot be checked', async () => {
+      writeRepoFile('.intent/review-state.json', '{not json')
+
+      const report = await checkStaleness(repo)
+
+      expect(report.signals).toEqual([
+        expect.objectContaining({
+          type: 'review-state-unreadable',
+          needsReview: true,
+          reasons: [expect.stringContaining('Invalid review state')],
+        }),
+      ])
+    })
+
+    it('does not flag a source change when no review state exists', async () => {
+      writeRepoFile('src/api.ts', 'export const loadUser = 1\n')
+
+      const report = await checkStaleness(repo)
+
+      expect(report.skills).toEqual([
+        { name: 'core', reasons: [], needsReview: false },
+      ])
+    })
   })
 
   it('reads artifacts from skills/_artifacts in a standalone package', async () => {

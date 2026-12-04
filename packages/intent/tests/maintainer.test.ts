@@ -1782,3 +1782,32 @@ it('takes the maintainer lock when its holder releases it during the owner read'
   expect(await main(['maintainer', 'sync'])).toBe(0)
   expect(existsSync(join(root, '.intent/maintainer.lock'))).toBe(false)
 })
+
+it('warns when a registered skill path is not under skills/', async () => {
+  expect(await main(['maintainer', 'setup'])).toBe(0)
+  const add = (name: string, path?: string) =>
+    main([
+      'maintainer',
+      'add',
+      name,
+      '--domain',
+      'queries',
+      '--description',
+      'Query',
+      '--source',
+      'package.json',
+      ...(path ? ['--path', path] : []),
+    ])
+  const logged = () => vi.mocked(console.log).mock.calls.flat().join('\n')
+
+  vi.mocked(console.log).mockClear()
+  expect(await add('plain')).toBe(0)
+  expect(logged()).not.toContain('Warning:')
+
+  vi.mocked(console.log).mockClear()
+  expect(await add('custom', 'docs/custom/SKILL.md')).toBe(0)
+  expect(logged()).toContain(
+    'Warning: docs/custom/SKILL.md is not under skills/. npm consumers discover only <package>/skills, so intent list will not show this skill.',
+  )
+  expect(existsSync(join(root, 'docs/custom/SKILL.md'))).toBe(true)
+})

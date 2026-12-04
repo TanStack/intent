@@ -24,10 +24,6 @@ function readWorkspacePackageInfos(
 ): Array<WorkspacePackageInfo> {
   const dirs = new Set<string>()
 
-  if (context.packageRoot) {
-    dirs.add(context.packageRoot)
-  }
-
   if (context.workspaceRoot) {
     dirs.add(context.workspaceRoot)
 
@@ -147,6 +143,16 @@ function getWorkspaceLoadFastPathCandidateDirs(
   return candidates
 }
 
+// Copies that differ in place can differ in version; only the full scan
+// reports that as a conflict.
+function hasSeveralCopies(
+  dirs: Array<string>,
+  fsCache: IntentFsCache,
+): boolean {
+  if (dirs.length < 2) return false
+  return new Set(dirs.map((dir) => fsCache.getFsIdentity(dir))).size > 1
+}
+
 interface FastPathResolveResult extends ResolveSkillResult {
   kind: 'npm' | 'workspace'
 }
@@ -222,26 +228,34 @@ export function resolveSkillUseFastPath(
     if (dir && findPnpFileInDir(dir)) return null
   }
 
+  const directDirs = getDirectLoadFastPathCandidateDirs(
+    parsedUse.packageName,
+    context,
+    cwd,
+  )
+  if (hasSeveralCopies(directDirs, fsCache)) return null
+
   const directResolved = resolveFromPackageRoots(
-    getDirectLoadFastPathCandidateDirs(parsedUse.packageName, context, cwd),
+    directDirs,
     parsedUse,
     cwd,
     fsCache,
   )
   if (directResolved) return directResolved
 
-  if (!context.workspaceRoot) {
-    return null
-  }
+  // From a member folder the full scan reads only what that package resolves,
+  // so sibling members and their dependencies are out of reach there.
+  const atWorkspaceRoot =
+    context.packageRoot === null ||
+    context.packageRoot === context.workspaceRoot
+  if (!context.workspaceRoot || !atWorkspaceRoot) return null
 
-  return resolveFromPackageRoots(
-    getWorkspaceLoadFastPathCandidateDirs(
-      parsedUse.packageName,
-      context,
-      fsCache,
-    ),
-    parsedUse,
-    cwd,
+  const workspaceDirs = getWorkspaceLoadFastPathCandidateDirs(
+    parsedUse.packageName,
+    context,
     fsCache,
   )
+  if (hasSeveralCopies(workspaceDirs, fsCache)) return null
+
+  return resolveFromPackageRoots(workspaceDirs, parsedUse, cwd, fsCache)
 }

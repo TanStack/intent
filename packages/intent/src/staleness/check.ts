@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs'
+import { existsSync, realpathSync, statSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
 import { parseFrontmatter, readScalarField } from '../shared/frontmatter.js'
@@ -79,91 +79,60 @@ async function fetchNpmVersion(packageName: string): Promise<string | null> {
   }
 }
 
-interface SyncState {
-  library_version?: string
-  skills?: Record<string, { sources_sha?: Record<string, string> }>
-}
+const REVIEW_STATE_FILE = '.intent/review-state.json'
 
-function isStringRecord(value: unknown): value is Record<string, string> {
-  return (
-    isRecord(value) &&
-    Object.values(value).every((entry) => typeof entry === 'string')
-  )
-}
+type ReviewReasons =
+  | { problem: string }
+  | { repositoryRoot: string; bySkillPath: Map<string, Array<string>> }
 
-function parseSyncState(value: unknown): SyncState | null {
-  if (!isRecord(value)) return null
+// A workspace run checks every package against one repository review.
+const reviewReasonsByRun = new WeakMap<
+  IntentFsCache,
+  Map<string, Promise<ReviewReasons>>
+>()
 
-  const parsed: SyncState = {}
-
-  if (typeof value.library_version === 'string') {
-    parsed.library_version = value.library_version
+function reviewReasonsFor(
+  fsCache: IntentFsCache,
+  root: string,
+): Promise<ReviewReasons> {
+  let byRoot = reviewReasonsByRun.get(fsCache)
+  if (!byRoot) {
+    byRoot = new Map()
+    reviewReasonsByRun.set(fsCache, byRoot)
   }
+  let reasons = byRoot.get(root)
+  if (!reasons) {
+    reasons = collectReviewReasons(root)
+    byRoot.set(root, reasons)
+  }
+  return reasons
+}
 
-  if (value.skills && typeof value.skills === 'object') {
-    const skills: Record<string, { sources_sha?: Record<string, string> }> = {}
-
-    for (const [skillName, skillValue] of Object.entries(value.skills)) {
-      // A malformed entry still means the skill was synced before; dropping it
-      // would flag every source of that skill as new.
-      skills[skillName] = {}
-      if (!isRecord(skillValue)) continue
-
-      const sourcesSha = skillValue.sources_sha
-      if (sourcesSha !== undefined && !isStringRecord(sourcesSha)) continue
-
-      if (sourcesSha) {
-        skills[skillName].sources_sha = sourcesSha
+// Loaded on demand: the review needs Git and YAML, and `stale` without review
+// state must keep working without them.
+async function collectReviewReasons(root: string): Promise<ReviewReasons> {
+  const { createReview, readState } = await import('../review/review.js')
+  try {
+    const report = createReview(root)
+    const { state } = readState(report.root)
+    const repositoryRoot = realpathSync(report.root)
+    const bySkillPath = new Map<string, Array<string>>()
+    for (const item of report.items) {
+      if (item.kind !== 'skill') continue
+      const reasons: Array<string> = []
+      if (!state?.items[item.id]) {
+        reasons.push('no review is recorded for this skill')
+      } else if (item.changedFiles.length > 0) {
+        reasons.push(
+          `changed since last review (${item.changedFiles.join(', ')})`,
+        )
       }
+      reasons.push(...item.problems)
+      bySkillPath.set(item.path, reasons)
     }
-
-    parsed.skills = skills
-  }
-
-  return parsed
-}
-
-const SYNC_STATE_FILE = 'skills/sync-state.json'
-
-interface SyncStateRead {
-  state: SyncState | null
-  problem?: string
-}
-
-function readSyncState(packageDir: string): SyncStateRead {
-  const statePath = join(packageDir, 'skills', 'sync-state.json')
-  let text: string
-  try {
-    text = readFileSync(statePath, 'utf8')
+    return { repositoryRoot, bySkillPath }
   } catch (err) {
-    if (isRecord(err) && err.code === 'ENOENT') return { state: null }
-    return { state: null, problem: `could not be read: ${errorMessage(err)}` }
-  }
-
-  let json: unknown
-  try {
-    json = JSON.parse(text)
-  } catch (err) {
-    return { state: null, problem: `is not valid JSON: ${errorMessage(err)}` }
-  }
-
-  const state = parseSyncState(json)
-  if (!state) return { state, problem: 'must contain a JSON object' }
-  return { state }
-}
-
-function syncStateProblemSignal(
-  library: string,
-  problem: string,
-): StalenessSignal {
-  return {
-    type: 'sync-state-unreadable',
-    library,
-    subject: SYNC_STATE_FILE,
-    reasons: [
-      `${SYNC_STATE_FILE} ${problem}; new source checks for this package were skipped`,
-    ],
-    needsReview: true,
+    return { problem: errorMessage(err) }
   }
 }
 
@@ -610,11 +579,23 @@ export async function checkStaleness(
   const skillVersion = largestDrift?.skillVersion ?? firstSkillVersion
   const versionDrift = largestDrift?.drift ?? null
 
-  const syncRead = readSyncState(packageDir)
-  const syncState = syncRead.state
-  const syncStateSignals = syncRead.problem
-    ? [syncStateProblemSignal(library, syncRead.problem)]
-    : []
+  const reviewReasons = existsSync(join(artifactRoot, REVIEW_STATE_FILE))
+    ? await reviewReasonsFor(fsCache, artifactRoot)
+    : null
+  const reviewSignals: Array<StalenessSignal> =
+    reviewReasons && 'problem' in reviewReasons
+      ? [
+          {
+            type: 'review-state-unreadable',
+            library,
+            subject: REVIEW_STATE_FILE,
+            reasons: [
+              `${reviewReasons.problem}; source changes since the last review were not checked`,
+            ],
+            needsReview: true,
+          },
+        ]
+      : []
 
   const skills: Array<SkillStaleness> = skillMetas.map((skill) => {
     const reasons: Array<string> = []
@@ -637,21 +618,11 @@ export async function checkStaleness(
       )
     }
 
-    const stateSkills = syncState?.skills
-    const skillState = stateSkills?.[skill.relName]
-    const storedShas = skillState?.sources_sha ?? {}
-    // A skill added after the first sync has no entry: all its sources are new.
-    const addedAfterSync = stateSkills !== undefined && skillState === undefined
-    // Remote SHA comparison needs the GitHub API; the agent does it.
-    if (
-      skill.sources &&
-      (addedAfterSync || Object.keys(storedShas).length > 0)
-    ) {
-      for (const source of skill.sources) {
-        if (!storedShas[source]) {
-          reasons.push(`new source (${source})`)
-        }
-      }
+    if (reviewReasons && 'bySkillPath' in reviewReasons) {
+      const skillPath = toPosixPath(
+        relative(reviewReasons.repositoryRoot, realpathSync(skill.filePath)),
+      )
+      reasons.push(...(reviewReasons.bySkillPath.get(skillPath) ?? []))
     }
 
     return {
@@ -678,6 +649,6 @@ export async function checkStaleness(
     skillVersion,
     versionDrift,
     skills,
-    signals: [...parseWarningSignals, ...syncStateSignals, ...artifactSignals],
+    signals: [...parseWarningSignals, ...reviewSignals, ...artifactSignals],
   }
 }

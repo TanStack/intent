@@ -272,6 +272,7 @@ export async function runMaintainerCommand(
         const owner = inferOwningPackage(project.root, explicitPackage)
         const added = addSkill(project, name, { ...options, package: owner })
         console.log(`Registered ${added.path}.`)
+        for (const warning of added.warnings) console.log(`Warning: ${warning}`)
         console.log(`Updated: ${added.files.join(', ')}`)
         console.log(
           `Next: author the guidance with intent maintainer meta generate-skill, record its developer tasks in ${project.artifacts}/domain_map.yaml, then run intent maintainer sync, intent maintainer review, and intent maintainer check.`,

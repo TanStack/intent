@@ -46,7 +46,7 @@ The three records have separate jobs:
 
 Generated skeletons remain unfinished. Author their contents and remove the `intent:needs-authoring` marker after completing that work. A successful setup command does not mean the skills are ready to publish.
 
-Setup automatically registers valid, Git-visible `skills/**/SKILL.md` files in the root package and workspace packages, preserving their content. It skips dependencies, hidden agent directories, and paths that [`review.ignore`](./intent-review#ignored-paths) matches. It also skips invalid skills and conflicting names, and reports each one. Domains come from `metadata.domain`, the existing domain map, a parent directory under `skills/`, or `uncategorized`; review that placeholder and complete task coverage. For custom locations outside `skills/`, use `maintainer add --path`. Repeating setup preserves existing registrations and workflow files. Reviewers can use [interactive review](./intent-review#interactive-review) in a human terminal; CI uses the noninteractive checks.
+Setup automatically registers valid, Git-visible `skills/**/SKILL.md` files in the root package and workspace packages, preserving their content. It skips dependencies, hidden agent directories, and paths that [`review.ignore`](./intent-review#ignored-paths) matches. It also skips invalid skills and conflicting names, and reports each one. Domains come from `metadata.domain`, the existing domain map, a parent directory under `skills/`, or `uncategorized`; review that placeholder and complete task coverage. For custom locations outside `skills/`, use `maintainer add --path`; npm consumers find only `<package>/skills`, so those skills do not appear in `intent list` for them. Repeating setup preserves existing registrations and workflow files. Reviewers can use [interactive review](./intent-review#interactive-review) in a human terminal; CI uses the noninteractive checks.
 
 ## Add a skill
 
@@ -56,7 +56,7 @@ Setup automatically registers valid, Git-visible `skills/**/SKILL.md` files in t
 
 <!-- ::end:tabs -->
 
-`--package` is repository-relative. When you omit it, the command registers the skill with the workspace member that owns the current directory; run it from the repository root, or pass `--package`, for a standalone package or a repository-owned discovery skill. The default path is `skills/<name>/SKILL.md` within that package. Use `--path <package-relative-path>/SKILL.md` for an established layout. Repeat `--source` and `--requires` to supply multiple paths or prerequisites.
+`--package` is repository-relative. When you omit it, the command registers the skill with the workspace member that owns the current directory; run it from the repository root, or pass `--package`, for a standalone package or a repository-owned discovery skill. The default path is `skills/<name>/SKILL.md` within that package. Use `--path <package-relative-path>/SKILL.md` for an established layout; the command warns when the path is not under `skills/`, because npm consumers find only `<package>/skills`. Repeat `--source` and `--requires` to supply multiple paths or prerequisites.
 
 Repeat `--task <text>` to record the developer tasks the skill covers in `domain_map.yaml` at registration. Without it, `maintainer status` and `maintainer check` report that the domain map still needs those tasks until you add them.
 

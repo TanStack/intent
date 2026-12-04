@@ -34,6 +34,8 @@ id: intent-list
 
 Intent scans project and workspace dependencies, applies `package.json#intent.skills`, then removes packages and skills matched by `intent.exclude`. It uses project `node_modules` when available and Yarn's PnP API in PnP projects without usable `node_modules`.
 
+From a workspace root, `list` also shows the skills that workspace packages ship in their own `skills/` directory, under the same `intent.skills` and `intent.exclude` rules, so root `list` and root `load` agree. From a workspace package folder, `list` shows only what that package resolves.
+
 Global packages are scanned only with `--global` or `--global-only`. When both local and global copies of a package are found, the local copy takes precedence. Version conflicts show the chosen package and other discovered versions and paths.
 
 Run [intent install](./intent-install) to configure permissions on first use. Listing skills does not open the install picker.

@@ -450,6 +450,43 @@ describe('scanForIntents', () => {
     expect(result.warnings[0]).toContain('bad-pkg')
   })
 
+  it('says why a package with skills/ and no repository or intent block is skipped', () => {
+    const pkgDir = createDir(root, 'node_modules', 'bad-pkg')
+    writeJson(join(pkgDir, 'package.json'), {
+      name: 'bad-pkg',
+      version: '1.0.0',
+    })
+    createDir(pkgDir, 'skills', 'some-skill')
+
+    const result = scanForIntents(root)
+    expect(result.warnings).toEqual([
+      'bad-pkg has a skills/ directory but could not determine repo/docs from package.json (add a "repository" field or explicit "intent" config)',
+    ])
+  })
+
+  it('keeps a skill with invalid YAML frontmatter listed and warns with the YAML error', () => {
+    const pkgDir = createDir(root, 'node_modules', 'yaml-pkg')
+    writeJson(join(pkgDir, 'package.json'), {
+      name: 'yaml-pkg',
+      version: '1.0.0',
+      intent: { version: 1, repo: 'foo/bar', docs: 'docs/' },
+    })
+    const skillDir = createDir(pkgDir, 'skills', 'broken')
+    writeFileSync(
+      join(skillDir, 'SKILL.md'),
+      '---\nname: broken\ndescription: [unclosed\n---\n\nBody.\n',
+    )
+
+    const result = scanForIntents(root)
+    expect(result.packages[0]!.skills).toEqual([
+      expect.objectContaining({ name: 'broken', description: '' }),
+    ])
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]).toMatch(
+      /^yaml-pkg#broken: SKILL\.md frontmatter is not valid YAML \(.+\), so its description is empty$/,
+    )
+  })
+
   it('warns on invalid intent version', () => {
     const pkgDir = createDir(root, 'node_modules', 'wrong-ver')
     writeJson(join(pkgDir, 'package.json'), {

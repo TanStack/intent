@@ -128,6 +128,8 @@ export function createDependencyWalker(opts: DependencyWalkerOptions) {
 
   function walkWorkspacePackages(): void {
     for (const wsDir of findWorkspacePackages(opts.projectRoot, fsCache)) {
+      // A member's own skills/ is listed, as root load already finds it.
+      opts.tryRegister(wsDir, null, 'local')
       opts.scanNodeModulesDir(join(wsDir, 'node_modules'))
 
       const wsPkg = readPkgJsonWithWarning(wsDir, 'workspace')

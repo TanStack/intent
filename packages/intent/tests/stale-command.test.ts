@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import {
   mkdirSync,
   mkdtempSync,
@@ -12,7 +13,9 @@ import { runStaleCommand } from '../src/commands/stale.js'
 import {
   INTENT_CHECK_SKILLS_WORKFLOW_VERSION,
   getCheckSkillsWorkflowAdvisories,
+  resolveStaleTargets,
 } from '../src/commands/support.js'
+import { createReview, recordReview } from '../src/review/review.js'
 import type { MockInstance } from 'vitest'
 
 describe('runStaleCommand', () => {
@@ -343,6 +346,58 @@ describe('runStaleCommand', () => {
     ])
     expect(readFileSync(join(root, 'github-output'), 'utf8')).toContain(
       'has_review=true',
+    )
+  })
+
+  it('exits 1 under --check when a source changed since the recorded review', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'intent-stale-review-'))
+    tempDirs.push(root)
+    const git = (...args: Array<string>) =>
+      execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], {
+        cwd: root,
+        stdio: 'ignore',
+      })
+    git('init', '-q')
+    git('config', 'core.excludesFile', join(root, '.no-global-excludes'))
+    git('config', 'user.name', 'Fixture')
+    git('config', 'user.email', 'fixture@example.invalid')
+    mkdirSync(join(root, 'src'))
+    mkdirSync(join(root, 'skills', 'core'), { recursive: true })
+    writeFileSync(
+      join(root, 'package.json'),
+      '{"name":"@example/lib","version":"1.0.0"}\n',
+    )
+    writeFileSync(join(root, 'src', 'api.ts'), 'export const fetchUser = 1\n')
+    writeFileSync(
+      join(root, 'skills', 'core', 'SKILL.md'),
+      '---\nname: core\ndescription: Core\nlibrary_version: 1.0.0\nsources:\n  - src/api.ts\n---\n# Core\n',
+    )
+    git('add', '.')
+    git('commit', '-qm', 'fixture')
+    const report = createReview(root)
+    for (const item of report.items) {
+      item.outcome = 'no-change'
+      item.reason = 'Compared the source with the skill.'
+      item.evidence = ['src/api.ts']
+    }
+    recordReview(root, report)
+    process.chdir(root)
+
+    await runStaleCommand(undefined, { check: true }, resolveStaleTargets)
+    expect(logSpy.mock.calls.map((call) => String(call[0]))).toContain(
+      '  All skills up-to-date',
+    )
+
+    writeFileSync(join(root, 'src', 'api.ts'), 'export const loadUser = 1\n')
+    logSpy.mockClear()
+
+    await expect(
+      runStaleCommand(undefined, { check: true }, resolveStaleTargets),
+    ).rejects.toMatchObject({
+      message: '1 package(s) have skills that need review.',
+    })
+    expect(logSpy.mock.calls.map((call) => String(call[0]))).toContain(
+      '  ⚠ core: changed since last review (src/api.ts)',
     )
   })
 })
