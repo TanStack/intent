@@ -85,7 +85,7 @@ All policy notices go to stderr. Exclusions still apply to these forms.
 
 ### Existing projects
 
-Run `intent list` to see which packages the current policy surfaces.
+Run `intent list` to see which packages the current policy surfaces, and `intent list --why` to see the rule that makes each skill available or blocked.
 
 | Current configuration | Default `intent install` behavior |
 | --- | --- |

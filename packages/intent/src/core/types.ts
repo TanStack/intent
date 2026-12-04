@@ -15,11 +15,69 @@ export interface IntentCoreOptions {
   exclude?: Array<string>
 }
 
+export interface IntentListOptions extends IntentCoreOptions {
+  // Adds `explanation` to the result.
+  explain?: boolean
+  // With `explain` in a human session, names each blocked skill. Agent
+  // sessions and the default only count blocked skills.
+  showHidden?: boolean
+}
+
 export type IntentAudience = 'agent' | 'human'
 
 export interface IntentHiddenSourceSummary {
   name: string
   skillCount: number
+}
+
+export type IntentAvailableSkillDecision =
+  | 'allowlist-absent'
+  | 'allow-all'
+  | 'package-listed'
+  | 'package-pattern-listed'
+  | 'skill-listed'
+
+export type IntentBlockedSkillDecision =
+  | 'package-excluded'
+  | 'skill-excluded'
+  | 'allowlist-empty'
+  | 'package-not-listed'
+  | 'skill-not-listed'
+  | 'source-kind-mismatch'
+
+export type IntentSkillExplanation = {
+  packageName: string
+  skillName: string
+  kind: IntentPackage['kind']
+  // The intent.skills entry or intent.exclude pattern behind the decision.
+  rule?: string
+} & (
+  | { result: 'available'; decision: IntentAvailableSkillDecision }
+  | { result: 'blocked'; decision: IntentBlockedSkillDecision }
+)
+
+export interface IntentBlockedSkillCount {
+  decision: IntentBlockedSkillDecision
+  packageCount: number
+  skillCount: number
+}
+
+export interface IntentNotDiscoveredRule {
+  rule: string
+  kind: IntentPackage['kind']
+  packageName?: string
+  skillName?: string
+}
+
+export interface IntentSkillListExplanation {
+  policy: {
+    mode: 'absent' | 'empty' | 'allow-all' | 'explicit'
+    // The package.json whose intent.skills applies, or null when none does.
+    manifestPath: string | null
+  }
+  skills: Array<IntentSkillExplanation>
+  blocked: Array<IntentBlockedSkillCount>
+  notDiscovered: Array<IntentNotDiscoveredRule>
 }
 
 export interface IntentSkillSummary {
@@ -52,6 +110,7 @@ export interface IntentSkillList {
   warnings: Array<string>
   notices: Array<string>
   conflicts: Array<VersionConflict>
+  explanation?: IntentSkillListExplanation
   debug?: IntentSkillListDebug
 }
 

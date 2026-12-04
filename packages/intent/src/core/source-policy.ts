@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
 import { scanForIntents } from '../discovery/scanner.js'
 import { ALLOW_ALL_NOTICE } from '../shared/cli-output.js'
@@ -244,6 +245,27 @@ function formatUnlistedNotice(
   return `${sourceCount} discovered ${pluralize(sourceCount, 'package ships', 'packages ship')} skills but ${pluralize(sourceCount, 'is', 'are')} not listed in intent.skills: ${sorted.map((source) => source.name).join(', ')}. Add to opt in.`
 }
 
+// An entry is discovered when a scanned package matches it and, for an exact
+// entry, has the named skill. An excluded package still counts as discovered.
+export function findUndiscoveredSources(
+  matchers: Array<SkillSourceMatcher>,
+  packages: Array<IntentPackage>,
+): Array<ExplicitSkillSource> {
+  return matchers
+    .filter(({ source, matchesPackage }) => {
+      const pkg = packages.find((candidate) =>
+        matchesPackage(candidate.name, candidate.kind),
+      )
+      return (
+        !pkg ||
+        ('skill' in source &&
+          source.skill !== undefined &&
+          !pkg.skills.some((skill) => skill.name === source.skill))
+      )
+    })
+    .map(({ source }) => source)
+}
+
 interface SourcePolicyResult {
   hiddenSourceCount: number
   hiddenSources: Array<IntentHiddenSourceSummary>
@@ -298,22 +320,13 @@ export function applySourcePolicy(
     notices.push(formatUnlistedNotice(hiddenSources, audience))
   }
 
-  if (config.mode === 'explicit') {
-    for (const { source, matchesPackage } of sourcePolicy.matchers) {
-      const pkg = scanResult.packages.find((candidate) =>
-        matchesPackage(candidate.name, candidate.kind),
-      )
-      if (
-        !pkg ||
-        ('skill' in source &&
-          source.skill &&
-          !pkg.skills.some((skill) => skill.name === source.skill))
-      ) {
-        notices.push(
-          `"${source.raw}" is declared in intent.skills but was not discovered.`,
-        )
-      }
-    }
+  for (const source of findUndiscoveredSources(
+    sourcePolicy.matchers,
+    scanResult.packages,
+  )) {
+    notices.push(
+      `"${source.raw}" is declared in intent.skills but was not discovered.`,
+    )
   }
 
   if (config.mode === 'absent') notices.push(MIGRATION_NOTICE)
@@ -328,13 +341,19 @@ export function applySourcePolicy(
   }
 }
 
+interface SkillSourcesDeclaration {
+  config: SkillSourcesConfig
+  // The package.json that declares the effective intent.skills, or null.
+  manifestPath: string | null
+}
+
 // A null/undefined intent.skills is treated as not-declared so it cannot
 // shadow a stricter parent allowlist.
-export function readSkillSourcesConfig(
+export function readSkillSourcesDeclaration(
   cwd: string,
   context: ProjectContext = resolveProjectContext({ cwd }),
   fsCache?: IntentFsCache,
-): SkillSourcesConfig {
+): SkillSourcesDeclaration {
   for (const dir of getConfigDirs(cwd, context)) {
     const intent = readPackageJson(dir, fsCache)?.intent
     if (!isRecord(intent)) continue
@@ -342,11 +361,22 @@ export function readSkillSourcesConfig(
     if ('skills' in intent) {
       const skills = intent.skills
       if (skills === null || skills === undefined) continue
-      return parseSkillSources(skills)
+      return {
+        config: parseSkillSources(skills),
+        manifestPath: join(dir, 'package.json'),
+      }
     }
   }
 
-  return { mode: 'absent' }
+  return { config: { mode: 'absent' }, manifestPath: null }
+}
+
+export function readSkillSourcesConfig(
+  cwd: string,
+  context: ProjectContext = resolveProjectContext({ cwd }),
+  fsCache?: IntentFsCache,
+): SkillSourcesConfig {
+  return readSkillSourcesDeclaration(cwd, context, fsCache).config
 }
 
 interface PolicedScan {

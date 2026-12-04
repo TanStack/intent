@@ -17,6 +17,7 @@ import {
 } from './excludes.js'
 import { resolveSkillUseFastPath } from './load-resolution.js'
 import { rewriteLoadedSkillMarkdownDestinations } from './markdown.js'
+import { explainSourcePolicy } from './policy-explanation.js'
 import { resolveProjectContext } from './project-context.js'
 import {
   checkLoadAllowed,
@@ -24,6 +25,7 @@ import {
   isSourcePermitted,
   packageNotListedRefusal,
   readSkillSourcesConfig,
+  readSkillSourcesDeclaration,
   scanForPolicedIntents,
 } from './source-policy.js'
 import type { ReadFs } from '../shared/fs-identity.js'
@@ -32,6 +34,7 @@ import type { ResolveSkillResult } from '../skills/resolver.js'
 import type {
   IntentCoreErrorCode,
   IntentCoreOptions,
+  IntentListOptions,
   IntentSkillList,
   IntentSkillSummary,
   LoadedIntentSkill,
@@ -40,10 +43,17 @@ import type {
 } from './types.js'
 
 export type {
+  IntentAvailableSkillDecision,
+  IntentBlockedSkillCount,
+  IntentBlockedSkillDecision,
   IntentCoreErrorCode,
   IntentCoreOptions,
+  IntentListOptions,
+  IntentNotDiscoveredRule,
   IntentPackageSummary,
+  IntentSkillExplanation,
   IntentSkillListDebug,
+  IntentSkillListExplanation,
   IntentSkillList,
   IntentSkillSummary,
   LoadedIntentSkillDebug,
@@ -94,19 +104,24 @@ function resolveCoreCwd(options: IntentCoreOptions): string {
 }
 
 export function listIntentSkills(
-  options: IntentCoreOptions = {},
+  options: IntentListOptions = {},
 ): IntentSkillList {
   const cwd = resolveCoreCwd(options)
   const scope = toScanScope(options)
   const fsCache = createIntentFsCache()
   const projectContext = resolveProjectContext({ cwd, fsCache })
-  const { hiddenSourceCount, hiddenSources, scan, excludePatterns } =
-    scanForPolicedIntents({
-      cwd,
-      scanOptions: { scope, fsCache },
-      coreOptions: options,
-      context: projectContext,
-    })
+  const {
+    hiddenSourceCount,
+    hiddenSources,
+    scan,
+    excludePatterns,
+    scannedPackages,
+  } = scanForPolicedIntents({
+    cwd,
+    scanOptions: { scope, fsCache },
+    coreOptions: options,
+    context: projectContext,
+  })
   const packages = scan.packages
   const skills = packages.flatMap((pkg) =>
     pkg.skills.map((skill): IntentSkillSummary => {
@@ -140,6 +155,18 @@ export function listIntentSkills(
     warnings: scan.warnings,
     notices: scan.notices,
     conflicts: scan.conflicts,
+  }
+
+  if (options.explain) {
+    // The policed scan has read and applied the same declaration, from the
+    // cached manifests; this read adds the path of the manifest that holds it.
+    result.explanation = explainSourcePolicy(scannedPackages, {
+      ...readSkillSourcesDeclaration(cwd, projectContext, fsCache),
+      excludeMatchers: compileExcludePatterns(excludePatterns),
+      revealBlocked:
+        options.showHidden === true &&
+        detectIntentAudience(options.audience) === 'human',
+    })
   }
 
   if (options.debug) {

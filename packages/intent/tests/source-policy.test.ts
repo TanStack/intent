@@ -18,6 +18,7 @@ import {
   MIGRATION_NOTICE,
   applySourcePolicy,
   readSkillSourcesConfig,
+  readSkillSourcesDeclaration,
 } from '../src/core/source-policy.js'
 import { ALLOW_ALL_NOTICE } from '../src/shared/cli-output.js'
 import type * as Excludes from '../src/core/excludes.js'
@@ -594,6 +595,37 @@ describe('readSkillSourcesConfig', () => {
     expect(readSkillSourcesConfig(appDir)).toEqual({
       mode: 'explicit',
       sources: [{ raw: '@scope/root', id: '@scope/root', kind: 'npm' }],
+    })
+  })
+
+  it('names the manifest that holds the inherited declaration', () => {
+    const appDir = join(root, 'packages', 'app')
+    writeFileSync(
+      join(root, 'pnpm-workspace.yaml'),
+      'packages:\n  - packages/*\n',
+    )
+    writeJson(join(root, 'package.json'), {
+      name: 'monorepo',
+      private: true,
+      intent: { skills: [] },
+    })
+    writeJson(join(appDir, 'package.json'), {
+      name: '@scope/app',
+      intent: { skills: null, exclude: ['x'] },
+    })
+
+    expect(readSkillSourcesDeclaration(appDir)).toEqual({
+      config: { mode: 'empty' },
+      manifestPath: join(root, 'package.json'),
+    })
+  })
+
+  it('names no manifest when no package.json declares intent.skills', () => {
+    writeJson(join(root, 'package.json'), { name: 'app', private: true })
+
+    expect(readSkillSourcesDeclaration(root)).toEqual({
+      config: { mode: 'absent' },
+      manifestPath: null,
     })
   })
 })

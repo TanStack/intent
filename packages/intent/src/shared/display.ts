@@ -3,6 +3,7 @@ interface SkillDisplay {
   description: string
   loadCommand?: string
   type?: string
+  why?: string
 }
 
 export function printTable(
@@ -37,6 +38,9 @@ function printSkillLine(
   console.log(`${nameStr}${padding}${typeCol}${skill.description}`)
   if (skill.loadCommand) {
     console.log(`${' '.repeat(indent + 2)}Load: ${skill.loadCommand}`)
+  }
+  if (skill.why) {
+    console.log(`${' '.repeat(indent + 2)}Why: ${skill.why}`)
   }
 }
 

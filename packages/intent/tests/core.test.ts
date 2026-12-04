@@ -725,6 +725,177 @@ describe('listIntentSkills', () => {
   })
 })
 
+describe('listIntentSkills — explanations', () => {
+  function writeExplainedProject(): void {
+    writeJson(join(root, 'package.json'), {
+      name: 'test-app',
+      private: true,
+      intent: {
+        skills: ['@tanstack/query'],
+        exclude: ['@tanstack/query#legacy'],
+      },
+    })
+    writeInstalledIntentPackage(root, {
+      name: '@tanstack/query',
+      version: '5.0.0',
+      skillName: 'fetching',
+      description: 'Query data fetching patterns',
+    })
+    writeSkillMd({
+      dir: join(root, 'node_modules', '@tanstack', 'query', 'skills', 'legacy'),
+      frontmatter: { name: 'legacy', description: 'Legacy skill' },
+    })
+    writeInstalledIntentPackage(root, {
+      name: '@tanstack/unlisted',
+      version: '1.0.0',
+      skillName: 'panel',
+      description: 'Unlisted skill',
+    })
+  }
+
+  it('adds no explanation unless one is requested', () => {
+    writeExplainedProject()
+
+    const result = listIntentSkills({ audience: 'human', cwd: root })
+
+    expect(result).not.toHaveProperty('explanation')
+  })
+
+  it('explains available skills and counts blocked ones', () => {
+    writeExplainedProject()
+
+    const result = listIntentSkills({
+      audience: 'human',
+      cwd: root,
+      explain: true,
+    })
+
+    expect(result.explanation).toEqual({
+      policy: { mode: 'explicit', manifestPath: join(root, 'package.json') },
+      skills: [
+        {
+          packageName: '@tanstack/query',
+          skillName: 'fetching',
+          kind: 'npm',
+          result: 'available',
+          decision: 'package-listed',
+          rule: '@tanstack/query',
+        },
+      ],
+      blocked: [
+        { decision: 'skill-excluded', packageCount: 1, skillCount: 1 },
+        { decision: 'package-not-listed', packageCount: 1, skillCount: 1 },
+      ],
+      notDiscovered: [],
+    })
+  })
+
+  it('names blocked skills for a human who asks to show hidden sources', () => {
+    writeExplainedProject()
+
+    const result = listIntentSkills({
+      audience: 'human',
+      cwd: root,
+      exclude: ['@tanstack/unlisted'],
+      explain: true,
+      showHidden: true,
+    })
+
+    expect(
+      result.explanation?.skills.map((skill) => [
+        `${skill.packageName}#${skill.skillName}`,
+        skill.result,
+        skill.decision,
+        skill.rule,
+      ]),
+    ).toEqual([
+      [
+        '@tanstack/query#fetching',
+        'available',
+        'package-listed',
+        '@tanstack/query',
+      ],
+      [
+        '@tanstack/query#legacy',
+        'blocked',
+        'skill-excluded',
+        '@tanstack/query#legacy',
+      ],
+      [
+        '@tanstack/unlisted#panel',
+        'blocked',
+        'package-excluded',
+        '@tanstack/unlisted',
+      ],
+    ])
+  })
+
+  it('never names blocked skills to an agent', () => {
+    writeExplainedProject()
+
+    const result = listIntentSkills({
+      audience: 'agent',
+      cwd: root,
+      explain: true,
+      showHidden: true,
+    })
+
+    expect(result.explanation?.skills.map((skill) => skill.result)).toEqual([
+      'available',
+    ])
+    expect(result.explanation?.blocked).toEqual([
+      { decision: 'skill-excluded', packageCount: 1, skillCount: 1 },
+      { decision: 'package-not-listed', packageCount: 1, skillCount: 1 },
+    ])
+    expect(JSON.stringify(result)).not.toContain('@tanstack/unlisted')
+    expect(JSON.stringify(result)).not.toContain('legacy')
+  })
+
+  it('names the workspace manifest a member inherits intent.skills from', () => {
+    const appDir = join(root, 'packages', 'app')
+    writeFileSync(
+      join(root, 'pnpm-workspace.yaml'),
+      'packages:\n  - packages/*\n',
+    )
+    writeJson(join(root, 'package.json'), {
+      name: 'monorepo',
+      private: true,
+      intent: { skills: ['@tanstack/*'] },
+    })
+    writeJson(join(appDir, 'package.json'), {
+      name: '@scope/app',
+      dependencies: { '@tanstack/query': '5.0.0' },
+    })
+    writeInstalledIntentPackage(appDir, {
+      name: '@tanstack/query',
+      version: '5.0.0',
+      skillName: 'fetching',
+      description: 'Query data fetching patterns',
+    })
+
+    const result = listIntentSkills({
+      audience: 'human',
+      cwd: appDir,
+      explain: true,
+    })
+
+    expect(result.explanation?.policy).toEqual({
+      mode: 'explicit',
+      manifestPath: join(root, 'package.json'),
+    })
+    expect(result.explanation?.skills).toEqual([
+      {
+        packageName: '@tanstack/query',
+        skillName: 'fetching',
+        kind: 'npm',
+        result: 'available',
+        decision: 'package-pattern-listed',
+        rule: '@tanstack/*',
+      },
+    ])
+  })
+})
+
 describe('loadIntentSkill', () => {
   it('resolves skill metadata without loading content', () => {
     writeInstalledIntentPackage(root, {

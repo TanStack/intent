@@ -7,7 +7,7 @@ id: intent-list
 
 <!-- ::start:tabs variant="package-manager" mode="local-install" -->
 
-@tanstack/intent@latest list [--json] [--debug] [--global] [--global-only] [--show-hidden] [--no-notices]
+@tanstack/intent@latest list [--json] [--debug] [--global] [--global-only] [--show-hidden] [--why] [--no-notices]
 
 <!-- ::end:tabs -->
 
@@ -18,6 +18,7 @@ id: intent-list
 - `--json`: print structured skills, packages, and diagnostics instead of text output
 - `--debug`: print discovery details to stderr, including scan counts and package.json reads
 - `--show-hidden`: include a hidden-source summary in text output when run outside an agent session
+- `--why`: explain why each skill is available or blocked; with `--show-hidden` outside an agent session, also name each blocked skill and its reason
 - `--no-notices`: suppress non-critical notices in text mode; the notice for `intent.skills: ["*"]` remains visible
 
 ### Scan scope
@@ -76,6 +77,32 @@ Only exact names and `*` wildcards are supported. Excluded packages do not trigg
 Packages outside an explicit allowlist are omitted from the available catalog. In a human session, a policy notice names them; `--show-hidden` adds their names and skill counts to the text output. This does not enable them.
 
 In agent sessions, hidden sources are reported by count only. `--show-hidden` cannot reveal their identities there; run it outside the agent session to review candidates. A configured package or package pattern that was not discovered also produces a notice. So does an exact skill entry whose discovered package has no skill with that name.
+
+### Explain decisions
+
+`--why` adds the rule behind each decision to the normal output. It does not change which skills are available.
+
+- Each listed skill gets a `Why:` line naming the `intent.skills` entry that permits it, or the policy form that does.
+- A `Skill policy:` section names the `package.json` whose `intent.skills` applies, including one inherited from a workspace root. It counts blocked skills by reason and lists `intent.skills` entries that were not discovered.
+- With `--show-hidden` outside an agent session, a `Blocked skills:` section names each blocked skill and the rule that blocks it.
+
+Exclusions decide first. A skill that `intent.exclude` removes is reported as excluded, even when `intent.skills` would not permit it either.
+
+| Decision | Result | Meaning |
+| --- | --- | --- |
+| `package-listed` | Available | An `intent.skills` entry names the package. |
+| `package-pattern-listed` | Available | An `intent.skills` pattern such as `@tanstack/*` matches the package. |
+| `skill-listed` | Available | An exact `intent.skills` entry names the skill. A package entry takes precedence when both match. |
+| `allow-all` | Available | `intent.skills` is `["*"]`. |
+| `allowlist-absent` | Available | No `intent.skills` applies, so every discovered source is shown as migration behavior. |
+| `package-excluded` | Blocked | An `intent.exclude` pattern removes the package. |
+| `skill-excluded` | Blocked | An `intent.exclude` pattern removes the skill. |
+| `allowlist-empty` | Blocked | `intent.skills` is `[]`. |
+| `package-not-listed` | Blocked | No `intent.skills` entry names the package. |
+| `skill-not-listed` | Blocked | Exact `intent.skills` entries name other skills of the package, but not this one. |
+| `source-kind-mismatch` | Blocked | An `intent.skills` entry names the package as the other source kind, such as `workspace:foo` for an npm package `foo`. |
+
+Without `--show-hidden`, and in every agent session, blocked skills are counted but not named. `--why` adds no hidden package, skill, path, or source identity beyond the existing unlisted-source notice. In these counts, a package hidden as an unlisted source is counted as `package-not-listed`, as the notice reports it, even when its full reason is `source-kind-mismatch` or `skill-not-listed`. The full reason is shown only in a human hidden-source review.
 
 ## Default output
 
@@ -139,6 +166,40 @@ Text output and discovery warnings go to stdout. Policy notices and `--debug` de
 | `notices` | Policy and migration notices. `--no-notices` does not remove these from JSON. |
 | `conflicts` | Objects with `packageName`, `chosen`, and `variants`. Each chosen or variant entry contains `version` and `packageRoot`. |
 
+With `--why`, the JSON object also has an `explanation` field. Without `--why`, the output is unchanged.
+
+```json
+{
+  "explanation": {
+    "policy": {
+      "mode": "explicit",
+      "manifestPath": "/path/to/project/package.json"
+    },
+    "skills": [
+      {
+        "packageName": "@tanstack/query",
+        "skillName": "fetching",
+        "kind": "npm",
+        "result": "available",
+        "decision": "package-listed",
+        "rule": "@tanstack/query"
+      }
+    ],
+    "blocked": [
+      { "decision": "package-not-listed", "packageCount": 1, "skillCount": 2 }
+    ],
+    "notDiscovered": [{ "rule": "@acme/*", "kind": "npm" }]
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `explanation.policy` | `mode` is `absent`, `empty`, `allow-all`, or `explicit`. `manifestPath` is the `package.json` whose `intent.skills` applies, or `null` when none does. |
+| `explanation.skills` | One entry per available skill, with its `result`, `decision`, source `kind`, and the `rule` behind the decision when one applies. With `--show-hidden` outside an agent session, blocked skills are included with `result: "blocked"`. |
+| `explanation.blocked` | Blocked skill and package counts for each `decision`. Present in every session. |
+| `explanation.notDiscovered` | `intent.skills` entries that were not discovered, with their `kind` and, for exact entries, `packageName` and `skillName`. |
+
 JSON includes diagnostics in the object instead of printing separate warning or notice blocks. `--debug` still writes to stderr. Treat identifiers as data when constructing commands; JSON does not contain shell-escaped arguments.
 
 ## Status messages
@@ -150,6 +211,9 @@ JSON includes diagnostics in the object instead of printing separate warning or 
 | Version conflicts | `Version conflicts:` followed by the chosen version and other discovered locations. |
 | Hidden-source review | `Hidden skill sources:` followed by names and skill counts in a human session. |
 | Hidden-source review in an agent session | `Hidden skill sources are not revealed in agent sessions. Run this command outside the agent session to review candidates.` |
+| Decision explanations | `Why:` under each listed skill, then `Skill policy:` with the applied `intent.skills`, blocked counts, and entries that were not discovered. |
+| Blocked-skill review | `Blocked skills:` followed by each blocked skill and its reason, with `--why --show-hidden` in a human session. |
+| Blocked-skill review in an agent session | ``Blocked skills are not named in agent sessions. Ask the user to run `intent list --why --show-hidden` outside the agent session to review them.`` |
 | Discovery warnings | `Warnings:` followed by `⚠` messages on stdout in text mode. |
 | Policy notices | `Notices:` followed by `ℹ` messages on stderr in text mode. |
 

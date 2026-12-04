@@ -392,6 +392,7 @@ describe('cli commands', () => {
     expect(output).toContain('$ intent list [--json]')
     expect(output).toContain('--json')
     expect(output).toContain('--show-hidden')
+    expect(output).toContain('--why')
   })
 
   it('prints the install prompt', async () => {
@@ -2163,6 +2164,136 @@ describe('cli commands', () => {
     expect(exitCode).toBe(0)
     expect(output).toContain('@tanstack/query')
     expect(output).not.toContain('Hidden skill sources')
+  })
+
+  describe('list --why', () => {
+    function writeWhyProject(skills: Array<string>): void {
+      const root = mkdtempSync(join(realTmpdir, 'intent-cli-list-why-'))
+      tempDirs.push(root)
+      writeJson(join(root, 'package.json'), {
+        name: 'app',
+        private: true,
+        intent: { skills },
+      })
+      writeInstalledIntentPackage(root, {
+        name: '@tanstack/query',
+        version: '5.0.0',
+        skillName: 'fetching',
+        description: 'Query data fetching patterns',
+      })
+      writeInstalledIntentPackage(root, {
+        name: 'get-tsconfig',
+        version: '4.0.0',
+        skillName: 'config',
+        description: 'TypeScript config lookup',
+      })
+      process.chdir(root)
+    }
+
+    it('explains why each listed skill is available with --why', async () => {
+      writeWhyProject(['@tanstack/query'])
+      process.env.INTENT_AUDIENCE = 'human'
+
+      const exitCode = await main(['list', '--why'])
+      const output = logSpy.mock.calls.flat().join('\n')
+
+      expect(exitCode).toBe(0)
+      expect(output).toContain(
+        'Load: npm exec --no -- intent load @tanstack/query#fetching\n      Why: the package is listed in intent.skills as "@tanstack/query"',
+      )
+      expect(output).toContain('Skill policy:')
+      expect(output).toContain('  intent.skills: allowlist in package.json')
+      expect(output).toContain(
+        '  Blocked: 1 skill\n    1 skill in 1 package: package not listed in intent.skills\n  Run `intent list --why --show-hidden` to name them.',
+      )
+      expect(output).not.toContain('get-tsconfig')
+      expect(output).not.toContain('Blocked skills:')
+    })
+
+    it('names each blocked skill and its reason with --why --show-hidden', async () => {
+      writeWhyProject(['@tanstack/query', 'workspace:get-tsconfig'])
+      process.env.INTENT_AUDIENCE = 'human'
+
+      const exitCode = await main(['list', '--why', '--show-hidden'])
+      const output = logSpy.mock.calls.flat().join('\n')
+
+      expect(exitCode).toBe(0)
+      expect(output).toContain(
+        'Blocked skills:\n\n  get-tsconfig#config\n    Why: intent.skills lists "workspace:get-tsconfig" as a workspace source, but the package is an npm source',
+      )
+      expect(output).toContain(
+        '1 skill in 1 package: listed in intent.skills as another source kind',
+      )
+      expect(output).toContain(
+        'Declared in intent.skills but not discovered:\n    workspace:get-tsconfig',
+      )
+      expect(output).not.toContain('--show-hidden` to name them')
+    })
+
+    it('does not name blocked skills in an agent session with --why --show-hidden', async () => {
+      writeWhyProject(['@tanstack/query'])
+      process.env.INTENT_AUDIENCE = 'agent'
+
+      const exitCode = await main(['list', '--why', '--show-hidden'])
+      const output = logSpy.mock.calls.flat().join('\n')
+      const stderr = errorSpy.mock.calls.flat().join('\n')
+
+      expect(exitCode).toBe(0)
+      expect(output).toContain(
+        'Why: the package is listed in intent.skills as "@tanstack/query"',
+      )
+      expect(output).toContain(
+        '1 skill in 1 package: package not listed in intent.skills',
+      )
+      expect(output).toContain(
+        'Blocked skills are not named in agent sessions. Ask the user to run `intent list --why --show-hidden` outside the agent session to review them.',
+      )
+      expect(`${output}\n${stderr}`).not.toContain('get-tsconfig')
+    })
+
+    it('explains why nothing is listed under an empty allowlist', async () => {
+      writeWhyProject([])
+      process.env.INTENT_AUDIENCE = 'human'
+
+      const exitCode = await main(['list', '--why'])
+      const output = logSpy.mock.calls.flat().join('\n')
+
+      expect(exitCode).toBe(0)
+      expect(output).toContain('No intent-enabled packages found.')
+      expect(output).toContain(
+        '  intent.skills: [] in package.json, so no source is permitted',
+      )
+      expect(output).toContain('2 skills in 2 packages: intent.skills is empty')
+    })
+
+    it('adds the explanation to JSON output only with --why', async () => {
+      writeWhyProject(['@tanstack/query'])
+      process.env.INTENT_AUDIENCE = 'agent'
+
+      expect(await main(['list', '--json'])).toBe(0)
+      const plain = JSON.parse(String(logSpy.mock.calls.at(-1)?.[0] ?? ''))
+      expect(plain).not.toHaveProperty('explanation')
+
+      expect(await main(['list', '--json', '--why', '--show-hidden'])).toBe(0)
+      const output = String(logSpy.mock.calls.at(-1)?.[0] ?? '')
+      const explained = JSON.parse(output) as {
+        explanation: { skills: Array<unknown>; blocked: Array<unknown> }
+      }
+      expect(explained.explanation.skills).toEqual([
+        {
+          packageName: '@tanstack/query',
+          skillName: 'fetching',
+          kind: 'npm',
+          result: 'available',
+          decision: 'package-listed',
+          rule: '@tanstack/query',
+        },
+      ])
+      expect(explained.explanation.blocked).toEqual([
+        { decision: 'package-not-listed', packageCount: 1, skillCount: 1 },
+      ])
+      expect(output).not.toContain('get-tsconfig')
+    })
   })
 
   it('uses singular nouns in the list summary for one package with one skill', async () => {
