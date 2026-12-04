@@ -34,7 +34,7 @@ function createCli(
       'Discover intent-enabled packages from the project or workspace',
     )
     .usage(
-      'list [--json] [--debug] [--global] [--global-only] [--show-hidden] [--no-notices]',
+      'list [--json] [--debug] [--global] [--global-only] [--show-hidden] [--why] [--no-notices]',
     )
     .option('--json', 'Output JSON')
     .option('--debug', 'Print discovery debug details to stderr')
@@ -44,10 +44,12 @@ function createCli(
       '--show-hidden',
       'Show hidden skill sources not listed in intent.skills',
     )
+    .option('--why', 'Explain why each skill is available or blocked')
     .option('--no-notices', 'Suppress non-critical notices on stderr')
     .example('list')
     .example('list --json')
     .example('list --global')
+    .example('list --why --show-hidden')
     .action(async (options: ListCommandOptions) => {
       const { runListCommand } = await import('./commands/list.js')
       await runListCommand(options)

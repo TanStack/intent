@@ -194,14 +194,33 @@ export function compileExcludePatterns(
 }
 
 // Deliberately kind-agnostic, unlike the allowlist — not a gap to close later.
+export function findPackageExclude(
+  packageName: string,
+  matchers: Array<ExcludeMatcher>,
+): ExcludeMatcher | undefined {
+  return matchers.find(
+    (matcher) =>
+      matcher.matchesSkill === undefined && matcher.matchesPackage(packageName),
+  )
+}
+
 export function isPackageExcluded(
   packageName: string,
   matchers: Array<ExcludeMatcher>,
 ): boolean {
-  return matchers.some(
-    (matcher) =>
-      matcher.matchesSkill === undefined && matcher.matchesPackage(packageName),
-  )
+  return findPackageExclude(packageName, matchers) !== undefined
+}
+
+function findSkillNameExclude(
+  packageName: string,
+  skillName: string,
+  matchers: Array<ExcludeMatcher>,
+): ExcludeMatcher | undefined {
+  return matchers.find((matcher) => {
+    if (!matcher.matchesPackage(packageName)) return false
+    if (matcher.matchesSkill === undefined) return true
+    return matcher.matchesSkill(skillName)
+  })
 }
 
 // Matches the name as written, with no alias: load's check before it knows
@@ -211,25 +230,34 @@ export function isSkillNameExcluded(
   skillName: string,
   matchers: Array<ExcludeMatcher>,
 ): boolean {
-  return matchers.some((matcher) => {
-    if (!matcher.matchesPackage(packageName)) return false
-    if (matcher.matchesSkill === undefined) return true
-    return matcher.matchesSkill(skillName)
-  })
+  return findSkillNameExclude(packageName, skillName, matchers) !== undefined
 }
 
 // An exclude names a skill by its name, or by its short name when no other
 // skill of the package has that name, as load reads a short name.
+export function findSkillExclude(
+  packageName: string,
+  skillName: string,
+  matchers: Array<ExcludeMatcher>,
+  packageSkillNames: ReadonlyArray<string>,
+): ExcludeMatcher | undefined {
+  const byName = findSkillNameExclude(packageName, skillName, matchers)
+  if (byName) return byName
+  const alias = getPackagePrefixedSkillAlias(packageName, skillName)
+  if (alias === null || packageSkillNames.includes(alias)) return undefined
+  return findSkillNameExclude(packageName, alias, matchers)
+}
+
 export function isSkillExcluded(
   packageName: string,
   skillName: string,
   matchers: Array<ExcludeMatcher>,
   packageSkillNames: ReadonlyArray<string>,
 ): boolean {
-  if (isSkillNameExcluded(packageName, skillName, matchers)) return true
-  const alias = getPackagePrefixedSkillAlias(packageName, skillName)
-  if (alias === null || packageSkillNames.includes(alias)) return false
-  return isSkillNameExcluded(packageName, alias, matchers)
+  return (
+    findSkillExclude(packageName, skillName, matchers, packageSkillNames) !==
+    undefined
+  )
 }
 
 // Whether an exclude names single skills of this package, so a decision
