@@ -241,7 +241,7 @@ describe('runStaleCommand', () => {
     )
 
     const body = readFileSync(join(root, 'pr-body.md'), 'utf8')
-    expect(body).toContain('`pnpm exec intent meta generate-skill`')
+    expect(body).toContain('`pnpm exec intent maintainer meta generate-skill`')
   })
 
   it('writes the review body with the Yarn 2 and later command', async () => {
@@ -264,7 +264,7 @@ describe('runStaleCommand', () => {
     )
 
     const body = readFileSync(join(root, 'pr-body.md'), 'utf8')
-    expect(body).toContain('`yarn exec intent meta generate-skill`')
+    expect(body).toContain('`yarn exec intent maintainer meta generate-skill`')
     expect(body).not.toContain('--silent')
   })
 

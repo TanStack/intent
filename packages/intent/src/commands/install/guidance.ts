@@ -310,7 +310,7 @@ export function buildIntentSkillGuidanceBlock(
 export function buildMaintainerGuidanceBlock(
   packageManager: IntentRunner = 'unknown',
 ): IntentSkillsBlockResult {
-  const command = formatIntentCommand(packageManager, 'meta generate-skill')
+  const command = formatIntentCommand(packageManager, 'maintainer meta generate-skill')
   const reviewCommand = formatIntentCommand(
     packageManager,
     'maintainer review --json',

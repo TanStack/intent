@@ -103,7 +103,7 @@ export async function runStaleCommand(
   if (needsReview) {
     const command = formatIntentCommand(
       detectIntentRunner(targetDir),
-      'meta generate-skill',
+      'maintainer meta generate-skill',
     )
     console.log(
       `Next: ask your coding agent to run \`${command}\` and follow it with this report and the relevant code/docs change.`,
