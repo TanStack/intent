@@ -1,5 +1,15 @@
 # @tanstack/intent
 
+## 0.5.8
+
+### Patch Changes
+
+- [#380](https://github.com/TanStack/intent/pull/380) [`e1f70a1`](https://github.com/TanStack/intent/commit/e1f70a1eefa894dabcab9905acfba57eafcca277) - Skill descriptions written to `AGENTS.md` and the session hook catalog no longer carry invisible format characters such as bidi overrides, zero-width characters, and Unicode tag characters, and `intent maintainer validate` warns when a description contains them. The session catalog now stays within the 10,000-character hook context limit: when every skill does not fit, it lists the skills that fit and names the `list` command for the rest.
+
+- [#382](https://github.com/TanStack/intent/pull/382) [`af1a9e9`](https://github.com/TanStack/intent/commit/af1a9e99c9f1157647f8a2987507f589434e477b) - The hook edit gate now records an `intent list` or `intent load` command after it runs, from each agent's post-command hook, instead of when the agent proposes it. A command that never runs or that the user declines no longer unlocks edits, and for the `claude` and `copilot` agents neither does a command that fails. The `codex` agent gives hooks no exit code, so a failed command still counts there. When the session skill catalog cannot be built, edits stay allowed, and the agent is told that no skills were checked; the `claude` agent also shows the user a notice. Run `intent hooks install` again to add the post-command hook.
+
+- [#383](https://github.com/TanStack/intent/pull/383) [`9347a87`](https://github.com/TanStack/intent/commit/9347a87fcdfb5a4985f5e33d5ab666bdc40cc2b4) - `intent list` now shows workspace packages that are not linked into `node_modules`, which `intent load` already loaded. An exact exclude such as `pkg#x` removes only the skill named `x`, not also `pkg/x`. When an exact `intent.skills` entry leaves out a skill of the same package, loading that skill refuses with "skill not found" on every load path.
+
 ## 0.5.7
 
 ### Patch Changes
