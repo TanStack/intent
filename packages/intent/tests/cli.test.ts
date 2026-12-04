@@ -293,7 +293,9 @@ describe('cli commands', () => {
 
     expect(exitCode).toBe(0)
     expect(output).toMatch(/^ {2}maintainer <action> \[name\] /m)
-    expect(output).not.toMatch(/^ {2}(validate|repair|stale|meta|review)\b/m)
+    expect(output).not.toMatch(
+      /^ {2}(validate|repair|stale|meta|review|setup-github-actions)\b/m,
+    )
   })
 
   it('still runs a maintainer command under its old top-level name', async () => {

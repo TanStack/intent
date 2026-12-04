@@ -458,7 +458,11 @@ const topLevelMaintainerActions = new Set([
   'stale',
 ])
 
-const legacyCommands = new Set([...topLevelMaintainerActions, 'review'])
+const legacyCommands = new Set([
+  ...topLevelMaintainerActions,
+  'review',
+  'setup-github-actions',
+])
 
 export async function main(
   argv: Array<string> = process.argv.slice(2),
@@ -499,8 +503,9 @@ export async function main(
       if (topLevelMaintainerActions.has(action)) argv = argv.slice(1)
     }
 
-    // Old top-level maintainer commands still run, because the reusable
-    // workflows call them on whatever Intent version a repository pins.
+    // Old names still run but stay out of help: the reusable workflows call
+    // the maintainer commands on whatever Intent version a repository pins,
+    // and setup-github-actions is the old name of setup.
     if (!legacyCommands.has(argv[0] ?? ''))
       cli.commands = cli.commands.filter(
         (command) => !legacyCommands.has(command.name),
