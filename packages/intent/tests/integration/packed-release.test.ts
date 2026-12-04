@@ -510,10 +510,10 @@ Existing fixture guidance, pending source review.
     )
     expect(body).toContain('### Agent Review')
     expect(body).not.toContain('Paste this into your coding agent')
-    expect(body).toContain('npm exec --no -- intent meta generate-skill')
+    expect(body).toContain('npm exec --no -- intent maintainer meta generate-skill')
 
     // Execute the advertised meta command with this extracted release.
-    const procedure = run(['meta', 'generate-skill'])
+    const procedure = run(['maintainer', 'meta', 'generate-skill'])
     expect(procedure.status, procedure.stderr).toBe(0)
     const links: Array<string> = markdownLinkExtractor(procedure.stdout)
     const reviewReference = join(
