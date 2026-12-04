@@ -65,9 +65,9 @@ This reports:
 
 - Library version drift (`library_version` in a skill's frontmatter vs the
   currently published version), classified `major`/`minor`/`patch`.
-- Missing source SHAs recorded in that package's `skills/sync-state.json`
-  (a conservative signal — it flags gaps in the stored SHA record, not
-  remote content differences; see the doc's Notes section).
+- When the repository has `.intent/review-state.json`, each skill whose
+  mapped source or guidance files changed since `intent maintainer review`
+  last recorded it, or that has no recorded review.
 
 `intent maintainer stale` does not classify "needs regeneration" vs "version bump only"
 the way a dedicated sync tool might — that classification is this skill's own
@@ -120,8 +120,7 @@ For skills classified as needing content updates:
 For version bump only:
 
 Edit `library_version` directly in each affected skill's frontmatter, then
-update the recorded SHA(s) for that library in its `skills/sync-state.json`
-(see Step 5) to reflect the new synced state.
+record the review (see Step 5).
 
 ---
 
@@ -144,10 +143,9 @@ second-order dependency are not automatically re-checked.
 
 ## Step 5 — Mark skills as synced
 
-After updating a skill, edit that library's `skills/sync-state.json`
-directly: update `library_version` and the affected skill's
-`skills[skillName].sources_sha` map with the new source file SHA(s) from the
-commit that triggered this run.
+After updating a skill, run `intent maintainer review` and record the
+outcome for it. `intent maintainer stale` stops flagging the skill once the
+recorded review matches its current source files.
 
 ---
 
@@ -244,8 +242,8 @@ intent maintainer stale packages/db
 intent maintainer stale packages/db --json
 ```
 
-This only reports drift (version drift, missing source SHAs) — it does not
-update `sync-state.json` or open PRs; those remain Step 5 and Step 6 of this
+This only reports drift (version drift, source changes since the last recorded review) — it does not
+record reviews or open PRs; those remain Step 5 and Step 6 of this
 skill's own workflow, done manually as described above.
 
 ---

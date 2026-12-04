@@ -111,7 +111,9 @@ Skill fields:
 Reason generation:
 
 - `version drift (<skillVersion> → <currentVersion>)`
-- `new source (<path>)` when a declared source has no stored sync SHA
+- `changed since last review (<paths>)` when `.intent/review-state.json` exists and the skill's source or guidance files differ from the snapshot `intent maintainer review` recorded
+- `no review is recorded for this skill` when `.intent/review-state.json` exists but holds no record for the skill
+- a `review-state-unreadable` signal when review state exists but cannot be checked, for example outside a Git working tree
 - artifact parse warnings, unresolved artifact skill paths, source drift, artifact library version drift, and missing workspace package coverage
 
 ## Text output
@@ -125,13 +127,13 @@ Reason generation:
 
 The existing `--github-review` workflow mode writes `review-items.json` and, when there are items, `pr-body.md`. Its Agent Review instructions route to `generate-skill` and its conditional review-signals reference. The command itself does not create a remote PR or edit skills; the installed GitHub workflow handles the review reminder.
 
-Version drift and missing stored source SHAs do not prove that guidance is wrong. Review the source changes before editing. Missing evidence stays unresolved, and an evidence-backed no-op may leave a signal flagged. Failed checks require logs; workflow advisories are separate maintenance items. Neither is a reason to rewrite skills.
+Version drift and source changes do not prove that guidance is wrong. Review the source changes before editing. Missing evidence stays unresolved, and an evidence-backed no-op may leave a signal flagged. Failed checks require logs; workflow advisories are separate maintenance items. Neither is a reason to rewrite skills.
 
 ### `stale` and `review` serve different checks
 
 | Command | Evidence | Persistent result |
 | --- | --- | --- |
-| `intent maintainer stale` | Installed or registry package versions, stored source sync SHAs, artifacts, workflow version, and workspace package coverage. | Reports conservative signals; it does not record semantic review. |
+| `intent maintainer stale` | Installed or registry package versions, review-state source hashes when `.intent/review-state.json` exists, artifacts, workflow version, and workspace package coverage. | Reports conservative signals; it does not record semantic review. |
 | `intent maintainer review` | Git changes plus recorded source, skill, and planning-record fingerprints. | Records evidence-backed outcomes in `.intent/review-state.json` and reopens them when tracked content changes. |
 
 ## Common errors
@@ -141,7 +143,7 @@ Version drift and missing stored source SHAs do not prove that guidance is wrong
 
 ## Notes
 
-- Source staleness checking is conservative: it flags missing source SHAs in sync-state, not remote content differences.
+- Source checking needs `.intent/review-state.json`; without it `stale` checks version drift and artifacts only, and does not need Git. With it, `stale` runs the same source mapping and hashing as `intent maintainer review` and needs Git.
 
 ## Related
 

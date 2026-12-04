@@ -290,7 +290,7 @@ function isReviewState(value: unknown): value is ReviewState {
   )
 }
 
-function readState(root: string): {
+export function readState(root: string): {
   state: ReviewState | null
   content: string | null
 } {
