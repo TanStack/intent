@@ -10,6 +10,7 @@ import {
   getEffectiveExcludePatterns,
   isPackageExcluded,
   isSkillExcluded,
+  isSkillNameExcluded,
   warningMentionsPackage,
 } from './excludes.js'
 import { readPackageJson } from './package-json.js'
@@ -186,43 +187,36 @@ export function checkLoadAllowed(
 
   // Package-only pre-check: the source kind and the skill's listed name are
   // not known until resolution, and the caller may have typed an alias.
-  // checkResolvedLoadAllowed makes the final decision on the resolved skill.
+  // Load decides again on the resolved skill.
   if (!isSourcePermitted(config, packageName)) {
     return packageNotListedRefusal(use, packageName)
   }
 
-  if (isSkillExcluded(packageName, skillName, excludeMatchers)) {
+  if (isSkillNameExcluded(packageName, skillName, excludeMatchers)) {
     return skillExcludedRefusal(use, packageName, skillName)
   }
 
   return null
 }
 
-interface ResolvedLoadTarget {
-  packageName: string
-  skillName: string
-  kind: 'npm' | 'workspace'
-}
-
-// Decides on the name `list` shows for the skill, so an alias is permitted
-// and excluded exactly when the skill it resolves to is.
-export function checkResolvedLoadAllowed(
+// Decides on the name `list` shows for the skill, with the package's whole
+// skill list, so an alias is excluded exactly when the skill it resolves to is.
+// The refusal names the skill as the caller typed it.
+export function checkResolvedSkillExcluded(
   use: string,
-  resolved: ResolvedLoadTarget,
-  params: LoadPolicy,
+  requested: SkillUse,
+  resolvedSkillName: string,
+  excludeMatchers: Array<ExcludeMatcher>,
+  packageSkillNames: ReadonlyArray<string>,
 ): LoadRefusal | null {
-  const { config, excludeMatchers } = params
-  const { packageName, skillName, kind } = resolved
-
-  if (!isSourcePermitted(config, packageName, kind, skillName)) {
-    return packageNotListedRefusal(use, packageName)
-  }
-
-  if (isSkillExcluded(packageName, skillName, excludeMatchers)) {
-    return skillExcludedRefusal(use, packageName, skillName)
-  }
-
-  return null
+  const { packageName, skillName } = requested
+  const excluded = isSkillExcluded(
+    packageName,
+    resolvedSkillName,
+    excludeMatchers,
+    packageSkillNames,
+  )
+  return excluded ? skillExcludedRefusal(use, packageName, skillName) : null
 }
 
 function pluralize(count: number, singular: string, plural: string): string {
@@ -290,8 +284,10 @@ export function applySourcePolicy(
       continue
     }
 
+    const skillNames = pkg.skills.map((skill) => skill.name)
     const skills = permittedSkills.filter(
-      (skill) => !isSkillExcluded(pkg.name, skill.name, excludeMatchers),
+      (skill) =>
+        !isSkillExcluded(pkg.name, skill.name, excludeMatchers, skillNames),
     )
     packages.push(
       skills.length === pkg.skills.length ? pkg : { ...pkg, skills },
@@ -360,6 +356,8 @@ interface PolicedScan {
   scanRoot: string
   excludePatterns: Array<string>
   droppedNames: Array<string>
+  // Before the policy filters them: load's exclude decision needs every skill.
+  scannedPackages: Array<IntentPackage>
 }
 
 export function scanForPolicedIntents(params: {
@@ -416,5 +414,6 @@ export function scanForPolicedIntents(params: {
     scanRoot,
     excludePatterns,
     droppedNames,
+    scannedPackages: scanResult.packages,
   }
 }

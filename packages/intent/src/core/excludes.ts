@@ -1,7 +1,7 @@
 import { dirname, join } from 'node:path'
 import { errorMessage, isRecord, stringArray } from '../shared/guards.js'
 import { isWithinOrEqual } from '../shared/paths.js'
-import { getPackageShortName } from '../skills/use.js'
+import { getPackagePrefixedSkillAlias } from '../skills/use.js'
 import { readPackageJson } from './package-json.js'
 import { validateId, validateSkill } from './skill-sources.js'
 import type { IntentFsCache } from '../discovery/fs-cache.js'
@@ -204,29 +204,44 @@ export function isPackageExcluded(
   )
 }
 
-// A prefixed skill is loadable by its short alias too; an exclude must match either form.
-function skillNameVariants(
-  packageName: string,
-  skillName: string,
-): Array<string> {
-  const prefix = `${getPackageShortName(packageName)}/`
-  if (skillName.startsWith(prefix)) {
-    return [skillName, skillName.slice(prefix.length)]
-  }
-  return [skillName, `${prefix}${skillName}`]
-}
-
-export function isSkillExcluded(
+// Matches the name as written, with no alias: load's check before it knows
+// the package's skills.
+export function isSkillNameExcluded(
   packageName: string,
   skillName: string,
   matchers: Array<ExcludeMatcher>,
 ): boolean {
-  const variants = skillNameVariants(packageName, skillName)
   return matchers.some((matcher) => {
     if (!matcher.matchesPackage(packageName)) return false
     if (matcher.matchesSkill === undefined) return true
-    return variants.some((variant) => matcher.matchesSkill!(variant))
+    return matcher.matchesSkill(skillName)
   })
+}
+
+// An exclude names a skill by its name, or by its short name when no other
+// skill of the package has that name, as load reads a short name.
+export function isSkillExcluded(
+  packageName: string,
+  skillName: string,
+  matchers: Array<ExcludeMatcher>,
+  packageSkillNames: ReadonlyArray<string>,
+): boolean {
+  if (isSkillNameExcluded(packageName, skillName, matchers)) return true
+  const alias = getPackagePrefixedSkillAlias(packageName, skillName)
+  if (alias === null || packageSkillNames.includes(alias)) return false
+  return isSkillNameExcluded(packageName, alias, matchers)
+}
+
+// Whether an exclude names single skills of this package, so a decision
+// about one of its skills needs the package's whole skill list.
+export function hasSkillExcludes(
+  packageName: string,
+  matchers: Array<ExcludeMatcher>,
+): boolean {
+  return matchers.some(
+    (matcher) =>
+      matcher.matchesSkill !== undefined && matcher.matchesPackage(packageName),
+  )
 }
 
 export function warningMentionsPackage(

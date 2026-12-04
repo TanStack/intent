@@ -31,6 +31,15 @@ export function getPackageShortName(packageName: string): string {
   return packageName.slice(lastSlash + 1)
 }
 
+// `router-core/auth` in package `@tanstack/router-core` is also `auth`.
+export function getPackagePrefixedSkillAlias(
+  packageName: string,
+  skillName: string,
+): string | null {
+  const prefix = `${getPackageShortName(packageName)}/`
+  return skillName.startsWith(prefix) ? skillName.slice(prefix.length) : null
+}
+
 export function formatSkillUse(packageName: string, skillName: string): string {
   const pkg = packageName.trim()
   const skill = skillName.trim()
