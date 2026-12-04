@@ -69,27 +69,27 @@ npx @tanstack/intent@latest maintainer setup
 npx @tanstack/intent@latest maintainer add caching --domain queries --description "Use when caching queries." --source "src/**"
 ```
 
-Your coding agent authors the guidance with `intent meta generate-skill`. `maintainer status`, `sync`, `review`, and `check` keep the planning records, package metadata, and source reviews consistent.
+Your coding agent authors the guidance with `intent maintainer meta generate-skill`. `maintainer status`, `sync`, `review`, and `check` keep the planning records, package metadata, and source reviews consistent.
 
 Validate your skill files:
 
 ```bash
-npx @tanstack/intent@latest validate
+npx @tanstack/intent@latest maintainer validate
 ```
 
 In a monorepo, you can validate a package from the repo root:
 
 ```bash
-npx @tanstack/intent@latest validate packages/router/skills
+npx @tanstack/intent@latest maintainer validate packages/router/skills
 ```
 
 Check for skills that have fallen behind their sources:
 
 ```bash
-npx @tanstack/intent@latest stale
+npx @tanstack/intent@latest maintainer stale
 ```
 
-From a monorepo root, `intent stale` checks every workspace package that ships skills. To scope it to one package, pass a directory like `intent stale packages/router`.
+From a monorepo root, `intent maintainer stale` checks every workspace package that ships skills. To scope it to one package, pass a directory like `intent maintainer stale packages/router`.
 
 Copy CI workflow templates into your repo so validation and staleness checks can run in GitHub Actions:
 
@@ -111,26 +111,26 @@ npx @tanstack/intent@latest setup
 
 - Run `npx @tanstack/intent@latest setup` from either the repo root or a package directory. Intent detects the workspace root and writes workflows to the repo-level `.github/workflows/` directory.
 - Generated workflows are monorepo-aware: validation loops over workspace packages with skills, and staleness checks run from the workspace root.
-- Run `npx @tanstack/intent@latest validate packages/<pkg>/skills` from the repo root to validate one package without root-level packaging warnings.
-- Run `npx @tanstack/intent@latest stale` from the repo root to check workspace packages with skills and public workspace packages missing skill or `_artifacts` coverage, or `intent stale packages/<pkg>` to check one package.
+- Run `npx @tanstack/intent@latest maintainer validate packages/<pkg>/skills` from the repo root to validate one package without root-level packaging warnings.
+- Run `npx @tanstack/intent@latest maintainer stale` from the repo root to check workspace packages with skills and public workspace packages missing skill or `_artifacts` coverage, or `intent maintainer stale packages/<pkg>` to check one package.
 
 ## Keeping skills current
 
-The real risk with any derived artifact is staleness. `npx @tanstack/intent@latest stale` flags skills whose source docs have changed, generated skills that drift from `_artifacts`, and public workspace packages missing coverage. CI templates catch drift before it ships.
+The real risk with any derived artifact is staleness. `npx @tanstack/intent@latest maintainer stale` flags skills whose source docs have changed, generated skills that drift from `_artifacts`, and public workspace packages missing coverage. CI templates catch drift before it ships.
 
 ## CLI Commands
 
-| Command                                            | Description                                           |
-| -------------------------------------------------- | ----------------------------------------------------- |
-| `npx @tanstack/intent@latest install`              | Set up skill loading guidance in agent config files   |
-| `npx @tanstack/intent@latest hooks install`        | Install hook enforcement for supported agents         |
-| `npx @tanstack/intent@latest list [--json]`        | Discover local intent-enabled packages                |
-| `npx @tanstack/intent@latest load <use>`           | Load `<package>#<skill>` SKILL.md content             |
-| `npx @tanstack/intent@latest meta`                 | List meta-skills for library maintainers              |
-| `npx @tanstack/intent@latest maintainer <action>`  | Set up, author, synchronize, review, and check skills |
-| `npx @tanstack/intent@latest validate [dir]`       | Validate SKILL.md files                               |
-| `npx @tanstack/intent@latest setup`                | Copy CI templates into your repo                      |
-| `npx @tanstack/intent@latest stale [dir] [--json]` | Check skills for version drift                        |
+| Command                                                       | Description                                           |
+| ------------------------------------------------------------- | ----------------------------------------------------- |
+| `npx @tanstack/intent@latest install`                         | Set up skill loading guidance in agent config files   |
+| `npx @tanstack/intent@latest hooks install`                   | Install hook enforcement for supported agents         |
+| `npx @tanstack/intent@latest list [--json]`                   | Discover local intent-enabled packages                |
+| `npx @tanstack/intent@latest load <use>`                      | Load `<package>#<skill>` SKILL.md content             |
+| `npx @tanstack/intent@latest maintainer meta`                 | List meta-skills for library maintainers              |
+| `npx @tanstack/intent@latest maintainer <action>`             | Set up, author, synchronize, review, and check skills |
+| `npx @tanstack/intent@latest maintainer validate [dir]`       | Validate SKILL.md files                               |
+| `npx @tanstack/intent@latest setup`                           | Copy CI templates into your repo                      |
+| `npx @tanstack/intent@latest maintainer stale [dir] [--json]` | Check skills for version drift                        |
 
 ## License
 

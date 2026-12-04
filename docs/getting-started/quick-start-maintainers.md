@@ -136,7 +136,7 @@ Coding agents follow the same steps without a terminal. The installed guidance i
 
 Completed outcomes are saved in `.intent/review-state.json`. Keep that file with the source, skill, and planning-record changes it describes. Files Intent writes for you, such as the agent instruction block, plugin manifests, `package.json`, and lockfiles, do not appear as unmapped changes.
 
-See [`intent review`](../cli/intent-review) for comparison rules, report fields, ignored paths, recording, and failure recovery.
+See [`intent maintainer review`](../cli/intent-review) for comparison rules, report fields, ignored paths, recording, and failure recovery.
 
 ## Configure publishing
 
@@ -159,4 +159,4 @@ Publish through the library's normal release process. Skills in the package's pu
 
 ## Check package and release signals
 
-[`intent stale`](../cli/intent-stale) remains the conservative package-level check for version drift, missing source sync SHAs, artifact warnings, and workspace package coverage. It does not compare source diffs or prove that guidance changed. Use `intent maintainer review` for source-aware, recorded maintenance in repositories that enabled the maintainer workflow.
+[`intent maintainer stale`](../cli/intent-stale) remains the conservative package-level check for version drift, missing source sync SHAs, artifact warnings, and workspace package coverage. It does not compare source diffs or prove that guidance changed. Use `intent maintainer review` for source-aware, recorded maintenance in repositories that enabled the maintainer workflow.

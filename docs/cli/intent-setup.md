@@ -55,7 +55,7 @@ To migrate an existing caller, inspect and move aside `.github/workflows/check-s
 - Monorepo package: `skills`
 - Non-monorepo package: `skills`, `!skills/_artifacts`
 
-`intent maintainer sync` instead adds one `skills/<name>` entry per registered skill to an existing `files` allowlist and leaves an absent allowlist absent. [`intent validate`](./intent-validate#packaging-warnings) accepts either layout. Do not run `edit-package-json` on a repository maintained by `sync`; the two write different entries.
+`intent maintainer sync` instead adds one `skills/<name>` entry per registered skill to an existing `files` allowlist and leaves an absent allowlist absent. [`intent maintainer validate`](./intent-validate#packaging-warnings) accepts either layout. Do not run `edit-package-json` on a repository maintained by `sync`; the two write different entries.
 
 ## Common errors
 
@@ -65,22 +65,22 @@ To migrate an existing caller, inspect and move aside `.github/workflows/check-s
 ## Notes
 
 - `setup` skips existing files
-- On pull requests without maintainer setup, `check-skills.yml` runs `intent validate --github-summary`
+- On pull requests without maintainer setup, `check-skills.yml` runs `intent maintainer validate --github-summary`
 - With `.intent/review-state.json` or an `intent-maintainer` block, it runs the combined validation and review command `intent maintainer check --base <pull-request-base-sha> --github-summary`, so the failure reasons appear in the job's step summary
-- On release and manual runs with review state, it runs `intent review --github-review`; without review state, it falls back to `intent stale --github-review`
+- On release and manual runs with review state, it runs `intent maintainer review --github-review`; without review state, it falls back to `intent maintainer stale --github-review`
 - Release and manual runs write a step summary and, when work is pending, upload `review-items.json` as the `intent-review-report` artifact. To enable review-reminder PRs, set the repository Actions variable `INTENT_REVIEW_PULL_REQUESTS` to `true` and allow GitHub Actions to create pull requests in repository settings. The publisher uses a fresh runner with no checkout, dependency install, or Intent execution. It accepts a bounded JSON report from the same run, then creates an empty reminder commit or updates the existing bot PR body
 - npm, pnpm, Yarn (including Plug'n'Play), and Bun lockfiles are supported. Yarn PnP runs the installed binary through Yarn so its loader is active
 - Both reusable workflows run the repository's own lockfile-pinned copy of `@tanstack/intent`, installed with the frozen lockfile and scripts disabled, so a new Intent version runs in CI only after its dependency bump merges. Install Intent at the workspace root, preferably in `devDependencies`; an installation available only inside a child package cannot supply the root CI command. A missing root binary fails with instructions. Set the `intent-version` input to an exact reviewed npm version (never `latest` or a range) on the caller's `with:` block to install from npm instead
 - The workflows also accept `node-version` (default `22`), and the review workflow accepts `package-label`; edit the copied caller's `with:` block to change them
 - The validation workflow accepts `artifacts`, the repository-relative planning directory. `maintainer setup` copies its selected directory into the caller, including an explicit `--artifacts` choice. When migrating a repository with several planning directories, set this input to the established record so CI makes the same choice as the local maintainer command
-- A copy from an earlier Intent version that inlined the steps still works; `intent stale` prints a reminder when it is behind. Delete or move it and rerun `setup` to switch to the caller
+- A copy from an earlier Intent version that inlined the steps still works; `intent maintainer stale` prints a reminder when it is behind. Delete or move it and rerun `setup` to switch to the caller
 - If your repo has an older generated `validate-skills.yml`, remove it after adopting the current `check-skills.yml`; PR validation now lives in `check-skills.yml`
 - In monorepos, run `setup` from either the repo root or a package directory; Intent writes workflows to the workspace root
 
 ## Related
 
-- [intent validate](./intent-validate)
-- [intent review](./intent-review)
-- [intent stale](./intent-stale)
+- [intent maintainer validate](./intent-validate)
+- [intent maintainer review](./intent-review)
+- [intent maintainer stale](./intent-stale)
 - [intent maintainer](./intent-maintainer)
 - [Maintainer quick start](../getting-started/quick-start-maintainers)

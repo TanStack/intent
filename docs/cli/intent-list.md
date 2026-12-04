@@ -28,7 +28,7 @@ id: intent-list
 ## Behavior
 
 > [!NOTE]
-> `list` is the consumer catalog for skills shipped by project and workspace dependencies. Library maintainers load Intent's packaged authoring procedures through `intent meta` or the installed maintainer block; `intent maintainer` handles setup, registration, synchronization, and checks.
+> `list` is the consumer catalog for skills shipped by project and workspace dependencies. Library maintainers load Intent's packaged authoring procedures through `intent maintainer meta` or the installed maintainer block; `intent maintainer` handles setup, registration, synchronization, and checks.
 
 ### Default list
 
@@ -164,7 +164,7 @@ JSON includes diagnostics in the object instead of printing separate warning or 
 
 - [intent install](./intent-install)
 - [intent load](./intent-load)
-- [intent meta](./intent-meta)
+- [intent maintainer meta](./intent-meta)
 - [intent exclude](./intent-exclude)
 - [Configuration](../concepts/configuration)
 - [Trust model](../concepts/trust-model)

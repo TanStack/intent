@@ -133,6 +133,6 @@ You can also check if any skills reference outdated source documentation:
 
 <!-- ::start:tabs variant="package-manager" mode="local-install" -->
 
-@tanstack/intent@latest stale
+@tanstack/intent@latest maintainer stale
 
 <!-- ::end:tabs -->

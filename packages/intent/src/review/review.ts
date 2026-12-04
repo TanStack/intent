@@ -139,7 +139,7 @@ function revision(root: string, ref: string): string {
     ]).trim()
   } catch {
     throw new Error(
-      `Cannot resolve review base ${JSON.stringify(ref)}. Fetch the referenced history, or create a report with an available commit using intent review --base <commit> --json, resolve every item, and record it with intent review --record <report.json> to adopt that commit as the new baseline.`,
+      `Cannot resolve review base ${JSON.stringify(ref)}. Fetch the referenced history, or create a report with an available commit using intent maintainer review --base <commit> --json, resolve every item, and record it with intent maintainer review --record <report.json> to adopt that commit as the new baseline.`,
     )
   }
 }
@@ -839,7 +839,7 @@ export function recordReview(cwd: string, input: unknown): number {
     !Array.isArray(input.items)
   )
     throw new Error(
-      'Expected an intent review --json report with annotated outcomes.',
+      'Expected an intent maintainer review --json report with annotated outcomes.',
     )
   const current = createReview(cwd, input.base)
   if (input.root !== current.root)
@@ -863,7 +863,7 @@ export function recordReview(cwd: string, input: unknown): number {
     const item = current.items.find((entry) => entry.id === value.id)
     if (!item || item.fingerprint !== value.fingerprint)
       throw new Error(
-        `Review ${value.id} changed since this report. Run intent review --json again after editing.`,
+        `Review ${value.id} changed since this report. Run intent maintainer review --json again after editing.`,
       )
     if (item.problems.length > 0)
       throw new Error(

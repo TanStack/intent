@@ -102,7 +102,7 @@ The commands identify work, align generated metadata, and prepare source-review 
 
 <!-- ::start:tabs variant="package-manager" mode="local-install" -->
 
-@tanstack/intent@latest stale
+@tanstack/intent@latest maintainer stale
 
 <!-- ::end:tabs -->
 

@@ -13,13 +13,17 @@ id: intent-maintainer
 | --- | --- |
 | `maintainer setup` | Register existing package skills, create missing planning records, and install repository guidance and CI. |
 | `maintainer add <name>` | Create a skill skeleton or register an existing skill in the cumulative record. |
+| [`maintainer meta [name]`](./intent-meta) | List the bundled authoring procedures, or print one. |
+| [`maintainer validate [dir]`](./intent-validate) | Check skill structure, links, and code examples. |
+| [`maintainer repair [dir]`](./intent-repair) | Plan or apply mechanical frontmatter repairs. |
 | `maintainer remove <name>` | Retire a registered skill in the planning records without deleting its guidance. |
 | `maintainer status` | Show authoring gaps, stale generated files, and pending source reviews. |
 | `maintainer sync` | Align tree metadata, package publishing entries, plugin manifests, and consumer install commands. |
 | `maintainer review` | Inspect Git changes and record review outcomes interactively or from an annotated JSON report. |
 | `maintainer check` | Check skill structure, registration, generated metadata, and recorded reviews locally or in CI. |
+| [`maintainer stale [dir]`](./intent-stale) | Report version drift and other conservative staleness signals. |
 
-The former `scaffold` command is removed. Use `maintainer setup` and `maintainer add` for file creation, and `meta generate-skill` for the authoring procedure.
+The former `scaffold` command is removed. Use `maintainer setup` and `maintainer add` for file creation, and `maintainer meta generate-skill` for the authoring procedure.
 
 ## Setup
 

@@ -26,7 +26,7 @@ For a one-off authoring session, tell the agent to run:
 
 <!-- ::start:tabs variant="package-manager" mode="local-install" -->
 
-@tanstack/intent@latest meta generate-skill
+@tanstack/intent@latest maintainer meta generate-skill
 
 <!-- ::end:tabs -->
 
@@ -76,7 +76,7 @@ Uses Git changes and recorded content fingerprints to identify skills, planning 
 
 <!-- ::start:tabs variant="package-manager" mode="local-install" -->
 
-@tanstack/intent@latest stale
+@tanstack/intent@latest maintainer stale
 
 <!-- ::end:tabs -->
 

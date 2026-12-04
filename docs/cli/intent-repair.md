@@ -1,17 +1,19 @@
 ---
 id: intent-repair
-title: intent repair
+title: intent maintainer repair
 ---
 
-`intent repair` handles mechanical skill maintenance before validation and source review. It does not call an agent, typecheck the library, execute examples, change version claims, or record review outcomes.
+`intent maintainer repair` handles mechanical skill maintenance before validation and source review. It does not call an agent, typecheck the library, execute examples, change version claims, or record review outcomes.
+
+Earlier versions listed this command as `intent repair`. That name still runs, so existing scripts and CI jobs keep working.
 
 Run the CLI from your repository:
 
 <!-- ::start:tabs variant="package-manager" mode="local-install" -->
 
-@tanstack/intent@latest repair
-@tanstack/intent@latest repair --write
-@tanstack/intent@latest repair --patch > intent-repairs.patch
+@tanstack/intent@latest maintainer repair
+@tanstack/intent@latest maintainer repair --write
+@tanstack/intent@latest maintainer repair --patch > intent-repairs.patch
 
 <!-- ::end:tabs -->
 
@@ -24,7 +26,7 @@ Without options, the command reports available repairs and suggestions without e
 | `--json` | Print a structured report with `version`, `repairs`, `suggestions`, and `problems`. Can accompany `--write`. |
 | `--patch` | Print a reviewable patch. Requires Git; cannot accompany `--write` or `--json`. An empty plan prints no bytes. |
 
-A reported conflict, malformed frontmatter, or unavailable parser needed for a suggestion produces a nonzero exit. Safe changes in other files and their patch/report remain available. Unsafe write paths abort before any source writes. A successful repair command means the mechanical operation completed; run `intent validate` or `intent maintainer check` to check the result.
+A reported conflict, malformed frontmatter, or unavailable parser needed for a suggestion produces a nonzero exit. Safe changes in other files and their patch/report remain available. Unsafe write paths abort before any source writes. A successful repair command means the mechanical operation completed; run `intent maintainer validate` or `intent maintainer check` to check the result.
 
 ## Frontmatter repairs
 
@@ -38,7 +40,7 @@ Use `intent maintainer sync` afterward when the repository has valid maintainer 
 
 Some skills put complete alternative implementations in one fence, each labeled with a top-level `// BEFORE` or `// AFTER` comment. Repair can propose splitting that pair into separate fences when both halves parse. It preserves the code, language, fence style, and title. Markers in strings, nested examples, function bodies, incomplete syntax, unmatched fences, and more than one pair are not split.
 
-The split is always a suggestion: the comments might describe sequential steps instead of alternatives. Check the teaching intent and run validation after applying it. TypeScript 5.0 or newer must be available for these suggestions; the parser does not load a project configuration or execute examples. TypeScript 7 works under the same conditions as code checking in `intent validate`.
+The split is always a suggestion: the comments might describe sequential steps instead of alternatives. Check the teaching intent and run validation after applying it. TypeScript 5.0 or newer must be available for these suggestions; the parser does not load a project configuration or execute examples. TypeScript 7 works under the same conditions as code checking in `intent maintainer validate`.
 
 Fragments containing `...`, top-level `return`/`yield`, or deliberate `WRONG` examples require assessment and explicit context. Repair does not guess wrappers, insert casts or missing APIs, or suppress diagnostics. Separate fences also do not isolate module augmentations in the validator's package compiler context.
 

@@ -64,7 +64,7 @@
           "to": "cli/intent-load"
         },
         {
-          "label": "intent meta",
+          "label": "intent maintainer meta",
           "to": "cli/intent-meta"
         },
         {
@@ -72,11 +72,11 @@
           "to": "cli/intent-maintainer"
         },
         {
-          "label": "intent validate",
+          "label": "intent maintainer validate",
           "to": "cli/intent-validate"
         },
         {
-          "label": "intent repair",
+          "label": "intent maintainer repair",
           "to": "cli/intent-repair"
         },
         {
@@ -84,11 +84,11 @@
           "to": "cli/intent-setup"
         },
         {
-          "label": "intent stale",
+          "label": "intent maintainer stale",
           "to": "cli/intent-stale"
         },
         {
-          "label": "intent review",
+          "label": "intent maintainer review",
           "to": "cli/intent-review"
         }
       ]

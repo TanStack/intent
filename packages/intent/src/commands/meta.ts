@@ -21,7 +21,7 @@ export function runMetaCommand(
     const skillFile = join(metaDir, name, 'SKILL.md')
     if (!existsSync(skillFile)) {
       fail(
-        `Meta-skill "${name}" not found. Run \`intent meta\` to list available meta-skills.`,
+        `Meta-skill "${name}" not found. Run \`intent maintainer meta\` to list available meta-skills.`,
       )
     }
 
@@ -71,5 +71,5 @@ export function runMetaCommand(
   }
 
   console.log('\nUsage: load the SKILL.md into your AI agent conversation.')
-  console.log('Run: intent meta <name>')
+  console.log('Run: intent maintainer meta <name>')
 }

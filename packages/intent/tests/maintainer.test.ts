@@ -1746,6 +1746,13 @@ it('reports a repeated --unchanged flag instead of a missing reason', async () =
   )
 })
 
+it('gates pending reviews in a given directory with maintainer review --check', async () => {
+  expect(await main(['maintainer', 'setup'])).toBe(0)
+  expect(await addRootSkill('guide')).toBe(0)
+  expect(await main(['maintainer', 'review', '.', '--check'])).toBe(1)
+  expect(lastError()).toMatch(/item\(s\) need skill review\.$/)
+})
+
 it('qualifies a legacy domain map row when a second package registers the same slug', async () => {
   write('pnpm-workspace.yaml', 'packages:\n  - packages/*\n')
   write('packages/core/package.json', '{"name":"@library/core"}\n')

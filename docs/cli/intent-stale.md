@@ -1,14 +1,16 @@
 ---
-title: intent stale
+title: intent maintainer stale
 id: intent-stale
 ---
 
-`intent stale` reports whether shipped skills may need review.
+`intent maintainer stale` reports whether shipped skills may need review.
+
+Earlier versions listed this command as `intent stale`. That name still runs, so existing scripts and CI jobs keep working.
 
 <!-- ::start:tabs variant="package-manager" mode="local-install" -->
 
 ```text
-@tanstack/intent@latest stale [dir] [--json] [--github-review] [--package-label <label>]
+@tanstack/intent@latest maintainer stale [dir] [--json] [--github-review] [--package-label <label>]
 ```
 
 <!-- ::end:tabs -->
@@ -127,8 +129,8 @@ Version drift and missing stored source SHAs do not prove that guidance is wrong
 
 | Command | Evidence | Persistent result |
 | --- | --- | --- |
-| `intent stale` | Installed or registry package versions, stored source sync SHAs, artifacts, workflow version, and workspace package coverage. | Reports conservative signals; it does not record semantic review. |
-| `intent review` | Git changes plus recorded source, skill, and planning-record fingerprints. | Records evidence-backed outcomes in `.intent/review-state.json` and reopens them when tracked content changes. |
+| `intent maintainer stale` | Installed or registry package versions, stored source sync SHAs, artifacts, workflow version, and workspace package coverage. | Reports conservative signals; it does not record semantic review. |
+| `intent maintainer review` | Git changes plus recorded source, skill, and planning-record fingerprints. | Records evidence-backed outcomes in `.intent/review-state.json` and reopens them when tracked content changes. |
 
 ## Common errors
 
@@ -142,5 +144,5 @@ Version drift and missing stored source SHAs do not prove that guidance is wrong
 ## Related
 
 - [Maintainer quick start](../getting-started/quick-start-maintainers)
-- [intent review](./intent-review)
+- [intent maintainer review](./intent-review)
 - [intent list](./intent-list)

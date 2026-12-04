@@ -92,9 +92,9 @@ function createCli(
 
   cli
     .command('meta [name]', 'List meta-skills, or print one by name')
-    .usage('meta [name]')
-    .example('meta')
-    .example('meta generate-skill')
+    .usage('maintainer meta [name]')
+    .example('maintainer meta')
+    .example('maintainer meta generate-skill')
     .action(async (name?: string) => {
       const [{ getMetaDir }, { runMetaCommand }] = await Promise.all([
         import('./commands/support.js'),
@@ -108,6 +108,7 @@ function createCli(
       'repair [dir]',
       'Plan conservative skill repairs without full validation',
     )
+    .usage('maintainer repair [dir] [--write | --patch | --json]')
     .option('--write', 'Apply unambiguous frontmatter repairs')
     .option('--json', 'Output the repair report as JSON')
     .option('--patch', 'Print a reviewable patch without editing skill files')
@@ -119,7 +120,7 @@ function createCli(
   cli
     .command('validate [dir]', 'Validate skill files')
     .usage(
-      'validate [dir] [--github-summary] [--fix] [--check] [--set-version <version>]',
+      'maintainer validate [dir] [--github-summary] [--fix] [--check] [--set-version <version>]',
     )
     .option('--github-summary', 'Write a GitHub Actions step summary')
     .option('--fix', 'Rewrite fixable SKILL.md frontmatter issues')
@@ -131,9 +132,9 @@ function createCli(
       '--set-version <version>',
       'Set metadata.library_version on matched skills, then validate',
     )
-    .example('validate')
-    .example('validate packages/query/skills')
-    .example('validate packages/query/skills --set-version 5.62.0')
+    .example('maintainer validate')
+    .example('maintainer validate packages/query/skills')
+    .example('maintainer validate packages/query/skills --set-version 5.62.0')
     .action(
       async (dir: string | undefined, options: ValidateCommandOptions) => {
         const { runValidateCommand } = await import('./commands/validate.js')
@@ -217,7 +218,7 @@ function createCli(
       'Set up, author, synchronize, and check library skills',
     )
     .usage(
-      'maintainer <setup|add|remove|status|sync|review|check> [name] [options]',
+      'maintainer <setup|add|meta|validate|repair|remove|status|sync|review|check|stale> [name] [options]',
     )
     .option(
       '--artifacts <directory>',
@@ -273,6 +274,9 @@ function createCli(
       '--record <file>',
       'Record outcomes from an annotated review report',
     )
+    .option('--check', 'Exit nonzero if any review items remain')
+    .option('--github-review', 'Write GitHub Actions review reminder files')
+    .option('--package-label <label>', 'Package label for the review reminder')
     .option('--github-summary', 'Write a GitHub Actions step summary for check')
     .example('maintainer setup')
     .example(
@@ -333,13 +337,13 @@ function createCli(
       'stale [dir]',
       'Check skills for staleness in the current package or workspace',
     )
-    .usage('stale [dir] [--json] [--github-review]')
+    .usage('maintainer stale [dir] [--json] [--github-review]')
     .option('--json', 'Output JSON')
     .option('--github-review', 'Write GitHub Actions review PR files')
     .option('--package-label <label>', 'Fallback package label for review PRs')
-    .example('stale')
-    .example('stale packages/query')
-    .example('stale --json')
+    .example('maintainer stale')
+    .example('maintainer stale packages/query')
+    .example('maintainer stale --json')
     .action(
       async (targetDir: string | undefined, options: StaleCommandOptions) => {
         const [{ resolveStaleTargets }, { runStaleCommand }] =
@@ -443,6 +447,17 @@ function restoreTextOptions(
   }
 }
 
+// These maintainer actions are the top-level commands of the same name, so
+// `maintainer validate` runs exactly what `validate` ran.
+const topLevelMaintainerActions = new Set([
+  'meta',
+  'validate',
+  'repair',
+  'stale',
+])
+
+const legacyCommands = new Set([...topLevelMaintainerActions, 'review'])
+
 export async function main(
   argv: Array<string> = process.argv.slice(2),
   runtime: InstallCommandRuntime & MaintainerCommandRuntime = {},
@@ -458,11 +473,6 @@ export async function main(
     }
 
     const cli = createCli(runtime)
-
-    if (argv.length === 0) {
-      cli.outputHelp()
-      return 0
-    }
 
     if (argv[0] === 'maintainer') {
       const { maintainerActions, maintainerHelp } =
@@ -484,6 +494,19 @@ export async function main(
         console.log(help)
         return 0
       }
+      if (topLevelMaintainerActions.has(action)) argv = argv.slice(1)
+    }
+
+    // Old top-level maintainer commands still run, because the reusable
+    // workflows call them on whatever Intent version a repository pins.
+    if (!legacyCommands.has(argv[0] ?? ''))
+      cli.commands = cli.commands.filter(
+        (command) => !legacyCommands.has(command.name),
+      )
+
+    if (argv.length === 0) {
+      cli.outputHelp()
+      return 0
     }
 
     // cac parses argv once per registered command, so give it only the one being run

@@ -1,16 +1,18 @@
 ---
-title: intent review
+title: intent maintainer review
 id: intent-review
 ---
 
-`intent review` shows which library skills and planning records need review after source changes. Completed reviews are remembered until their source or guidance changes again.
+`intent maintainer review` shows which library skills and planning records need review after source changes. Completed reviews are remembered until their source or guidance changes again.
 
-For the full maintainer pipeline, use [`intent maintainer review`](./intent-maintainer) with `--base`, `--json`, or `--record`. It uses the same source-review implementation and report format described here. `intent maintainer check` combines review with registration, skill validation, distribution, and generated-file checks. The standalone command remains available for review-only checks and generated workflow reminders.
+Earlier versions listed this command as `intent review`. That name still runs, so existing scripts and CI jobs keep working.
+
+[`intent maintainer`](./intent-maintainer) documents the review options for recording outcomes: `--unchanged`, `--updated`, and `--interactive`. `intent maintainer check` combines review with registration, skill validation, distribution, and generated-file checks.
 
 <!-- ::start:tabs variant="package-manager" mode="local-install" -->
 
 ```text
-@tanstack/intent@latest review [dir] [--base <ref>] [--json] [--check] [--record <report.json>] [--github-review] [--package-label <label>]
+@tanstack/intent@latest maintainer review [dir] [--base <ref>] [--json] [--check] [--record <report.json>] [--github-review] [--package-label <label>]
 ```
 
 <!-- ::end:tabs -->
@@ -19,10 +21,10 @@ For the normal coding-agent workflow, run [maintainer setup](./intent-maintainer
 
 ## Quick start
 
-1. Run `intent review` from your library repository to see pending work.
+1. Run `intent maintainer review` from your library repository to see pending work.
 2. Ask your agent to review those items using the current source change. It updates the skills and planning record, then runs the relevant checks.
 3. Keep the resulting `.intent/review-state.json` with the source, skills, and planning documents in your change.
-4. Run `intent review --check` to confirm that no unreviewed items remain.
+4. Run `intent maintainer review --check` to confirm that no unreviewed items remain.
 
 A justified no-op is a completed review. Missing evidence remains pending.
 
@@ -82,7 +84,7 @@ A squash merge, shallow clone, or history rewrite can remove the commit stored a
 <!-- ::start:tabs variant="package-manager" mode="local-install" -->
 
 ```text
-@tanstack/intent@latest review --base <available-commit> --json > .intent/review.json
+@tanstack/intent@latest maintainer review --base <available-commit> --json > .intent/review.json
 ```
 
 <!-- ::end:tabs -->
@@ -91,7 +93,7 @@ Review and resolve every item in that report, then record it:
 
 <!-- ::start:tabs variant="package-manager" mode="local-install" -->
 
-@tanstack/intent@latest review --record .intent/review.json
+@tanstack/intent@latest maintainer review --record .intent/review.json
 
 <!-- ::end:tabs -->
 
@@ -192,7 +194,7 @@ The installed maintainer procedure handles these steps. For manual use:
 <!-- ::start:tabs variant="package-manager" mode="local-install" -->
 
 ```text
-@tanstack/intent@latest review --json > .intent/review.json
+@tanstack/intent@latest maintainer review --json > .intent/review.json
 ```
 
 <!-- ::end:tabs -->
@@ -202,8 +204,8 @@ The installed maintainer procedure handles these steps. For manual use:
 
 <!-- ::start:tabs variant="package-manager" mode="local-install" -->
 
-@tanstack/intent@latest review --record .intent/review.json
-@tanstack/intent@latest review --check
+@tanstack/intent@latest maintainer review --record .intent/review.json
+@tanstack/intent@latest maintainer review --check
 
 <!-- ::end:tabs -->
 
@@ -283,5 +285,5 @@ This catches skipped review recording and missing planning documents. It does no
 
 - [Maintainer quick start](../getting-started/quick-start-maintainers)
 - [intent install](./intent-install)
-- [intent validate](./intent-validate)
-- [intent stale](./intent-stale)
+- [intent maintainer validate](./intent-validate)
+- [intent maintainer stale](./intent-stale)
