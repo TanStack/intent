@@ -141,11 +141,11 @@ function buildStaleReviewBodyForRunner(
   const prompt = [
     'You are helping maintain Intent skills for this repository.',
     '',
-    `Run \`${formatIntentCommand(packageManager, 'meta generate-skill')}\` and follow the printed procedure, including its review-signals reference.`,
+    `Run \`${formatIntentCommand(packageManager, 'maintainer meta generate-skill')}\` and follow the printed procedure, including its review-signals reference.`,
     'Use the current conversation, relevant code/docs change, and review items above as context. Reuse decisions and evidence already available in this repository.',
     'Review signals are investigation inputs, not proof that content must change.',
     '',
-    `Use the review items above. Return a disposition and source evidence for each item, a bounded diff when needed, and task-check results. Identify missing evidence explicitly. For source-review, planning-review, or unmapped-change items, regenerate \`${formatIntentCommand(packageManager, 'review --json')}\` after edits and record completed outcomes using the source-review procedure.`,
+    `Use the review items above. Return a disposition and source evidence for each item, a bounded diff when needed, and task-check results. Identify missing evidence explicitly. For source-review, planning-review, or unmapped-change items, regenerate \`${formatIntentCommand(packageManager, 'maintainer review --json')}\` after edits and record completed outcomes using the source-review procedure.`,
   ].join('\n')
 
   return [

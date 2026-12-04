@@ -248,7 +248,7 @@ export async function runMaintainerCommand(
           `Maintainer records: ${project.artifacts} (${created.length} created).`,
         )
         console.log(
-          'Next: intent maintainer add <name> --domain <domain> --description <activation> --source <path>. Use --package <directory> for a workspace package. Use intent meta generate-skill for the authoring procedure.',
+          'Next: intent maintainer add <name> --domain <domain> --description <activation> --source <path>. Use --package <directory> for a workspace package. Use intent maintainer meta generate-skill for the authoring procedure.',
         )
         for (const skill of existing)
           console.log(
@@ -274,7 +274,7 @@ export async function runMaintainerCommand(
         console.log(`Registered ${added.path}.`)
         console.log(`Updated: ${added.files.join(', ')}`)
         console.log(
-          `Next: author the guidance with intent meta generate-skill, record its developer tasks in ${project.artifacts}/domain_map.yaml, then run intent maintainer sync, intent maintainer review, and intent maintainer check.`,
+          `Next: author the guidance with intent maintainer meta generate-skill, record its developer tasks in ${project.artifacts}/domain_map.yaml, then run intent maintainer sync, intent maintainer review, and intent maintainer check.`,
         )
       } else if (action === 'remove') {
         const retired = retireSkill(project, name, explicitPackage)

@@ -10,7 +10,7 @@ Earlier versions listed this command as `intent stale`. That name still runs, so
 <!-- ::start:tabs variant="package-manager" mode="local-install" -->
 
 ```text
-@tanstack/intent@latest maintainer stale [dir] [--json] [--github-review] [--package-label <label>]
+@tanstack/intent@latest maintainer stale [dir] [--json] [--check] [--github-review] [--package-label <label>]
 ```
 
 <!-- ::end:tabs -->
@@ -18,6 +18,7 @@ Earlier versions listed this command as `intent stale`. That name still runs, so
 ## Options
 
 - `--json`: print JSON array of staleness reports
+- `--check`: exit 1 after the report when any skill or review signal needs review; cannot be combined with `--github-review`
 - `--github-review`: write review-reminder files and GitHub Actions output for the generated setup workflow
 - `--package-label <label>`: set the fallback library label in generated reminder items
 
@@ -43,6 +44,7 @@ Earlier versions listed this command as `intent stale`. That name still runs, so
 - Text output lists flagged skills and review signals with their reasons; JSON contains only report data
 - Prints a non-failing workflow update reminder when `.github/workflows/check-skills.yml` is missing the current `intent-workflow-version` stamp
 - If no packages are found, prints `No intent-enabled packages found.`
+- Exits 0 after a report, even when skills need review. Pass `--check` to fail instead. Any version change, including a patch release, flags each skill whose `library_version` is older, so `--check` fails until `maintainer validate --set-version` records the new version.
 
 Artifact coverage ignores can be recorded in `_artifacts/*skill_tree.yaml` or `_artifacts/*domain_map.yaml`:
 

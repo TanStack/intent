@@ -50,6 +50,7 @@ interface FrontmatterFixPlan extends FileChange {
 export interface ValidateCommandOptions {
   check?: boolean
   fix?: boolean
+  patch?: boolean
   githubSummary?: boolean
   setVersion?: string
 }
@@ -389,6 +390,22 @@ export async function runValidateCommand(
   additionalDirs: Array<string> = [],
   exampleSummaries?: Map<string, string>,
 ): Promise<void> {
+  // --patch is the repair command's patch, which skips full validation.
+  if (options.patch) {
+    if (
+      options.fix ||
+      options.check ||
+      options.setVersion !== undefined ||
+      options.githubSummary
+    )
+      fail(
+        'Cannot combine --patch with --fix, --check, --set-version, or --github-summary',
+      )
+    const { runRepairCommand } = await import('./repair.js')
+    await runRepairCommand(dir, { patch: true })
+    return
+  }
+
   if (options.fix && options.check) {
     fail('Cannot combine --fix and --check')
   }

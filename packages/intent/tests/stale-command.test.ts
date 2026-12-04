@@ -138,6 +138,57 @@ describe('runStaleCommand', () => {
     expect(output).not.toContain('meta generate-skill')
   })
 
+  describe('--check', () => {
+    const driftedReport = {
+      library: '@tanstack/router',
+      currentVersion: '1.1.0',
+      skillVersion: '1.0.0',
+      versionDrift: 'minor' as const,
+      skills: [
+        { name: 'routing', reasons: ['version drift'], needsReview: true },
+      ],
+      signals: [],
+    }
+    const currentReport = { ...driftedReport, skills: [], versionDrift: null }
+
+    it('fails after the text report when a skill needs review', async () => {
+      await expect(
+        runStaleCommand(undefined, { check: true }, () =>
+          Promise.resolve({ reports: [driftedReport] }),
+        ),
+      ).rejects.toThrow('1 package(s) have skills that need review.')
+      const output = logSpy.mock.calls.map((call) => String(call[0])).join('\n')
+      expect(output).toContain('⚠ routing: version drift')
+    })
+
+    it('fails after the JSON report when a skill needs review', async () => {
+      await expect(
+        runStaleCommand(undefined, { check: true, json: true }, () =>
+          Promise.resolve({ reports: [driftedReport] }),
+        ),
+      ).rejects.toThrow('1 package(s) have skills that need review.')
+      expect(JSON.parse(String(logSpy.mock.calls[0]![0]))).toHaveLength(1)
+    })
+
+    it('passes when every skill is current', async () => {
+      await expect(
+        runStaleCommand(undefined, { check: true }, () =>
+          Promise.resolve({ reports: [currentReport] }),
+        ),
+      ).resolves.toBeUndefined()
+    })
+
+    it('cannot be combined with --github-review', async () => {
+      await expect(
+        runStaleCommand(undefined, { check: true, githubReview: true }, () =>
+          Promise.resolve({ reports: [] }),
+        ),
+      ).rejects.toThrow(
+        '--github-review cannot be combined with --json or --check.',
+      )
+    })
+  })
+
   it('keeps JSON review data free of next-action text', async () => {
     const reports = [
       {
@@ -241,7 +292,7 @@ describe('runStaleCommand', () => {
     )
 
     const body = readFileSync(join(root, 'pr-body.md'), 'utf8')
-    expect(body).toContain('`pnpm exec intent meta generate-skill`')
+    expect(body).toContain('`pnpm exec intent maintainer meta generate-skill`')
   })
 
   it('writes the review body with the Yarn 2 and later command', async () => {
@@ -264,7 +315,7 @@ describe('runStaleCommand', () => {
     )
 
     const body = readFileSync(join(root, 'pr-body.md'), 'utf8')
-    expect(body).toContain('`yarn exec intent meta generate-skill`')
+    expect(body).toContain('`yarn exec intent maintainer meta generate-skill`')
     expect(body).not.toContain('--silent')
   })
 

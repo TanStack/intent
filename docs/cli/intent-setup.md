@@ -16,7 +16,10 @@ These commands configure a package for publishing skills and install the optiona
 
 - `edit-package-json`: add or normalize `package.json` entries needed to publish skills in a repository that does not use the maintainer workflow
 - `setup`: copy workflow templates to `.github/workflows`
-- `setup-github-actions`: legacy alias for `setup`
+- `setup-github-actions`: deprecated alias for `setup`
+
+> [!WARNING] Deprecated
+> `setup-github-actions` is deprecated. Use `setup` instead. The old name still runs.
 
 ## What each command changes
 

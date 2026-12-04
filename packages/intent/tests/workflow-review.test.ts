@@ -129,7 +129,9 @@ describe('workflow review helpers', () => {
       '- `missing-package-coverage` for `@tanstack/react-start-rsc`: workspace package is not represented',
     )
     expect(body).toContain('`@tanstack/react-start-rsc`')
-    expect(body).toContain('npm exec --no -- intent meta generate-skill')
+    expect(body).toContain(
+      'npm exec --no -- intent maintainer meta generate-skill',
+    )
     expect(body).toContain(
       'Review signals are investigation inputs, not proof that content must change.',
     )
@@ -183,8 +185,8 @@ describe('workflow review helpers', () => {
         reasons: ['source changed'],
       },
     ])
-    expect(body).toContain('`npm exec --no -- intent review --json`')
-    expect(body).not.toContain('regenerate `intent review --json`')
+    expect(body).toContain('`npm exec --no -- intent maintainer review --json`')
+    expect(body).not.toContain('regenerate `intent maintainer review --json`')
   })
 
   it('shows file paths in code spans without entity escapes', () => {
@@ -212,8 +214,8 @@ describe('workflow review helpers', () => {
       'pnpm',
     )
 
-    expect(body).toContain('`pnpm exec intent meta generate-skill`')
-    expect(body).toContain('`pnpm exec intent review --json`')
+    expect(body).toContain('`pnpm exec intent maintainer meta generate-skill`')
+    expect(body).toContain('`pnpm exec intent maintainer review --json`')
     expect(body).not.toContain('npm exec --no')
   })
 

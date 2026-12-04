@@ -120,10 +120,14 @@ function createCli(
   cli
     .command('validate [dir]', 'Validate skill files')
     .usage(
-      'maintainer validate [dir] [--github-summary] [--fix] [--check] [--set-version <version>]',
+      'maintainer validate [dir] [--github-summary] [--fix] [--check] [--patch] [--set-version <version>]',
     )
     .option('--github-summary', 'Write a GitHub Actions step summary')
     .option('--fix', 'Rewrite fixable SKILL.md frontmatter issues')
+    .option(
+      '--patch',
+      'Print a reviewable patch of repairs and example splits without validating',
+    )
     .option(
       '--check',
       'Fail if fixable SKILL.md frontmatter issues would be rewritten',
@@ -135,6 +139,7 @@ function createCli(
     .example('maintainer validate')
     .example('maintainer validate packages/query/skills')
     .example('maintainer validate packages/query/skills --set-version 5.62.0')
+    .example('maintainer validate --patch > intent-repairs.patch')
     .action(
       async (dir: string | undefined, options: ValidateCommandOptions) => {
         const { runValidateCommand } = await import('./commands/validate.js')
@@ -218,7 +223,7 @@ function createCli(
       'Set up, author, synchronize, and check library skills',
     )
     .usage(
-      'maintainer <setup|add|meta|validate|repair|remove|status|sync|review|check|stale> [name] [options]',
+      'maintainer <setup|add|meta|validate|remove|status|sync|review|check|stale> [name] [options]',
     )
     .option(
       '--artifacts <directory>',
@@ -337,13 +342,15 @@ function createCli(
       'stale [dir]',
       'Check skills for staleness in the current package or workspace',
     )
-    .usage('maintainer stale [dir] [--json] [--github-review]')
+    .usage('maintainer stale [dir] [--json] [--check] [--github-review]')
     .option('--json', 'Output JSON')
+    .option('--check', 'Exit 1 when any skill needs review')
     .option('--github-review', 'Write GitHub Actions review PR files')
     .option('--package-label <label>', 'Fallback package label for review PRs')
     .example('maintainer stale')
     .example('maintainer stale packages/query')
     .example('maintainer stale --json')
+    .example('maintainer stale --check')
     .action(
       async (targetDir: string | undefined, options: StaleCommandOptions) => {
         const [{ resolveStaleTargets }, { runStaleCommand }] =
@@ -456,7 +463,11 @@ const topLevelMaintainerActions = new Set([
   'stale',
 ])
 
-const legacyCommands = new Set([...topLevelMaintainerActions, 'review'])
+const legacyCommands = new Set([
+  ...topLevelMaintainerActions,
+  'review',
+  'setup-github-actions',
+])
 
 export async function main(
   argv: Array<string> = process.argv.slice(2),
@@ -497,8 +508,9 @@ export async function main(
       if (topLevelMaintainerActions.has(action)) argv = argv.slice(1)
     }
 
-    // Old top-level maintainer commands still run, because the reusable
-    // workflows call them on whatever Intent version a repository pins.
+    // Old names still run but stay out of help: the reusable workflows call
+    // the maintainer commands on whatever Intent version a repository pins,
+    // and setup-github-actions is the old name of setup.
     if (!legacyCommands.has(argv[0] ?? ''))
       cli.commands = cli.commands.filter(
         (command) => !legacyCommands.has(command.name),

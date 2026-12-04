@@ -110,7 +110,9 @@ it('writes the maintainer guidance with the Yarn 2 and later command', async () 
   )
   expect(await main(['maintainer', 'setup', '--distribution', 'none'])).toBe(0)
   const guidance = read('AGENTS.md')
-  expect(guidance).toContain('`yarn exec intent meta generate-skill`')
+  expect(guidance).toContain(
+    '`yarn exec intent maintainer meta generate-skill`',
+  )
   expect(guidance).toContain('`yarn exec intent maintainer review --json`')
   expect(guidance).not.toContain('--silent')
 })

@@ -76,7 +76,7 @@
           "to": "cli/intent-validate"
         },
         {
-          "label": "intent maintainer repair",
+          "label": "intent maintainer repair (deprecated)",
           "to": "cli/intent-repair"
         },
         {

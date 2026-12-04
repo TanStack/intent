@@ -108,7 +108,7 @@ it('writes the GitHub review body with the detected package manager', async () =
   vi.spyOn(console, 'log').mockImplementation(() => {})
   expect(await main(['review', '--github-review'])).toBe(0)
   const body = readFileSync('pr-body.md', 'utf8')
-  expect(body).toContain('`pnpm exec intent review --json`')
+  expect(body).toContain('`pnpm exec intent maintainer review --json`')
 })
 
 it('writes the GitHub review body with the Yarn 2 and later command', async () => {
@@ -120,7 +120,7 @@ it('writes the GitHub review body with the Yarn 2 and later command', async () =
   vi.spyOn(console, 'log').mockImplementation(() => {})
   expect(await main(['review', '--github-review'])).toBe(0)
   const body = readFileSync('pr-body.md', 'utf8')
-  expect(body).toContain('`yarn exec intent review --json`')
+  expect(body).toContain('`yarn exec intent maintainer review --json`')
   expect(body).not.toContain('--silent')
 })
 

@@ -293,7 +293,9 @@ describe('cli commands', () => {
 
     expect(exitCode).toBe(0)
     expect(output).toMatch(/^ {2}maintainer <action> \[name\] /m)
-    expect(output).not.toMatch(/^ {2}(validate|repair|stale|meta|review)\b/m)
+    expect(output).not.toMatch(
+      /^ {2}(validate|repair|stale|meta|review|setup-github-actions)\b/m,
+    )
   })
 
   it('still runs a maintainer command under its old top-level name', async () => {
@@ -5504,7 +5506,7 @@ describe('cli commands', () => {
 
     expect(exitCode).toBe(1)
     expect(errorSpy).toHaveBeenCalledWith(
-      '--github-review cannot be combined with --json.',
+      '--github-review cannot be combined with --json or --check.',
     )
     expect(existsSync(join(root, 'review-items.json'))).toBe(false)
   })

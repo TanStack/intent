@@ -113,7 +113,7 @@ export function runReviewCommand(
         console.log('  Use --json for all review items.')
       if (report.items.length)
         console.log(
-          'Next: run intent meta generate-skill in your coding agent. Review the evidence, run task checks, and record justified outcomes with intent maintainer review --interactive, or annotate intent review --json output and pass it to intent review --record <report.json>.',
+          'Next: run intent maintainer meta generate-skill in your coding agent. Review the evidence, run task checks, and record justified outcomes with intent maintainer review --interactive, or annotate intent maintainer review --json output and pass it to intent maintainer review --record <report.json>.',
         )
       else
         console.log(
