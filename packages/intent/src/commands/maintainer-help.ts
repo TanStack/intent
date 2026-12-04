@@ -48,8 +48,10 @@ const optionHelp = {
     '--set-version <version>',
     'Set metadata.library_version on matched skills, then validate',
   ],
-  write: ['--write', 'Apply unambiguous frontmatter repairs'],
-  patch: ['--patch', 'Print a reviewable patch without editing skill files'],
+  patch: [
+    '--patch',
+    'Print a reviewable patch of repairs and example splits without validating',
+  ],
   githubReview: ['--github-review', 'Write GitHub Actions review files'],
   packageLabel: [
     '--package-label <label>',
@@ -102,17 +104,11 @@ export const maintainerActions: Record<string, MaintainerAction> = {
   },
   validate: {
     usage:
-      'maintainer validate [dir] [--fix | --check] [--set-version <version>] [--github-summary]',
+      'maintainer validate [dir] [--fix | --check | --patch] [--set-version <version>] [--github-summary]',
     summary: 'Validate skill files and their code examples.',
     writes:
-      'SKILL.md frontmatter with --fix or --set-version; nothing otherwise.',
-    options: ['fix', 'check', 'setVersion', 'githubSummary'],
-  },
-  repair: {
-    usage: 'maintainer repair [dir] [--write | --patch | --json]',
-    summary: 'Plan conservative skill repairs without full validation.',
-    writes: 'SKILL.md frontmatter with --write; nothing otherwise.',
-    options: ['write', 'patch', 'json'],
+      'SKILL.md frontmatter with --fix or --set-version; nothing otherwise. --patch prints a patch instead.',
+    options: ['fix', 'check', 'patch', 'setVersion', 'githubSummary'],
   },
   remove: {
     usage: 'maintainer remove <name> [--package <directory>]',

@@ -208,32 +208,35 @@ describe.each(['TypeScript 6', 'TypeScript 7'])('with %s', (compiler) => {
     if (compiler === 'TypeScript 7') linkTypeScript7()
   })
 
-  it('prints an applicable patch for labeled alternatives without applying the suggestion', async () => {
-    const file = 'skills/client/SKILL.md'
-    const before = '// BEFORE (classic)\nfunction Client() { return 1 }\n\n'
-    const after = '// AFTER (new)\nfunction Client() { return 2 }\n'
-    const source = `---\nname: client\ndescription: Use the client.\n---\n\n\`\`\`tsx title="Client.tsx"\n${before}${after}\`\`\`\n`
-    write(file, source)
-    const stdout = vi
-      .spyOn(process.stdout, 'write')
-      .mockImplementation(() => true)
+  it.each([[['repair', '--patch']], [['maintainer', 'validate', '--patch']]])(
+    '%j prints an applicable patch for labeled alternatives without applying the suggestion',
+    async (argv) => {
+      const file = 'skills/client/SKILL.md'
+      const before = '// BEFORE (classic)\nfunction Client() { return 1 }\n\n'
+      const after = '// AFTER (new)\nfunction Client() { return 2 }\n'
+      const source = `---\nname: client\ndescription: Use the client.\n---\n\n\`\`\`tsx title="Client.tsx"\n${before}${after}\`\`\`\n`
+      write(file, source)
+      const stdout = vi
+        .spyOn(process.stdout, 'write')
+        .mockImplementation(() => true)
 
-    expect(await main(['repair', '--patch'])).toBe(0)
-    const patch = stdout.mock.calls.map((call) => String(call[0])).join('')
-    expect(readFileSync(join(root, file), 'utf8')).toBe(source)
-    const applied = spawnSync(
-      'git',
-      ['-c', 'core.fsmonitor=false', 'apply', '-'],
-      { cwd: root, input: patch, encoding: 'utf8' },
-    )
-    expect(applied.status, applied.stderr).toBe(0)
-    expect(readFileSync(join(root, file), 'utf8')).toBe(
-      source.replace(
-        before + after,
-        `${before}\`\`\`\n\n\`\`\`tsx title="Client.tsx"\n${after}`,
-      ),
-    )
-  })
+      expect(await main(argv)).toBe(0)
+      const patch = stdout.mock.calls.map((call) => String(call[0])).join('')
+      expect(readFileSync(join(root, file), 'utf8')).toBe(source)
+      const applied = spawnSync(
+        'git',
+        ['-c', 'core.fsmonitor=false', 'apply', '-'],
+        { cwd: root, input: patch, encoding: 'utf8' },
+      )
+      expect(applied.status, applied.stderr).toBe(0)
+      expect(readFileSync(join(root, file), 'utf8')).toBe(
+        source.replace(
+          before + after,
+          `${before}\`\`\`\n\n\`\`\`tsx title="Client.tsx"\n${after}`,
+        ),
+      )
+    },
+  )
 
   it.each([
     '```ts\nconst value = `\n// BEFORE (classic)\nconst count = 1\n// AFTER (new)\nconst count = 2\n`\n```\n',
@@ -437,6 +440,14 @@ it('requires a single output mode and prints no patch when no repairs are availa
     .mockImplementation(() => true)
   expect(await main(['repair', '--patch'])).toBe(0)
   expect(stdout).toHaveBeenCalledWith('')
+})
+
+it('rejects maintainer validate --patch combined with a validation option', async () => {
+  for (const option of ['--fix', '--check', '--github-summary'])
+    expect(await main(['maintainer', 'validate', '--patch', option])).toBe(1)
+  expect(
+    await main(['maintainer', 'validate', '--patch', '--set-version', '1.0.0']),
+  ).toBe(1)
 })
 
 it('preserves an explicit validate version update when combined with migration', async () => {

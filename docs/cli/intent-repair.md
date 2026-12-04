@@ -5,7 +5,7 @@ title: intent maintainer repair
 
 `intent maintainer repair` handles mechanical skill maintenance before validation and source review. It does not call an agent, typecheck the library, execute examples, change version claims, or record review outcomes.
 
-Earlier versions listed this command as `intent repair`. That name still runs, so existing scripts and CI jobs keep working.
+`repair` is not listed in `intent --help` or `intent maintainer --help`. Use `intent maintainer validate --fix` to apply frontmatter repairs and `intent maintainer validate --patch` for a reviewable patch. `intent repair` and `intent maintainer repair` still run, because the reusable CI workflow calls `repair` on whatever Intent version a repository pins.
 
 Run the CLI from your repository:
 

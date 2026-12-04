@@ -120,10 +120,14 @@ function createCli(
   cli
     .command('validate [dir]', 'Validate skill files')
     .usage(
-      'maintainer validate [dir] [--github-summary] [--fix] [--check] [--set-version <version>]',
+      'maintainer validate [dir] [--github-summary] [--fix] [--check] [--patch] [--set-version <version>]',
     )
     .option('--github-summary', 'Write a GitHub Actions step summary')
     .option('--fix', 'Rewrite fixable SKILL.md frontmatter issues')
+    .option(
+      '--patch',
+      'Print a reviewable patch of repairs and example splits without validating',
+    )
     .option(
       '--check',
       'Fail if fixable SKILL.md frontmatter issues would be rewritten',
@@ -135,6 +139,7 @@ function createCli(
     .example('maintainer validate')
     .example('maintainer validate packages/query/skills')
     .example('maintainer validate packages/query/skills --set-version 5.62.0')
+    .example('maintainer validate --patch > intent-repairs.patch')
     .action(
       async (dir: string | undefined, options: ValidateCommandOptions) => {
         const { runValidateCommand } = await import('./commands/validate.js')
@@ -218,7 +223,7 @@ function createCli(
       'Set up, author, synchronize, and check library skills',
     )
     .usage(
-      'maintainer <setup|add|meta|validate|repair|remove|status|sync|review|check|stale> [name] [options]',
+      'maintainer <setup|add|meta|validate|remove|status|sync|review|check|stale> [name] [options]',
     )
     .option(
       '--artifacts <directory>',

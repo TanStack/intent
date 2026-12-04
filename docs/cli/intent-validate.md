@@ -10,7 +10,7 @@ Earlier versions listed this command as `intent validate`. That name still runs,
 <!-- ::start:tabs variant="package-manager" mode="local-install" -->
 
 ```text
-@tanstack/intent@latest maintainer validate [<dir>] [--github-summary] [--fix] [--check] [--set-version <version>]
+@tanstack/intent@latest maintainer validate [<dir>] [--github-summary] [--fix] [--check] [--patch] [--set-version <version>]
 ```
 
 <!-- ::end:tabs -->
@@ -25,6 +25,7 @@ Earlier versions listed this command as `intent validate`. That name still runs,
 - `--github-summary`: write a GitHub Actions step summary when `GITHUB_STEP_SUMMARY` is set
 - `--check`: fail if any `SKILL.md` has fixable frontmatter migrations pending, without writing files
 - `--fix`: rewrite fixable `SKILL.md` frontmatter migrations, then validate the result
+- `--patch`: print a reviewable Git patch of the frontmatter migrations and [code-example split suggestions](./intent-repair#code-example-suggestions) without editing files or running validation; cannot be combined with the other options
 - `--set-version <version>`: set `metadata.library_version` on the matched skills, then validate the result; cannot be combined with `--check`
 
 ## Set the library version
@@ -62,7 +63,15 @@ Use `--fix` locally to apply the mechanical frontmatter migrations:
 - `name` values are rewritten to the parent directory leaf when the parent directory is already a legal skill name
 - Top-level string fields `type`, `library`, `library_version`, and `framework` are moved under `metadata`
 
-Equal top-level and nested values are deduplicated. If they disagree, the entire file is preserved and the conflict is reported for assessment. A successful migration does not establish that the skill's guidance is accurate for its recorded library version. Use [intent maintainer repair](./intent-repair) for a lightweight repair plan or reviewable patch without full validation.
+Equal top-level and nested values are deduplicated. If they disagree, the entire file is preserved and the conflict is reported for assessment. A successful migration does not establish that the skill's guidance is accurate for its recorded library version. Use `--patch` for a reviewable patch without full validation:
+
+<!-- ::start:tabs variant="package-manager" mode="local-install" -->
+
+@tanstack/intent@latest maintainer validate --patch > intent-repairs.patch
+
+<!-- ::end:tabs -->
+
+Review the patch, then apply it with `git apply intent-repairs.patch`.
 
 `--fix` does not rewrite authoring-judgment validation errors:
 
