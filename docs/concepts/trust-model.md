@@ -7,7 +7,7 @@ Skills contain instructions for an agent. Choosing which packages can supply tho
 
 ## Explicit sources
 
-A package ships skills in a `skills/` directory. Discovery finds every installed package that has one, including transitive dependencies. Discovery does not grant trust.
+A package ships skills in a `skills/` directory. Discovery finds every installed package that has one and declares a `repository` or an `intent` block in `package.json`, including transitive dependencies. A package with `skills/` and neither is skipped with a warning. Discovery does not grant trust.
 
 When configured, `package.json#intent.skills` controls which discovered skills can surface through the CLI and agent integrations:
 

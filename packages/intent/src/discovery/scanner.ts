@@ -10,7 +10,10 @@ import {
   findWorkspaceRoot,
   readWorkspacePatterns,
 } from '../core/workspace-patterns.js'
-import { parseFrontmatter, readScalarField } from '../shared/frontmatter.js'
+import {
+  parseFrontmatterResult,
+  readScalarField,
+} from '../shared/frontmatter.js'
 import { resolveRealRoot } from '../shared/fs-identity.js'
 import { errorMessage, isRecord } from '../shared/guards.js'
 import { detectGlobalNodeModules } from '../shared/node-modules.js'
@@ -20,6 +23,7 @@ import { createIntentFsCache } from './fs-cache.js'
 import { detectPackageManager, findPnpFileInDir } from './package-manager.js'
 import { createPackageRegistrar } from './register.js'
 import { createDependencyWalker } from './walk.js'
+import type { FrontmatterResult } from '../shared/frontmatter.js'
 import type { ReadFs } from '../shared/fs-identity.js'
 import type {
   InstalledVariant,
@@ -218,11 +222,13 @@ function readSkillEntry(
   childDir: string,
   skillFile: string,
   readFs: ReadFs,
+  packageName: string,
+  warnings?: Array<string>,
 ): SkillEntry | null {
   if (!readFs.openSync || !readFs.fstatSync || !readFs.closeSync) return null
   if (realPackageRoot === null) return null
   let fd: number | undefined
-  let fm: Record<string, unknown> | null
+  let parsed: FrontmatterResult
   try {
     const realSkillFile = readFs.realpathSync.native(skillFile)
     if (!isWithinOrEqual(realSkillFile, realPackageRoot)) return null
@@ -242,13 +248,18 @@ function readSkillEntry(
       opened.dev === expected.dev || opened.dev === 0 || expected.dev === 0
     if (!opened.isFile() || !sameDevice || opened.ino !== expected.ino)
       return null
-    fm = parseFrontmatter(fd, readFs)
+    parsed = parseFrontmatterResult(fd, readFs)
   } catch {
     return null
   } finally {
     if (fd !== undefined) readFs.closeSync(fd)
   }
   const relName = toPosixPath(relative(skillsDir, childDir))
+  const fm = parsed.frontmatter
+  if (parsed.error !== null)
+    warnings?.push(
+      `${packageName}#${relName}: SKILL.md frontmatter is not valid YAML (${parsed.error}), so its description is empty`,
+    )
   const desc =
     typeof fm?.description === 'string'
       ? fm.description.replace(/\s+/g, ' ').trim()
@@ -294,6 +305,7 @@ function discoverSkillByNameHint(
           childDir,
           skillFile,
           readFs,
+          packageName,
         )
       : null) ?? {
       name: hint,
@@ -349,6 +361,8 @@ function discoverSkills(
       childDir,
       skillFile,
       readFs,
+      packageName,
+      warnings,
     )
     if (!skill) {
       warnings.push(

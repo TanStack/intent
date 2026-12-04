@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { basename, dirname, join, relative } from 'node:path'
+import { basename, dirname, join, posix, relative } from 'node:path'
 import { isSeq, stringify } from 'yaml'
 import { resolveProjectContext } from '../core/project-context.js'
 import { createIntentFsCache } from '../discovery/fs-cache.js'
@@ -52,15 +52,26 @@ export function addSkill(
   project: MaintainerProject,
   name: string | undefined,
   options: AddSkillOptions,
-): { path: string; files: Array<string> } {
+): { path: string; files: Array<string>; warnings: Array<string> } {
   const plan = planAddSkills(project, [{ name, options }])
   writeChanges(project.root, plan.changes)
   return {
     path: plan.paths[0]!,
+    warnings: customRootWarnings(options.path),
     files: plan.changes.map((change) =>
       relative(project.root, change.path).replaceAll('\\', '/'),
     ),
   }
+}
+
+// Consumer discovery reads only <package>/skills (discovery/register.ts).
+function customRootWarnings(path: string | undefined): Array<string> {
+  if (path === undefined) return []
+  const normalized = posix.normalize(path.replaceAll('\\', '/'))
+  if (normalized.startsWith('skills/')) return []
+  return [
+    `${path} is not under skills/. npm consumers discover only <package>/skills, so intent list will not show this skill.`,
+  ]
 }
 
 export function planAddSkills(
