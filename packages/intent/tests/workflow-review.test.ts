@@ -129,7 +129,9 @@ describe('workflow review helpers', () => {
       '- `missing-package-coverage` for `@tanstack/react-start-rsc`: workspace package is not represented',
     )
     expect(body).toContain('`@tanstack/react-start-rsc`')
-    expect(body).toContain('npm exec --no -- intent maintainer meta generate-skill')
+    expect(body).toContain(
+      'npm exec --no -- intent maintainer meta generate-skill',
+    )
     expect(body).toContain(
       'Review signals are investigation inputs, not proof that content must change.',
     )
