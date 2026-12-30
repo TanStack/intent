@@ -298,6 +298,7 @@ export function buildIntentSkillGuidanceBlock(
       '',
       'Use the repository’s installed Intent. If it is unavailable, report the missing dependency instead of downloading a replacement.',
       'Before editing files for a substantial task:',
+      '',
       `- Run \`${listCommand}\` from the workspace root to see available local skills.`,
       `- If a listed skill matches the task, run \`${loadCommand}\` before changing files.`,
       '- Use the loaded `SKILL.md` guidance while making the change.',

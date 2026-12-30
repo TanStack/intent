@@ -80,6 +80,9 @@ describe('install writer block builder', () => {
     expect(generated.mappingCount).toBe(0)
     expect(generated.block).toContain('## Skill Loading')
     expect(generated.block).toContain('npm exec --no -- intent list')
+    expect(generated.block).toContain(
+      'Before editing files for a substantial task:\n\n- Run ',
+    )
     expect(generated.block).toContain('If a listed skill matches the task')
     expect(generated.block).toContain('before changing files')
     expect(generated.block).toContain('Monorepos:')
